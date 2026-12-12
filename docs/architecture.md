@@ -1,0 +1,107 @@
+# Architecture
+
+## Shape
+
+bjsim is a Rust workspace. The core crate (`bj-core`) implements a
+deterministic blackjack round engine as a resumable state machine. Future
+crates (`bj-strategy`, `bj-sim`, `bj-io`, `bj-cli`, `bj-py`) will layer
+strategy evaluation, parallelism, I/O, and bindings on top. Only `bj-core`
+exists today.
+
+```
+┌──────────────────────────────────────────────┐
+│                  bj-core                     │
+│                                              │
+│  Card ─► Shoe ─► Table (state machine)       │
+│  Hand ─► AllowedActions ─► settle()          │
+│  Rules    Observer    HiLoCounter            │
+└──────────────────────────────────────────────┘
+     ▲ future crates depend on this
+```
+
+## Modules and boundaries
+
+| Module | Owns | May import | Must not |
+|---|---|---|---|
+| `card` | `Card(u8)` newtype, rank constants, value/hi-lo | nothing | depend on game logic |
+| `hand` | `Hand` struct, derived evaluators | `card` | know about rules or the shoe |
+| `shoe` | Shuffle, deal, cut card, burn, remaining counts | `card` | know about hands or rules |
+| `rules` | `Rules` struct, config enums, validation | `error` | know about game state |
+| `action` | `Action`, `Decision`, `AllowedActions::compute()` | `hand`, `rules` | know about the shoe or table |
+| `settle` | Pure settlement functions | `hand`, `rules`, `event` | mutate any state |
+| `event` | `GameEvent`, `Observer` trait, `Outcome` | `card`, `action` | know about Table internals |
+| `view` | `DecisionView`, `InsuranceView` | `card`, `action` | mutate anything |
+| `counts` | `HiLoCounter` | `card` | know about hands or the shoe |
+| `table` | The state machine: `Table`, `Step`, round flow | everything above | expose `RoundPhase` or `SeatState` |
+| `error` | `BjError` | nothing | know about game types |
+
+**Why this split:** Each module has a single responsibility with minimal
+coupling. `table` is the integration point; everything below it is testable in
+isolation. The `Observer` trait is passed as a parameter, not stored in
+`Table`, so `Table` stays `Clone` for oracle look-ahead.
+
+Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
+
+## Key flows
+
+### Round lifecycle
+
+1. Caller checks `needs_shuffle()` and calls `shuffle_and_burn(rng, obs)` if needed
+2. `begin_round(obs)` resets state, deals initial cards (seat-dealer-seat-dealer),
+   then advances to early surrender / insurance / peek as applicable
+3. Caller receives a `Step` variant and calls `apply(decision, obs)` in a loop
+4. The engine handles hit/stand/double/split/surrender, advances through seats
+   and hands, then plays the dealer and settles
+5. `Step::RoundComplete(RoundResult)` is returned with per-seat nets
+
+**Non-obvious:** The dealer hole card is dealt but not counted in remaining
+counts or the Hi-Lo counter until it is revealed (after peek or at dealer
+play). Under ENHC, the dealer's second card is not dealt until after all
+players act.
+
+Requirements: `FR-ENGINE-004`, `FR-ENGINE-005`, `FR-ENGINE-006`
+
+### Split flow
+
+1. `do_split()` moves the second card to a new hand; both hands have 1 card
+2. `enter_play()` detects 1-card hands and deals a second card before asking
+   for decisions
+3. Split aces with `!hit_split_aces` get one card each and auto-stand
+4. `AllowedActions::compute()` enforces DAS, resplit limits, and ace rules
+
+Requirements: `FR-ENGINE-007` (split rules are configurable)
+
+## Data model
+
+| Type | Represents | Key invariant |
+|---|---|---|
+| `Card(u8)` | A rank code 0–12 | `value()` returns 1–10; no suit |
+| `Hand` | A player or dealer hand | `SmallVec<[Card; 8]>` — no heap for ≤8 cards |
+| `Shoe` | The dealing container | `remaining_by_value` always consistent with actual remaining cards |
+| `Table` | A table with rules, shoe, seats | `RoundPhase` is private; callers see only `Step` |
+| `Rules` | All configurable table rules | `validate()` rejects incompatible combinations |
+
+### Invariants
+
+- `remaining_by_value[v]` decrements on `deal()`, not on `burn()` (burns are unseen).
+- A natural 21 after a split is not blackjack.
+- Player bust always loses, even if the dealer also busts.
+- `Table` is `Clone` at all times (no `Rc`, no closures stored).
+
+## Cross-cutting concerns
+
+| Concern | Approach | Lives in |
+|---|---|---|
+| Determinism | Caller-owned RNG (Xoshiro256++), passed to shuffle | `table::shuffle_and_burn` |
+| Event emission | `&mut dyn Observer` passed to `begin_round`/`apply` | `event.rs` |
+| Counting | `HiLoCounter` updated on each visible card deal | `counts.rs`, driven by `table.rs` |
+| No-alloc hot path | `SmallVec` for hands/results, reusable buffers | `hand.rs`, `table.rs` |
+| Validation | `Rules::validate()` at construction time | `rules.rs` |
+
+## Known debt
+
+| Item | Why it exists | Revisit when |
+|---|---|---|
+| `DecisionView` allocates `Vec<Card>` | Simplicity; views are for external callers, not the hot inner loop | Oracle strategy needs zero-alloc views |
+| `RoundResult.seats` is `Vec<SeatResult>` | Seat count is dynamic | Profiling shows it matters |
+| `shoe::fill()` has a double-clear pattern | Fixed a bug where ranks weren't multiplied by 4 suits | Next refactor of shoe internals |

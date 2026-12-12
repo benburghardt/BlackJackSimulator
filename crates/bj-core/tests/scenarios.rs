@@ -1,0 +1,1030 @@
+//! Scenario tests with stacked shoes. Each test sets up a specific shoe order
+//! and verifies the engine handles the rule correctly.
+//!
+//! Coverage targets: every settlement row in §5.3, every rule variant in §4,
+//! and state machine edge cases.
+
+use bj_core::action::{Action, Decision};
+use bj_core::card::*;
+use bj_core::event::{EventLog, Outcome};
+use bj_core::rules::*;
+use bj_core::shoe::Shoe;
+use bj_core::table::{RoundResult, Step, Table};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn c(rank: u8) -> bj_core::Card {
+    bj_core::Card::new(rank)
+}
+
+/// Drive a round with a callback that decides each step.
+fn play_round<F>(shoe_order: Vec<bj_core::Card>, rules: Rules, mut decide: F) -> RoundResult
+where
+    F: FnMut(&Step) -> Decision,
+{
+    let shoe = Shoe::from_order(shoe_order);
+    let mut table = Table::with_shoe(rules, shoe);
+    let mut log = EventLog::default();
+    let mut step = table.begin_round(&mut log);
+
+    loop {
+        match step {
+            Step::RoundComplete(result) => return result,
+            ref s => {
+                let d = decide(s);
+                step = table.apply(d, &mut log);
+            }
+        }
+    }
+}
+
+/// Play with all-stand, decline insurance/even-money.
+fn play_all_stand(shoe_order: Vec<bj_core::Card>, rules: Rules) -> RoundResult {
+    play_round(shoe_order, rules, |step| match step {
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    })
+}
+
+/// Play with all-hit until stand or bust, decline insurance/even-money.
+fn play_all_hit(shoe_order: Vec<bj_core::Card>, rules: Rules) -> RoundResult {
+    play_round(shoe_order, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Hit) {
+                Decision::Play(Action::Hit)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    })
+}
+
+fn one_seat() -> Rules {
+    Rules {
+        seats: 1,
+        ..Rules::default()
+    }
+}
+
+fn assert_net(result: &RoundResult, seat: usize, expected: f64) {
+    let actual = result.seats[seat].total_net;
+    assert!(
+        (actual - expected).abs() < 1e-9,
+        "seat {seat}: expected net {expected}, got {actual}"
+    );
+}
+
+fn assert_outcome(result: &RoundResult, seat: usize, hand: usize, expected: Outcome) {
+    let actual = result.seats[seat].hands[hand].outcome;
+    assert_eq!(actual, expected, "seat {seat} hand {hand}");
+}
+
+// ===========================================================================
+// §5.3 Settlement rows
+// ===========================================================================
+
+#[test]
+fn settle_player_blackjack_3to2() {
+    // P: A+T = BJ, D: 7+T = 17
+    let shoe = vec![c(ACE), c(SEVEN), c(TEN), c(TEN)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::BlackjackWin);
+    assert_net(&result, 0, 1.5);
+}
+
+#[test]
+fn settle_player_blackjack_6to5() {
+    let shoe = vec![c(ACE), c(SEVEN), c(KING), c(TEN)];
+    let mut rules = one_seat();
+    rules.blackjack_payout = 1.2;
+    let result = play_all_stand(shoe, rules);
+    assert_outcome(&result, 0, 0, Outcome::BlackjackWin);
+    assert_net(&result, 0, 1.2);
+}
+
+#[test]
+fn settle_player_blackjack_1to1() {
+    let shoe = vec![c(ACE), c(SEVEN), c(KING), c(TEN)];
+    let mut rules = one_seat();
+    rules.blackjack_payout = 1.0;
+    let result = play_all_stand(shoe, rules);
+    assert_outcome(&result, 0, 0, Outcome::BlackjackWin);
+    assert_net(&result, 0, 1.0);
+}
+
+#[test]
+fn settle_both_blackjack_push() {
+    let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Push);
+    assert_net(&result, 0, 0.0);
+}
+
+#[test]
+fn settle_dealer_blackjack_loss() {
+    // P: T+9=19, D: A+K=BJ
+    let shoe = vec![c(TEN), c(ACE), c(NINE), c(KING)];
+    let result = play_all_stand(shoe, one_seat());
+    assert!(result.dealer_blackjack);
+    assert_outcome(&result, 0, 0, Outcome::DealerBlackjackLoss);
+    assert_net(&result, 0, -1.0);
+}
+
+#[test]
+fn settle_surrender() {
+    // P: T+6=16, surrenders. D: 9+T=19.
+    let shoe = vec![c(TEN), c(NINE), c(SIX), c(TEN)];
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::Late;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Surrender) {
+                Decision::Play(Action::Surrender)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert_outcome(&result, 0, 0, Outcome::Surrender);
+    assert_net(&result, 0, -0.5);
+}
+
+#[test]
+fn settle_player_bust() {
+    // P: T+6=16, hits T → 26 bust. D: 7+T=17
+    let shoe = vec![c(TEN), c(SEVEN), c(SIX), c(TEN), c(TEN)];
+    let result = play_all_hit(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Bust);
+    assert_net(&result, 0, -1.0);
+}
+
+#[test]
+fn settle_player_bust_even_if_dealer_busts() {
+    // P: T+6=16, hits T → 26. D: 6+T=16, would draw T → 26.
+    // Player bust loses regardless.
+    let shoe = vec![c(TEN), c(SIX), c(SIX), c(TEN), c(TEN), c(TEN)];
+    let result = play_all_hit(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Bust);
+    assert_net(&result, 0, -1.0);
+}
+
+#[test]
+fn settle_dealer_bust() {
+    // P: T+8=18 (stands). D: 6+T=16, draws T → 26, bust.
+    let shoe = vec![c(TEN), c(SIX), c(EIGHT), c(TEN), c(TEN)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Win);
+    assert_net(&result, 0, 1.0);
+}
+
+#[test]
+fn settle_higher_total_wins() {
+    // P: T+9=19, D: T+8=18.
+    let shoe = vec![c(TEN), c(TEN), c(NINE), c(EIGHT)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Win);
+    assert_net(&result, 0, 1.0);
+}
+
+#[test]
+fn settle_lower_total_loses() {
+    // P: T+7=17, D: T+9=19.
+    let shoe = vec![c(TEN), c(TEN), c(SEVEN), c(NINE)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Loss);
+    assert_net(&result, 0, -1.0);
+}
+
+#[test]
+fn settle_equal_totals_push() {
+    // P: T+8=18, D: T+8=18.
+    let shoe = vec![c(TEN), c(TEN), c(EIGHT), c(EIGHT)];
+    let result = play_all_stand(shoe, one_seat());
+    assert_outcome(&result, 0, 0, Outcome::Push);
+    assert_net(&result, 0, 0.0);
+}
+
+// ===========================================================================
+// Insurance and even money
+// ===========================================================================
+
+#[test]
+fn insurance_wins_on_dealer_blackjack() {
+    // P: T+9=19, D: A+K=BJ. Player takes insurance.
+    let shoe = vec![c(TEN), c(ACE), c(NINE), c(KING)];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedInsurance { .. } => Decision::Insurance(true),
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(result.dealer_blackjack);
+    // Hand net: -1.0, insurance net: +1.0, total: 0.0
+    assert_eq!(result.seats[0].insurance_net, 1.0);
+    assert_net(&result, 0, 0.0);
+}
+
+#[test]
+fn insurance_loses_on_no_blackjack() {
+    // P: T+8=18, D: A+6=soft 17 (no BJ). Player takes insurance.
+    let shoe = vec![c(TEN), c(ACE), c(EIGHT), c(SIX)];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedInsurance { .. } => Decision::Insurance(true),
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!result.dealer_blackjack);
+    // Hand wins +1.0, insurance loses -0.5, total: +0.5
+    assert!((result.seats[0].insurance_net - (-0.5)).abs() < 1e-9);
+    assert_net(&result, 0, 0.5);
+}
+
+#[test]
+fn even_money_taken() {
+    // P: A+T=BJ, D shows A. Player takes even money → +1.0 immediately.
+    let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(true),
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(result.seats[0].even_money_taken);
+    assert_net(&result, 0, 1.0);
+}
+
+#[test]
+fn even_money_declined_both_bj() {
+    // P: A+T=BJ, D: A+K=BJ. Even money declined → push (0).
+    let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!result.seats[0].even_money_taken);
+    assert_net(&result, 0, 0.0);
+}
+
+#[test]
+fn no_insurance_when_not_offered() {
+    // D shows A but insurance_offered = false. No insurance step should appear.
+    let shoe = vec![c(TEN), c(ACE), c(EIGHT), c(SIX)];
+    let mut rules = one_seat();
+    rules.insurance_offered = false;
+    rules.even_money_offered = false;
+    let mut saw_insurance = false;
+    let _result = play_round(shoe, rules, |step| match step {
+        Step::NeedInsurance { .. } => {
+            saw_insurance = true;
+            Decision::Insurance(false)
+        }
+        Step::NeedEvenMoney { .. } => {
+            saw_insurance = true;
+            Decision::EvenMoney(false)
+        }
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!saw_insurance);
+}
+
+// ===========================================================================
+// §4 Rule variants — dealer
+// ===========================================================================
+
+#[test]
+fn h17_dealer_hits_soft_17() {
+    // D: A+6 = soft 17. With H17, dealer hits. Gets 3 → soft 20.
+    let shoe = vec![c(TEN), c(ACE), c(EIGHT), c(SIX), c(THREE)];
+    let mut rules = one_seat();
+    rules.dealer_hits_soft_17 = true;
+    let result = play_all_stand(shoe, rules);
+    assert_eq!(result.dealer_total, 20);
+}
+
+#[test]
+fn s17_dealer_stands_soft_17() {
+    // D: A+6 = soft 17. With S17, dealer stands.
+    let shoe = vec![c(TEN), c(ACE), c(EIGHT), c(SIX)];
+    let result = play_all_stand(shoe, one_seat()); // S17 by default
+    assert_eq!(result.dealer_total, 17);
+}
+
+#[test]
+fn h17_dealer_hits_a7_stands() {
+    // D: A+7 = soft 18. With H17, dealer stands on soft 18.
+    let shoe = vec![c(TEN), c(ACE), c(EIGHT), c(SEVEN)];
+    let mut rules = one_seat();
+    rules.dealer_hits_soft_17 = true;
+    let result = play_all_stand(shoe, rules);
+    assert_eq!(result.dealer_total, 18);
+}
+
+// ===========================================================================
+// §4 Rule variants — splitting
+// ===========================================================================
+
+#[test]
+fn split_pair() {
+    // P: 8+8, splits. First hand: 8+T=18, stand. Second hand: 8+9=17, stand.
+    // D: 6+T=16, draws 5=21.
+    let shoe = vec![
+        c(EIGHT), // P card 1
+        c(SIX),   // D up
+        c(EIGHT), // P card 2
+        c(TEN),   // D hole
+        // After split:
+        c(TEN),  // first hand gets T → 8+T=18
+        c(NINE), // second hand gets 9 → 8+9=17
+        c(FIVE), // dealer draws → 6+T+5=21
+    ];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 2);
+    // Both hands lose to dealer 21.
+    assert_outcome(&result, 0, 0, Outcome::Loss); // 18 < 21
+    assert_outcome(&result, 0, 1, Outcome::Loss); // 17 < 21
+    assert_net(&result, 0, -2.0);
+}
+
+#[test]
+fn split_aces_one_card_each() {
+    // P: A+A, splits. Each gets one card, stands automatically.
+    // First: A+T=21 (not BJ, it's a split hand). Second: A+5=soft 16.
+    // D: 7+T=17.
+    let shoe = vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole
+        c(TEN),   // first split hand: A+T = 21
+        c(FIVE),  // second split hand: A+5 = 16
+    ];
+    let rules = one_seat(); // hit_split_aces = false (default)
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 2);
+    // A+T after split = 21 but NOT blackjack → wins 1:1
+    assert_outcome(&result, 0, 0, Outcome::Win);
+    assert!((result.seats[0].hands[0].net - 1.0).abs() < 1e-9);
+    // A+5 = soft 16 < 17 → loss
+    assert_outcome(&result, 0, 1, Outcome::Loss);
+}
+
+#[test]
+fn max_split_hands_respected() {
+    // P: 8+8, split to 4 hands. Need enough 8s and fill cards.
+    // Deal: 8(P_c1), 7(D_up), 8(P_c2), T(D_hole)
+    // Split 1: hands=[8],[8]. enter_play deals to hand 0.
+    //   hand 0 gets 8 → [8,8] → pair, split again
+    // Split 2: hands=[8],[8],[8]. enter_play deals to hand 0.
+    //   hand 0 gets 8 → [8,8] → pair, split again
+    // Split 3: hands=[8],[8],[8],[8]. enter_play deals to hand 0.
+    //   hand 0 gets T → [8,T]=18. Stand.
+    //   hand 1 gets T → [8,T]=18. Stand.
+    //   hand 2 gets T → [8,T]=18. Stand.
+    //   hand 3 gets T → [8,T]=18. Stand.
+    // D: 7+T=17.
+    let shoe = vec![
+        c(EIGHT), // P card 1
+        c(SEVEN), // D up
+        c(EIGHT), // P card 2
+        c(TEN),   // D hole
+        c(EIGHT), // split 1: hand 0 gets 8 → pair
+        c(EIGHT), // split 2: hand 0 gets 8 → pair
+        c(TEN),   // split 3: hand 0 gets T → 18
+        c(TEN),   // hand 1 gets T → 18
+        c(TEN),   // hand 2 gets T → 18
+        c(TEN),   // hand 3 gets T → 18
+    ];
+    let mut rules = one_seat();
+    rules.max_split_hands = 4;
+    let mut split_count = 0;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                split_count += 1;
+                Decision::Play(Action::Split)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 4);
+    assert_eq!(split_count, 3); // Split 3 times from 1 → 4 hands
+}
+
+#[test]
+fn no_resplit_aces() {
+    // P: A+A, splits. First hand gets A → A+A. Can't resplit (resplit_aces=false).
+    let shoe = vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole
+        c(ACE),   // first split hand: A+A — but can't resplit
+        c(FIVE),  // second split hand: A+5
+    ];
+    let rules = one_seat(); // resplit_aces = false
+    let mut tried_resplit = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else {
+                if view.is_pair && !view.allowed.is_allowed(Action::Split) {
+                    tried_resplit = true;
+                }
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    // Should have 2 hands (not 3).
+    assert_eq!(result.seats[0].hands.len(), 2);
+}
+
+#[test]
+fn double_after_split() {
+    // P: 5+5, splits. First hand: 5+6=11, doubles, gets T → 21.
+    // Second hand: 5+8=13, hits 5 → 18. D: 7+T=17.
+    // Deal: 5(P_c1), 7(D_up), 5(P_c2), T(D_hole)
+    // Split: hand 0=[5], hand 1=[5]
+    // enter_play: hand 0 gets 6 → [5,6]=11, doubles, gets T → 21
+    // enter_play: hand 1 gets 8 → [5,8]=13, hits 5 → 18
+    // D: 7+T=17
+    let shoe = vec![
+        c(FIVE),  // P card 1
+        c(SEVEN), // D up
+        c(FIVE),  // P card 2
+        c(TEN),   // D hole
+        c(SIX),   // hand 0: 5+6=11
+        c(TEN),   // hand 0 doubles: 5+6+T=21
+        c(EIGHT), // hand 1: 5+8=13
+        c(FIVE),  // hand 1 hits: 5+8+5=18
+    ];
+    let rules = one_seat(); // double_after_split = true
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else if view.best_total == 11 && view.allowed.is_allowed(Action::Double) {
+                Decision::Play(Action::Double)
+            } else if view.allowed.is_allowed(Action::Hit) && view.best_total < 17 {
+                Decision::Play(Action::Hit)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 2);
+    assert_outcome(&result, 0, 0, Outcome::Win); // 21 > 17, doubled
+    assert!((result.seats[0].hands[0].net - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn no_double_after_split_when_disabled() {
+    // Same setup but DAS disabled.
+    // Deal: 5(P), 7(D_up), 5(P), T(D_hole)
+    // Split: hand 0=[5], hand 1=[5]
+    // hand 0 gets 6 → 11, can't double (DAS off), hits T → 21
+    // hand 1 gets 8 → 13, hits 5 → 18
+    let shoe = vec![
+        c(FIVE),  // P card 1
+        c(SEVEN), // D up
+        c(FIVE),  // P card 2
+        c(TEN),   // D hole
+        c(SIX),   // hand 0: 5+6=11
+        c(TEN),   // hand 0 hits: 5+6+T=21
+        c(EIGHT), // hand 1: 5+8=13
+        c(FIVE),  // hand 1 hits: 5+8+5=18
+    ];
+    let mut rules = one_seat();
+    rules.double_after_split = false;
+    let mut double_was_allowed = false;
+    let _result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else {
+                if view.is_split_hand && view.allowed.is_allowed(Action::Double) {
+                    double_was_allowed = true;
+                }
+                if view.allowed.is_allowed(Action::Hit) && view.best_total < 17 {
+                    Decision::Play(Action::Hit)
+                } else {
+                    Decision::Play(Action::Stand)
+                }
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!double_was_allowed);
+}
+
+// ===========================================================================
+// §4 Rule variants — surrender
+// ===========================================================================
+
+#[test]
+fn late_surrender_offered_after_peek() {
+    // D shows 9 (no peek needed for non-A non-T), P: T+6=16.
+    // Late surrender should be available.
+    let shoe = vec![c(TEN), c(NINE), c(SIX), c(TEN)];
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::Late;
+    let mut surrender_was_allowed = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Surrender) {
+                surrender_was_allowed = true;
+                Decision::Play(Action::Surrender)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(surrender_was_allowed);
+    assert_outcome(&result, 0, 0, Outcome::Surrender);
+}
+
+#[test]
+fn late_surrender_not_offered_when_dealer_bj() {
+    // D: A+K=BJ. With US peek, round ends at peek — no surrender window.
+    let shoe = vec![c(TEN), c(ACE), c(SIX), c(KING)];
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::Late;
+    let mut surrender_seen = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Surrender) {
+                surrender_seen = true;
+            }
+            Decision::Play(Action::Stand)
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!surrender_seen);
+    assert!(result.dealer_blackjack);
+}
+
+#[test]
+fn early_surrender_before_peek() {
+    // D shows A, early surrender available (EarlyAll).
+    // P: T+6=16, surrenders BEFORE peek/insurance.
+    let shoe = vec![c(TEN), c(ACE), c(SIX), c(KING)];
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::EarlyAll;
+    rules.insurance_offered = false;
+    rules.even_money_offered = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Surrender) {
+                Decision::Play(Action::Surrender)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert_outcome(&result, 0, 0, Outcome::Surrender);
+    assert_net(&result, 0, -0.5);
+}
+
+#[test]
+fn early_except_ace_no_surrender_vs_ace() {
+    // D shows A with EarlyExceptAce. No early surrender offered.
+    let shoe = vec![c(TEN), c(ACE), c(SIX), c(SEVEN)]; // D: A+7 = 18
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::EarlyExceptAce;
+    let mut early_surrender_offered = false;
+    let _result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            // In early surrender phase, we'd see surrender allowed.
+            // But with EarlyExceptAce vs Ace, no early surrender.
+            if view.allowed.is_allowed(Action::Surrender) {
+                early_surrender_offered = true;
+            }
+            Decision::Play(Action::Stand)
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    // No surrender should have been offered at all (no late surrender either since rule is Early*).
+    assert!(!early_surrender_offered);
+}
+
+// ===========================================================================
+// §4 Rule variants — doubling restrictions
+// ===========================================================================
+
+#[test]
+fn double_on_any_two() {
+    // P: 7+2=9, can double with AnyTwo.
+    let shoe = vec![c(SEVEN), c(TEN), c(TWO), c(TEN), c(TEN)];
+    let rules = one_seat(); // double_on = AnyTwo
+    let mut could_double = false;
+    play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.best_total == 9 && view.allowed.is_allowed(Action::Double) {
+                could_double = true;
+            }
+            Decision::Play(Action::Stand)
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(could_double);
+}
+
+#[test]
+fn double_on_ten_eleven_restricts() {
+    // P: 7+2=9. With TenEleven, can't double.
+    let shoe = vec![c(SEVEN), c(TEN), c(TWO), c(TEN)];
+    let mut rules = one_seat();
+    rules.double_on = DoubleOn::TenEleven;
+    let mut could_double = false;
+    play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.best_total == 9 && view.allowed.is_allowed(Action::Double) {
+                could_double = true;
+            }
+            Decision::Play(Action::Stand)
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!could_double);
+}
+
+// ===========================================================================
+// ENHC
+// ===========================================================================
+
+#[test]
+fn enhc_dealer_draws_hole_after_play() {
+    // Under ENHC, dealer has no hole card during play.
+    // P: T+8=18, stands. Dealer: 7, then draws T=17.
+    // (No peek, no insurance under ENHC by default.)
+    let shoe = vec![
+        c(TEN),   // P card 1
+        c(SEVEN), // D up
+        c(EIGHT), // P card 2
+        // No hole card yet under ENHC
+        c(TEN),   // D second card (drawn after play) → 17
+    ];
+    let mut rules = one_seat();
+    rules.hole_card = HoleCardRule::Enhc;
+    rules.insurance_offered = false;
+    rules.even_money_offered = false;
+    let result = play_all_stand(shoe, rules);
+    assert_eq!(result.dealer_total, 17);
+    assert_outcome(&result, 0, 0, Outcome::Win); // 18 > 17
+}
+
+#[test]
+fn enhc_original_bet_only_on_dealer_bj() {
+    // ENHC with original_bet_only: doubled hand loses only 1 unit.
+    // P: 5+6=11, doubles with T → 21. D: A, draws K → BJ.
+    let shoe = vec![
+        c(FIVE),  // P card 1
+        c(ACE),   // D up
+        c(SIX),   // P card 2
+        c(TEN),   // P doubles → 21
+        c(KING),  // D second card → BJ
+    ];
+    let mut rules = one_seat();
+    rules.hole_card = HoleCardRule::Enhc;
+    rules.enhc_lose = EnhcLose::OriginalBetOnly;
+    rules.insurance_offered = false;
+    rules.even_money_offered = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Double) {
+                Decision::Play(Action::Double)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(result.dealer_blackjack);
+    // Only original bet (1.0) is lost, not the doubled bet (2.0).
+    assert_net(&result, 0, -1.0);
+}
+
+#[test]
+fn enhc_all_lost_on_dealer_bj() {
+    // ENHC with enhc_lose=All: doubled hand loses full bet.
+    let shoe = vec![
+        c(FIVE), c(ACE), c(SIX),
+        c(TEN),  // P double card → 21
+        c(KING), // D second card → BJ
+    ];
+    let mut rules = one_seat();
+    rules.hole_card = HoleCardRule::Enhc;
+    rules.enhc_lose = EnhcLose::All;
+    rules.insurance_offered = false;
+    rules.even_money_offered = false;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Double) {
+                Decision::Play(Action::Double)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(result.dealer_blackjack);
+    assert_net(&result, 0, -2.0);
+}
+
+// ===========================================================================
+// Dealer behavior
+// ===========================================================================
+
+#[test]
+fn dealer_skips_draw_when_all_busted() {
+    // All hands bust. With dealer_plays_if_all_resolved=false, dealer doesn't draw.
+    let shoe = vec![
+        c(TEN),   // P card 1
+        c(SEVEN), // D up
+        c(SIX),   // P card 2 → 16
+        c(TEN),   // D hole
+        c(TEN),   // P hits → 26 bust
+        // No dealer draw needed
+    ];
+    let mut rules = one_seat();
+    rules.dealer_plays_if_all_resolved = false;
+    let result = play_all_hit(shoe, rules);
+    assert_outcome(&result, 0, 0, Outcome::Bust);
+    // Dealer hand should have only the up card + hole card (no draws).
+    assert_eq!(result.dealer_cards.len(), 2);
+}
+
+// ===========================================================================
+// Multi-seat ordering
+// ===========================================================================
+
+#[test]
+fn multi_seat_left_to_right() {
+    // 3 seats, all stand. Verify deal order and results.
+    // Deal: S0_c1=T, S1_c1=9, S2_c1=8, D_up=7, S0_c2=8, S1_c2=9, S2_c2=T, D_hole=T
+    // S0: T+8=18, S1: 9+9=18, S2: 8+T=18, D: 7+T=17.
+    let shoe = vec![
+        c(TEN), c(NINE), c(EIGHT), // S0, S1, S2 card 1
+        c(SEVEN),                   // D up
+        c(EIGHT), c(NINE), c(TEN), // S0, S1, S2 card 2
+        c(TEN),                     // D hole
+    ];
+    let rules = Rules { seats: 3, ..Rules::default() };
+    let result = play_all_stand(shoe, rules);
+
+    assert_eq!(result.seats.len(), 3);
+    assert_eq!(result.dealer_total, 17);
+    // All seats: 18 > 17 → win.
+    for s in 0..3 {
+        assert_outcome(&result, s, 0, Outcome::Win);
+        assert_net(&result, s, 1.0);
+    }
+}
+
+// ===========================================================================
+// Cut card behavior
+// ===========================================================================
+
+#[test]
+fn needs_shuffle_after_cut_card() {
+    // Small stacked shoe. After dealing most cards, cut card should be reached.
+    let shoe_cards: Vec<_> = (0..10).map(|_| c(TEN)).collect();
+    let _shoe = Shoe::from_order(shoe_cards);
+    // from_order sets cut_position = len, so it's never reached.
+    // Test with a real shoe instead.
+    let mut rules = one_seat();
+    rules.decks = 1;
+    rules.penetration = 0.5; // cut at 26 cards
+
+    let mut table = Table::new(rules);
+    // Need to shuffle first.
+    use rand::SeedableRng;
+    use rand_xoshiro::Xoshiro256PlusPlus;
+    let mut rng = Xoshiro256PlusPlus::seed_from_u64(42);
+    table.shuffle_and_burn(&mut rng, &mut ());
+
+    // Play rounds until cut card is reached.
+    let mut rounds = 0;
+    while !table.needs_shuffle() && rounds < 20 {
+        let mut step = table.begin_round(&mut ());
+        loop {
+            match step {
+                Step::RoundComplete(_) => break,
+                Step::NeedDecision { .. } => {
+                    step = table.apply(Decision::Play(Action::Stand), &mut ());
+                }
+                Step::NeedInsurance { .. } => {
+                    step = table.apply(Decision::Insurance(false), &mut ());
+                }
+                Step::NeedEvenMoney { .. } => {
+                    step = table.apply(Decision::EvenMoney(false), &mut ());
+                }
+            }
+        }
+        rounds += 1;
+    }
+    // After some rounds, the cut card should be reached.
+    assert!(table.needs_shuffle(), "cut card should be reached after {rounds} rounds");
+}
+
+// ===========================================================================
+// Split-then-bust
+// ===========================================================================
+
+#[test]
+fn split_then_bust_first_hand() {
+    // P: 6+6, splits. First hand: 6+T=16, hits T → 26 bust. Second: 6+9=15, hits 5 → 20.
+    // D: 7+T=17. First busts, second wins.
+    let shoe = vec![
+        c(SIX),   // P card 1
+        c(SEVEN), // D up
+        c(SIX),   // P card 2
+        c(TEN),   // D hole
+        c(TEN),   // hand 0: 6+T = 16
+        c(TEN),   // hand 0 hits → bust (26)
+        c(NINE),  // hand 1: 6+9 = 15
+        c(FIVE),  // hand 1 hits → 20
+    ];
+    let result = play_round(shoe, one_seat(), |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else if view.best_total < 17 && view.allowed.is_allowed(Action::Hit) {
+                Decision::Play(Action::Hit)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 2);
+    assert_outcome(&result, 0, 0, Outcome::Bust);
+    assert_outcome(&result, 0, 1, Outcome::Win); // 20 > 17
+}
+
+// ===========================================================================
+// Hit split aces
+// ===========================================================================
+
+#[test]
+fn hit_split_aces_when_allowed() {
+    // P: A+A, splits. With hit_split_aces=true, can hit after split.
+    // Deal: A(P_c1), 7(D_up), A(P_c2), T(D_hole)
+    // Split: hand 0=[A], hand 1=[A]
+    // enter_play: hand 0 gets 5 → [A,5]=soft 16, hit gets 5 → soft 21.
+    // enter_play: hand 1 gets T → [A,T]=21.
+    // D: 7+T=17.
+    let shoe = vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole
+        c(FIVE),  // hand 0: A+5 = soft 16
+        c(FIVE),  // hand 0 hits: A+5+5 = soft 21
+        c(TEN),   // hand 1: A+T = 21
+    ];
+    let mut rules = one_seat();
+    rules.hit_split_aces = true;
+    let result = play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.is_pair && view.allowed.is_allowed(Action::Split) {
+                Decision::Play(Action::Split)
+            } else if view.best_total < 17 && view.allowed.is_allowed(Action::Hit) {
+                Decision::Play(Action::Hit)
+            } else {
+                Decision::Play(Action::Stand)
+            }
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+
+    assert_eq!(result.seats[0].hands.len(), 2);
+    // Both should be 21.
+    assert_outcome(&result, 0, 0, Outcome::Win);
+    assert_outcome(&result, 0, 1, Outcome::Win);
+}
+
+// ===========================================================================
+// No splitting allowed (max_split_hands = 1)
+// ===========================================================================
+
+#[test]
+fn no_split_when_max_1() {
+    let shoe = vec![c(EIGHT), c(SEVEN), c(EIGHT), c(TEN)];
+    let mut rules = one_seat();
+    rules.max_split_hands = 1;
+    let mut split_allowed = false;
+    play_round(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } => {
+            if view.allowed.is_allowed(Action::Split) {
+                split_allowed = true;
+            }
+            Decision::Play(Action::Stand)
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    assert!(!split_allowed);
+}
+
+// ===========================================================================
+// Peek with dealer showing 10-value
+// ===========================================================================
+
+#[test]
+fn peek_dealer_ten_no_bj() {
+    // D shows T, hole is 7 (no BJ). Play continues normally.
+    let shoe = vec![c(EIGHT), c(TEN), c(NINE), c(SEVEN)];
+    let result = play_all_stand(shoe, one_seat());
+    assert!(!result.dealer_blackjack);
+    assert_eq!(result.dealer_total, 17);
+    assert_outcome(&result, 0, 0, Outcome::Push); // 17 == 17? No, P=17, D=17.
+    // P: 8+9=17, D: T+7=17 → push
+    assert_outcome(&result, 0, 0, Outcome::Push);
+}
+
+#[test]
+fn peek_dealer_ten_has_bj() {
+    // D shows T, hole is A → BJ. Round ends immediately.
+    let shoe = vec![c(EIGHT), c(TEN), c(NINE), c(ACE)];
+    let result = play_all_stand(shoe, one_seat());
+    assert!(result.dealer_blackjack);
+    assert_outcome(&result, 0, 0, Outcome::DealerBlackjackLoss);
+}

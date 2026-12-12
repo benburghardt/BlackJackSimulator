@@ -1,0 +1,89 @@
+# AGENTS.md
+
+<!--
+Where to look and what the rules are. Keep under 150 lines.
+-->
+
+## What this is
+
+A high-throughput blackjack strategy simulator. Rust workspace, no frameworks.
+
+Read [DOCS-SYSTEM.md](DOCS-SYSTEM.md) once before your first change.
+
+## Repo map
+
+```
+crates/
+  bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
+docs/            Documentation set
+  spec/          Requirements by domain
+  decisions/     Architecture decision records
+```
+
+## Where to look
+
+| I need to know… | Read |
+|---|---|
+| What the system must do | `docs/spec/index.md`, then the domain file |
+| Full project specification | `SPEC.md` |
+| Why a technology was chosen | `docs/decisions/` |
+| How the system is shaped | `docs/architecture.md` |
+| Spec ambiguity resolutions | `docs/DECISIONS.md` |
+| What a specific function does | the code — it is not documented elsewhere |
+
+## Finding an implementation
+
+Requirements are tagged in the code. To locate any behavior:
+
+```bash
+grep -rn "\[FR-ENGINE-003\]" crates/ tests/
+```
+
+## Conventions
+
+**Requirement tags.** Tag implementations with `// [FR-XXXX-NNN]` on the
+function or block that satisfies them. Square brackets are required. Tag the
+smallest meaningful unit, once per site.
+
+**Tests.** Scenario tests covering a requirement are grouped and named to
+indicate the behavior they verify. Use `#[test]` with descriptive names.
+
+**Commits.** `<type>(<scope>): <summary> [<IDs>]`
+Example: `feat(engine): add settlement logic [FR-ENGINE-005]`
+
+**Naming.** Files: `snake_case`. Types: `PascalCase`. Functions: `snake_case`.
+Constants: `UPPER_SNAKE_CASE`.
+
+**Dependency direction.** `bj-strategy → bj-core`. `bj-sim → bj-strategy`.
+Core has no upstream dependencies beyond std and the listed Cargo deps.
+
+**Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
+public API except on debug assertions for impossible states.
+
+## Commands
+
+```bash
+cargo test --workspace            # run all tests
+cargo test --workspace -- --ignored  # run ignored tests (allocation test)
+cargo clippy --workspace          # lint
+cargo build --release             # release build
+```
+
+Run `clippy` before considering any change complete.
+
+## Rules
+
+- Do not add dependencies without flagging it first.
+- Do not commit `.env` or anything containing secrets.
+- All money values in settlement are `f64` units of the base bet (1.0).
+- `Table` must remain `Clone` — required by oracle strategies.
+- No heap allocation in the round hot path (`SmallVec`, not `Vec`, for per-hand data).
+
+## Documentation contract
+
+A change is not complete until:
+
+1. New or changed behavior is reflected in `docs/spec/<domain>.md`
+2. Implementation and tests carry their requirement tags
+3. Any decision made along the way is recorded as an ADR
+4. `cargo clippy --workspace` passes with no warnings

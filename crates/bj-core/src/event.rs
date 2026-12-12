@@ -1,0 +1,68 @@
+use serde::{Deserialize, Serialize};
+
+use crate::action::Action;
+use crate::card::Card;
+
+/// Where a card is dealt to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DealTarget {
+    Seat(u8),
+    DealerUp,
+    DealerHole,
+    /// A card dealt to a specific split hand.
+    SeatHand { seat: u8, hand_idx: u8 },
+}
+
+/// Outcome of a single player hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Win,
+    Loss,
+    Push,
+    BlackjackWin,
+    Surrender,
+    Bust,
+    DealerBlackjackLoss,
+}
+
+/// Events emitted during a round.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum GameEvent {
+    Shuffle,
+    Burn { card_count: u8 },
+    Deal { to: DealTarget, card: Card },
+    HoleCardRevealed { card: Card },
+    InsuranceOffered { seat: u8 },
+    InsuranceTaken { seat: u8, taken: bool },
+    EvenMoneyOffered { seat: u8 },
+    EvenMoneyTaken { seat: u8, taken: bool },
+    Peek { blackjack: bool },
+    PlayerDecision { seat: u8, hand_idx: u8, action: Action },
+    Split { seat: u8 },
+    DealerDraw { card: Card },
+    Settle { seat: u8, hand_idx: u8, outcome: Outcome, net: f64 },
+    RoundEnd,
+}
+
+/// Observer receives game events with no allocation in the hot path. [FR-ENGINE-006]
+pub trait Observer {
+    fn observe(&mut self, event: &GameEvent);
+}
+
+/// No-op observer. `()` implements Observer as a zero-cost no-op.
+impl Observer for () {
+    #[inline]
+    fn observe(&mut self, _event: &GameEvent) {}
+}
+
+/// Observer that collects events into a Vec (for testing).
+#[derive(Debug, Default)]
+pub struct EventLog {
+    pub events: Vec<GameEvent>,
+}
+
+impl Observer for EventLog {
+    fn observe(&mut self, event: &GameEvent) {
+        self.events.push(event.clone());
+    }
+}

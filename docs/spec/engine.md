@@ -1,0 +1,189 @@
+# Engine Specification
+
+**Domain code:** `ENGINE`
+**Owns:** Core simulation — cards, shoe, hands, the round state machine, settlement, table rules, and game events.
+**Related:** [SPEC.md](../../SPEC.md) §3–5 · [ADR-0001](../decisions/0001-state-machine-round-engine.md)
+
+## Context
+
+The engine is the foundation everything else builds on. It must be correct
+(a wrong blackjack rule invalidates every result), deterministic (same seed →
+same output), and fast enough that 100M rounds finish in minutes. It is a
+library crate (`bj-core`) with no I/O or strategy logic — those live in
+separate crates that depend on it.
+
+## Vocabulary
+
+| Term | Means |
+|---|---|
+| Shoe | The dealing container: `num_decks × 52` cards, shuffled together |
+| Cut card | A penetration marker; when reached mid-round, the round finishes and the next round reshuffles |
+| Soft hand | A hand where an ace is counted as 11 without busting |
+| Pair | Exactly two cards of equal **value** (K-Q counts as 10-10) |
+| Blackjack | Two cards totalling 21 on the original deal, **not** after a split |
+| US peek | Dealer checks for blackjack when showing A or 10, before players act |
+| ENHC | European No Hole Card — dealer takes the second card after players act |
+
+---
+
+## Requirements
+
+### FR-ENGINE-001 — Cards stored as u8 rank codes, no suits
+
+**Status:** active
+**Behavior:** A card is a `u8` rank code 0–12 (A, 2–10, J, Q, K). Suits are
+not stored. `value()` returns A=1, 2–9 face value, 10/J/Q/K=10. Raw output
+stores rank values: A=1, 2–9, and 10 for all ten-value cards.
+
+**Constraints:**
+- No strategy or count system in Phase 1 scope needs to distinguish J/Q/K.
+- The u8 rank is available if a future phase needs it.
+
+---
+
+### FR-ENGINE-002 — Shoe with Fisher-Yates shuffle, cut card, and burn
+
+**Status:** active
+**Behavior:** The shoe contains `num_decks × 52` cards, shuffled with
+Fisher-Yates using the shoe RNG. It tracks `cards_dealt`, `cards_remaining`,
+and per-rank remaining counts. When `cards_dealt >= penetration × total`, the
+current round finishes, then the shoe reshuffles before the next round. After
+each shuffle, `burn_cards` cards are discarded face-down — counted as dealt
+but not included in counts (unseen).
+
+**Acceptance:**
+- Per-rank remaining counts are always consistent with actual remaining cards.
+- Cut card mid-round: round completes, next round starts with a fresh shuffle.
+- Burn cards reduce `cards_remaining` but do not affect running count.
+
+---
+
+### FR-ENGINE-003 — Hand evaluation: totals, soft, pair, blackjack, bust
+
+**Status:** active
+**Behavior:** Derived values on a hand: `hard_total`, `best_total` (highest
+non-busting total), `is_soft` (an ace counted as 11 without busting),
+`is_pair` (exactly 2 cards of equal value), `is_blackjack` (2 cards totalling
+21 and not a split hand), `is_bust` (best total > 21).
+
+**Acceptance:**
+- K-Q is a pair (both value 10).
+- A-10 on original deal is blackjack; A-10 after split is not.
+- A-6 is soft 17; A-6-5 is hard 12.
+
+---
+
+### FR-ENGINE-004 — Round engine is a resumable state machine
+
+**Status:** active
+**Behavior:** The round engine is a state machine that yields `Step` variants:
+`NeedDecision`, `NeedInsurance`, or `RoundComplete`. An external driver loop
+calls `begin_round()` and repeatedly calls `apply(decision)`. The engine never
+calls into strategies directly.
+
+**Constraints:**
+- Required by the Python step/Gym API (Phase 4), the Phase 2 visualizer, and
+  the oracle look-ahead.
+- Round sequence follows SPEC.md §5.2 exactly: shuffle check → deal → early
+  surrender → insurance/even money → peek → late surrender → player actions →
+  dealer draw → settle.
+
+**Acceptance:**
+- A round can be driven step-by-step with externally supplied decisions.
+- The state machine never panics on a legal decision sequence.
+
+**Decision:** [ADR-0001](../decisions/0001-state-machine-round-engine.md)
+
+---
+
+### FR-ENGINE-005 — Settlement follows payout rules per outcome
+
+**Status:** active
+**Behavior:** Each hand settles according to SPEC.md §5.3: player blackjack
+pays `blackjack_payout × bet`, surrender loses half the original bet, player
+bust always loses, and equal totals push. Insurance is a separate 0.5-unit
+side bet paying 2:1, recorded separately and included in seat net. Even money
+pays +1 unit and ends the hand.
+
+**Constraints:**
+- ENHC with `enhc_lose = original_bet_only`: only the original 1 unit is lost
+  to dealer blackjack, not doubled/split bets.
+- Player bust loses even if the dealer also busts.
+
+**Acceptance:**
+- One scenario test per row of SPEC.md §5.3.
+- ENHC `original_bet_only` correctly refunds the extra wager on doubled hands.
+
+---
+
+### FR-ENGINE-006 — Event stream emitted to Observer trait
+
+**Status:** active
+**Behavior:** The engine emits typed `GameEvent` values to a `&mut dyn Observer`
+during play: `Shuffle`, `Burn`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
+`InsuranceTaken`, `Peek`, `Decision`, `Split`, `DealerDraw`, `Settle`,
+`RoundEnd`. Phase 1 recorders (Parquet writers, aggregators) are implemented
+as observers.
+
+**Constraints:**
+- No allocation in the hot path for event emission.
+- Events must contain enough information to replay any round visually (Phase 2).
+
+---
+
+### FR-ENGINE-007 — All table rules configurable via Rules struct
+
+**Status:** active
+**Behavior:** Every rule in SPEC.md §4 is a field on the `Rules` struct, loaded
+from the `[rules]` section of an experiment TOML. Defaults match the bold
+values in §4.
+
+**Constraints:**
+- Validation errors must be clear (e.g., incompatible rule combinations).
+- Chart cells that can't be played under active rules produce a warning and use
+  the fallback, not an error.
+
+**Acceptance:**
+- Each rule variant has at least one scenario test exercising it.
+- Loading a TOML with all defaults produces the expected `Rules` struct.
+
+---
+
+### FR-ENGINE-008 — Stacked shoe constructor for deterministic tests
+
+**Status:** active
+**Behavior:** `Shoe::from_order(Vec<u8>)` builds a shoe with a predetermined
+card order, dealing from the front. Used exclusively in tests.
+
+**Acceptance:**
+- Cards dealt from a stacked shoe match the input order exactly.
+
+---
+
+### NFR-ENGINE-001 — No heap allocation per round in hot path
+
+**Status:** active
+**Behavior:** The round loop uses `SmallVec` and reusable buffers. No heap
+allocation occurs during a round. Verified with a counting allocator in a test.
+
+---
+
+### NFR-ENGINE-002 — Table is Clone
+
+**Status:** active
+**Behavior:** `Table` implements `Clone`. Cloning is cheap apart from the shoe
+vector, which should be copy-on-write or sized so cloning is fast. Required by
+the oracle strategies that clone the table to explore alternatives.
+
+---
+
+## Out of scope
+
+- Strategy logic — lives in `STRAT` domain
+- I/O and output formats — lives in `RUN` domain
+- Variable betting — Phase 3
+- Continuous shuffling machine — not planned
+
+## Open questions
+
+- <TBD — none currently; spec is detailed for this domain>
