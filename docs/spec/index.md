@@ -5,7 +5,7 @@
 | Domain | Covers | File | Next ID |
 |---|---|---|---|
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events | [engine.md](engine.md) | `FR-ENGINE-009` |
-| `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-001` |
+| `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-010` |
 | `RUN` | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md) | `FR-RUN-001` |
 
 ## Status legend
@@ -31,6 +31,16 @@
 | `FR-ENGINE-008` | Stacked shoe constructor for deterministic tests | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path | active |
 | `NFR-ENGINE-002` | Table is Clone (required by oracle strategies) | active |
+| `FR-STRAT-001` | Strategy trait with decide/insurance/even_money/privileges/on_event | active |
+| `FR-STRAT-002` | Chart TOML format with hard/soft/pairs tables and cell codes | active |
+| `FR-STRAT-003` | Charts compile to flat lookup; no hashing in hot path | active |
+| `FR-STRAT-004` | book_card.toml transcription of SPEC §6.3 | active |
+| `FR-STRAT-005` | DealerMimic: hit below 17, never doubles/splits/surrenders | active |
+| `FR-STRAT-006` | RandomStrategy: uniform over legal actions | active |
+| `FR-STRAT-007` | NoisyStrategy: error_rate probability of random other action | active |
+| `FR-STRAT-008` | ExploreStrategy: first decision random, then follows base | active |
+| `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
+| `NFR-STRAT-001` | CloneBox enables Box&lt;dyn Strategy&gt; cloning for oracle look-ahead | active |
 
 ## Command map
 

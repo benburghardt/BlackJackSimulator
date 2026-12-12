@@ -1,0 +1,14 @@
+[package]
+name = "bj-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "bjsim"
+path = "src/main.rs"
+
+[dependencies]
+bj-core = { path = "../bj-core" }
+bj-strategy = { path = "../bj-strategy" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"

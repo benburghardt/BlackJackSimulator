@@ -1,0 +1,15 @@
+[package]
+name = "bj-strategy"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bj-core = { path = "../bj-core" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+rand = "0.8"
+rand_xoshiro = "0.6"
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1"

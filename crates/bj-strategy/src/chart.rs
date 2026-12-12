@@ -1,0 +1,257 @@
+// [FR-STRAT-003]
+
+use bj_core::action::Action;
+use bj_core::view::DecisionView;
+
+use crate::cell::CellCode;
+use crate::strategy::{Privileges, SeatRng, Strategy};
+
+/// Dealer up-card column index: value 2–10 → 0–8, Ace(1) → 9.
+#[inline]
+fn dealer_col(up_value: u8) -> usize {
+    match up_value {
+        2..=10 => (up_value - 2) as usize,
+        1 => 9, // Ace
+        _ => unreachable!(),
+    }
+}
+
+/// Compiled strategy chart with flat array lookup.
+///
+/// - `hard[i][j]`: hard total (4..=21) → i = total - 4, j = dealer_col
+/// - `soft[i][j]`: soft total (12..=21, with ace counted as 11) → i = total - 12, j = dealer_col
+///   Note: soft 12 = A+A (can't split), included as index 0
+/// - `pairs[i][j]`: pair value (1..=10, where 1=Ace) → i = value - 1, j = dealer_col
+#[derive(Debug, Clone)]
+pub struct CompiledChart {
+    pub id: String,
+    pub name: String,
+    /// hard[18][10]: rows for hard 4–21
+    pub hard: [[CellCode; 10]; 18],
+    /// soft[10][10]: rows for soft 12–21
+    pub soft: [[CellCode; 10]; 10],
+    /// pairs[10][10]: rows for pair value 1(A)–10
+    pub pairs: [[CellCode; 10]; 10],
+}
+
+impl CompiledChart {
+    /// Look up the cell code for a given hand state.
+    ///
+    /// Lookup order (§6.2):
+    /// 1. If pair + splitting allowed + pair cell is a split code → use pair cell
+    /// 2. Else soft hand → soft table
+    /// 3. Else → hard table
+    pub fn lookup(
+        &self,
+        view: &DecisionView,
+        splitting_allowed: bool,
+    ) -> CellCode {
+        let col = dealer_col(view.dealer_up.value());
+
+        // Check pair table first.
+        if view.is_pair && view.num_cards == 2 {
+            let pair_value = view.cards[0].value();
+            let pair_idx = (pair_value - 1) as usize; // value 1(A)→0, 2→1, ..., 10→9
+            let cell = self.pairs[pair_idx][col];
+            if splitting_allowed && cell.is_split() {
+                return cell;
+            }
+            // Fall through to soft/hard if pair cell is not a split code
+            // or splitting isn't allowed.
+        }
+
+        // Soft hand → soft table.
+        if view.is_soft {
+            let total = view.best_total;
+            if (12..=21).contains(&total) {
+                let idx = (total - 12) as usize;
+                return self.soft[idx][col];
+            }
+        }
+
+        // Hard table.
+        let total = view.hard_total.clamp(4, 21);
+        let idx = (total - 4) as usize;
+        self.hard[idx][col]
+    }
+}
+
+/// Default chart: Stand on hard 17+ and soft 19+, Hit otherwise.
+impl Default for CompiledChart {
+    fn default() -> Self {
+        let mut hard = [[CellCode::H; 10]; 18];
+        // Hard 17–21 → Stand (indices 13–17)
+        for row in &mut hard[13..] {
+            *row = [CellCode::S; 10];
+        }
+
+        let mut soft = [[CellCode::H; 10]; 10];
+        // Soft 19–21 → Stand (indices 7–9, since soft 12 is index 0)
+        for row in &mut soft[7..] {
+            *row = [CellCode::S; 10];
+        }
+
+        let pairs = [[CellCode::H; 10]; 10];
+
+        CompiledChart {
+            id: String::new(),
+            name: String::new(),
+            hard,
+            soft,
+            pairs,
+        }
+    }
+}
+
+/// A strategy backed by a compiled chart.
+#[derive(Debug, Clone)]
+pub struct ChartStrategy {
+    chart: CompiledChart,
+    das: bool,
+}
+
+impl ChartStrategy {
+    pub fn new(chart: CompiledChart, das: bool) -> Self {
+        Self { chart, das }
+    }
+
+    pub fn chart(&self) -> &CompiledChart {
+        &self.chart
+    }
+}
+
+impl Strategy for ChartStrategy {
+    fn id(&self) -> &str {
+        &self.chart.id
+    }
+
+    fn decide(&mut self, view: &DecisionView, _rng: &mut SeatRng) -> Action {
+        let splitting_allowed = view.allowed.is_allowed(Action::Split)
+            || (view.is_pair && view.num_cards == 2);
+        let code = self.chart.lookup(view, splitting_allowed);
+        code.resolve(view.allowed, self.das)
+    }
+
+    fn privileges(&self) -> Privileges {
+        Privileges::NONE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bj_core::action::AllowedActions;
+    use bj_core::card::Card;
+
+    fn make_view(
+        cards: &[u8],
+        dealer_up: u8,
+        allowed_bits: u8,
+    ) -> DecisionView {
+        let card_objs: Vec<Card> = cards.iter().map(|&r| Card::new(r)).collect();
+        let mut hand = bj_core::Hand::new();
+        for &c in &card_objs {
+            hand.push(c);
+        }
+        DecisionView {
+            cards: card_objs,
+            best_total: hand.best_total(),
+            hard_total: hand.hard_total(),
+            is_soft: hand.is_soft(),
+            is_pair: hand.is_pair(),
+            num_cards: hand.num_cards(),
+            is_split_hand: false,
+            split_depth: 0,
+            dealer_up: Card::new(dealer_up),
+            allowed: AllowedActions::new(allowed_bits),
+            cards_remaining: 312,
+            remaining_by_value: [0; 11],
+            running_count: 0,
+            true_count: 0.0,
+            hole_card: None,
+        }
+    }
+
+    #[test]
+    fn default_chart_hard_stand_17_plus() {
+        let chart = CompiledChart::default();
+        // Hard 17 vs dealer 2 should be Stand
+        let view = make_view(
+            &[bj_core::card::TEN, bj_core::card::SEVEN],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND,
+        );
+        assert_eq!(chart.lookup(&view, false), CellCode::S);
+    }
+
+    #[test]
+    fn default_chart_hard_hit_below_17() {
+        let chart = CompiledChart::default();
+        // Hard 12 vs dealer 2 should be Hit
+        let view = make_view(
+            &[bj_core::card::TEN, bj_core::card::TWO],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND,
+        );
+        assert_eq!(chart.lookup(&view, false), CellCode::H);
+    }
+
+    #[test]
+    fn default_chart_soft_stand_19_plus() {
+        let chart = CompiledChart::default();
+        // Soft 19 (A+8) vs dealer 2 should be Stand
+        let view = make_view(
+            &[bj_core::card::ACE, bj_core::card::EIGHT],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND,
+        );
+        assert_eq!(chart.lookup(&view, false), CellCode::S);
+    }
+
+    #[test]
+    fn default_chart_soft_hit_below_19() {
+        let chart = CompiledChart::default();
+        // Soft 17 (A+6) vs dealer 2 should be Hit
+        let view = make_view(
+            &[bj_core::card::ACE, bj_core::card::SIX],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND,
+        );
+        assert_eq!(chart.lookup(&view, false), CellCode::H);
+    }
+
+    #[test]
+    fn dealer_col_mapping() {
+        assert_eq!(dealer_col(2), 0);
+        assert_eq!(dealer_col(10), 8);
+        assert_eq!(dealer_col(1), 9); // Ace
+    }
+
+    #[test]
+    fn pair_lookup_split_code() {
+        let mut chart = CompiledChart::default();
+        // Set pair 8s to P
+        chart.pairs[7] = [CellCode::P; 10]; // value 8 → index 7
+        let view = make_view(
+            &[bj_core::card::EIGHT, bj_core::card::EIGHT],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND | AllowedActions::SPLIT,
+        );
+        assert_eq!(chart.lookup(&view, true), CellCode::P);
+    }
+
+    #[test]
+    fn pair_fallthrough_non_split_code() {
+        let mut chart = CompiledChart::default();
+        // Set pair 5s to Dh (not a split code)
+        chart.pairs[4] = [CellCode::Dh; 10]; // value 5 → index 4
+        // Should fall through to hard table (hard 10)
+        let view = make_view(
+            &[bj_core::card::FIVE, bj_core::card::FIVE],
+            bj_core::card::TWO,
+            AllowedActions::HIT | AllowedActions::STAND | AllowedActions::DOUBLE,
+        );
+        // Hard 10 is index 6, default is H
+        assert_eq!(chart.lookup(&view, true), CellCode::H);
+    }
+}

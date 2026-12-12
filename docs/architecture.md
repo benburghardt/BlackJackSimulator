@@ -2,21 +2,34 @@
 
 ## Shape
 
-bjsim is a Rust workspace. The core crate (`bj-core`) implements a
-deterministic blackjack round engine as a resumable state machine. Future
-crates (`bj-strategy`, `bj-sim`, `bj-io`, `bj-cli`, `bj-py`) will layer
-strategy evaluation, parallelism, I/O, and bindings on top. Only `bj-core`
-exists today.
+bjsim is a Rust workspace. `bj-core` implements a deterministic blackjack
+round engine as a resumable state machine. `bj-strategy` provides the
+`Strategy` trait, chart loading/compilation, and built-in strategies.
+`bj-cli` provides the `bjsim` binary. Future crates (`bj-sim`, `bj-io`,
+`bj-py`) will layer parallelism, I/O, and bindings on top.
 
 ```
 ┌──────────────────────────────────────────────┐
+│                  bj-cli                      │
+│  bjsim binary (clap CLI)                     │
+└──────────┬───────────────────────────────────┘
+           │
+┌──────────▼───────────────────────────────────┐
+│               bj-strategy                    │
+│                                              │
+│  Strategy trait ─► ChartStrategy             │
+│  CompiledChart ◄── loader (TOML)             │
+│  DealerMimic, Random, Noisy, Explore         │
+│  show (chart grid formatting)                │
+└──────────┬───────────────────────────────────┘
+           │
+┌──────────▼───────────────────────────────────┐
 │                  bj-core                     │
 │                                              │
 │  Card ─► Shoe ─► Table (state machine)       │
 │  Hand ─► AllowedActions ─► settle()          │
 │  Rules    Observer    HiLoCounter            │
 └──────────────────────────────────────────────┘
-     ▲ future crates depend on this
 ```
 
 ## Modules and boundaries
@@ -39,6 +52,20 @@ exists today.
 coupling. `table` is the integration point; everything below it is testable in
 isolation. The `Observer` trait is passed as a parameter, not stored in
 `Table`, so `Table` stays `Clone` for oracle look-ahead.
+
+### bj-strategy modules
+
+| Module | Owns | May import | Must not |
+|---|---|---|---|
+| `strategy` | `Strategy` trait, `CloneStrategy`, `Privileges`, `SeatRng` | `bj-core::{action, event, view}` | know about chart internals |
+| `cell` | `CellCode` enum, parse, resolve | `bj-core::action` | know about charts or strategies |
+| `chart` | `CompiledChart`, lookup, `ChartStrategy` | `cell`, `strategy`, `bj-core::{action, view}` | know about TOML or file I/O |
+| `loader` | TOML parsing, compilation, `book_card()` | `cell`, `chart` | know about game state |
+| `dealer_mimic` | Hit-below-17 strategy | `strategy`, `bj-core::{action, view}` | know about charts |
+| `random` | Uniform random strategy | `strategy`, `bj-core::action` | know about charts |
+| `noisy` | Error-rate wrapper strategy | `strategy`, `random` | know about charts |
+| `explore` | First-decision-random strategy | `strategy`, `random` | know about charts |
+| `show` | Chart grid formatting | `chart` | mutate anything |
 
 Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
 

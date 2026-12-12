@@ -1,0 +1,80 @@
+# Book card strategy transcription (SPEC §6.3) [FR-STRAT-004]
+#
+# Columns: dealer up-card 2, 3, 4, 5, 6, 7, 8, 9, T, A
+# Cell codes: H=Hit, S=Stand, Dh=Double/Hit, Ds=Double/Stand, P=Split
+
+[meta]
+id = "book_card"
+name = "Book Card"
+
+[hard]
+# Hard 4 (default: Hit)
+"4"  = ["H","H","H","H","H","H","H","H","H","H"]
+# Hard 5–8: all Hit
+"5"  = ["H","H","H","H","H","H","H","H","H","H"]
+"6"  = ["H","H","H","H","H","H","H","H","H","H"]
+"7"  = ["H","H","H","H","H","H","H","H","H","H"]
+"8"  = ["H","H","H","H","H","H","H","H","H","H"]
+# Hard 9
+"9"  = ["H","Dh","Dh","Dh","Dh","H","H","H","H","H"]
+# Hard 10
+"10" = ["Dh","Dh","Dh","Dh","Dh","Dh","Dh","Dh","H","H"]
+# Hard 11
+"11" = ["Dh","Dh","Dh","Dh","Dh","Dh","Dh","Dh","Dh","Dh"]
+# Hard 12
+"12" = ["H","H","S","S","S","H","H","H","H","H"]
+# Hard 13–16
+"13" = ["S","S","S","S","S","H","H","H","H","H"]
+"14" = ["S","S","S","S","S","H","H","H","H","H"]
+"15" = ["S","S","S","S","S","H","H","H","H","H"]
+"16" = ["S","S","S","S","S","H","H","H","H","H"]
+# Hard 17+
+"17" = ["S","S","S","S","S","S","S","S","S","S"]
+"18" = ["S","S","S","S","S","S","S","S","S","S"]
+"19" = ["S","S","S","S","S","S","S","S","S","S"]
+"20" = ["S","S","S","S","S","S","S","S","S","S"]
+"21" = ["S","S","S","S","S","S","S","S","S","S"]
+
+[soft]
+# Soft 12 (A+A that can't split): Hit
+"12" = ["H","H","H","H","H","H","H","H","H","H"]
+# Soft 13 (A+2)
+"13" = ["H","H","Dh","Dh","Dh","H","H","H","H","H"]
+# Soft 14 (A+3)
+"14" = ["H","H","Dh","Dh","Dh","H","H","H","H","H"]
+# Soft 15 (A+4)
+"15" = ["H","H","Dh","Dh","Dh","H","H","H","H","H"]
+# Soft 16 (A+5)
+"16" = ["H","H","Dh","Dh","Dh","H","H","H","H","H"]
+# Soft 17 (A+6)
+"17" = ["H","H","Dh","Dh","Dh","H","H","H","H","H"]
+# Soft 18 (A+7)
+"18" = ["S","Ds","Ds","Ds","Ds","S","S","H","H","H"]
+# Soft 19 (A+8)
+"19" = ["S","S","S","S","S","S","S","S","S","S"]
+# Soft 20 (A+9)
+"20" = ["S","S","S","S","S","S","S","S","S","S"]
+# Soft 21 (A+T)
+"21" = ["S","S","S","S","S","S","S","S","S","S"]
+
+[pairs]
+# A-A
+"A"  = ["P","P","P","P","P","P","P","P","P","P"]
+# 2-2
+"2"  = ["H","H","P","P","P","P","H","H","H","H"]
+# 3-3
+"3"  = ["H","H","P","P","P","P","H","H","H","H"]
+# 4-4
+"4"  = ["H","H","H","H","H","H","H","H","H","H"]
+# 5-5 (never split; play as hard 10)
+"5"  = ["Dh","Dh","Dh","Dh","Dh","Dh","Dh","Dh","H","H"]
+# 6-6
+"6"  = ["P","P","P","P","P","H","H","H","H","H"]
+# 7-7
+"7"  = ["P","P","P","P","P","H","H","H","H","H"]
+# 8-8
+"8"  = ["P","P","P","P","P","P","P","P","P","P"]
+# 9-9
+"9"  = ["P","P","P","P","P","S","P","P","S","S"]
+# T-T (never split)
+"10" = ["S","S","S","S","S","S","S","S","S","S"]

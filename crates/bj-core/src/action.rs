@@ -13,6 +13,17 @@ pub enum Action {
     Surrender,
 }
 
+impl Action {
+    /// All action variants, for iteration.
+    pub const ALL: [Action; 5] = [
+        Action::Hit,
+        Action::Stand,
+        Action::Double,
+        Action::Split,
+        Action::Surrender,
+    ];
+}
+
 /// A decision the caller supplies back to the state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {

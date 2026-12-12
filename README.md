@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1 complete (core engine library). Strategy, CLI, and I/O crates not yet built.
+**Status:** M2 complete (strategy + CLI). I/O, runner, and advanced strategies not yet built.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -38,13 +38,23 @@ cargo clippy --workspace              # lint
 ```
 crates/
   bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
+  bj-strategy/   Strategy trait, chart loading, built-in strategies
+  bj-cli/        `bjsim` binary
+strategies/      Chart files (TOML)
 docs/            Documentation set
   spec/          Requirements by domain
   decisions/     Architecture decision records
 ```
 
-Future crates (`bj-strategy`, `bj-sim`, `bj-io`, `bj-cli`, `bj-py`) are
-defined in SPEC.md but not yet implemented.
+Future crates (`bj-sim`, `bj-io`, `bj-py`) are defined in SPEC.md but not
+yet implemented.
+
+### Strategy chart
+
+```bash
+cargo run --bin bjsim -- strategy show book_card
+cargo run --bin bjsim -- strategy show strategies/book_card.toml
+```
 
 ## Documentation
 
