@@ -1,0 +1,23 @@
+[experiment]
+name = "basic_test"
+rounds = 1_000_000
+seed = 42
+chunk_rounds = 10_000
+threads = 0              # 0 = all cores
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = true
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "book_card"
+
+[[seats]]
+strategy = "dealer_mimic"
+
+[output]
+dir = "runs/{name}/{timestamp}"

@@ -1,0 +1,187 @@
+use std::path::Path;
+
+use bj_strategy::{
+    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
+    NoisyStrategy, RandomStrategy, Strategy,
+};
+
+use crate::config::SeatConfig;
+use crate::error::SimError;
+
+/// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]
+pub fn resolve_strategy(
+    seat: &SeatConfig,
+    double_after_split: bool,
+) -> Result<Box<dyn Strategy>, SimError> {
+    match seat.strategy.as_str() {
+        "book_card" => {
+            let chart = book_card();
+            Ok(Box::new(ChartStrategy::new(chart, double_after_split)))
+        }
+        "dealer_mimic" => {
+            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
+            Ok(Box::new(DealerMimic::new(hit_soft_17)))
+        }
+        "random" => {
+            let p_insurance = get_f64_param(&seat.params, "p_insurance", 0.0)?;
+            Ok(Box::new(RandomStrategy::new(p_insurance)))
+        }
+        "noisy" => {
+            let base_name = get_string_param(&seat.params, "base")?
+                .ok_or_else(|| SimError::Strategy("noisy strategy requires 'base' param".into()))?;
+            let error_rate = get_f64_param(&seat.params, "error_rate", 0.0)?;
+            let base_seat = SeatConfig {
+                strategy: base_name,
+                params: Default::default(),
+            };
+            let base = resolve_strategy(&base_seat, double_after_split)?;
+            Ok(Box::new(NoisyStrategy::new(base, error_rate)))
+        }
+        "explore" => {
+            let base_name = get_string_param(&seat.params, "base")?
+                .ok_or_else(|| {
+                    SimError::Strategy("explore strategy requires 'base' param".into())
+                })?;
+            let base_seat = SeatConfig {
+                strategy: base_name,
+                params: Default::default(),
+            };
+            let base = resolve_strategy(&base_seat, double_after_split)?;
+            Ok(Box::new(ExploreStrategy::new(base)))
+        }
+        other => {
+            // Try as a .toml file path.
+            if other.ends_with(".toml") {
+                let path = Path::new(other);
+                let chart = load_chart_file(path)?;
+                Ok(Box::new(ChartStrategy::new(chart, double_after_split)))
+            } else {
+                Err(SimError::Strategy(format!(
+                    "unknown strategy: {:?}",
+                    other
+                )))
+            }
+        }
+    }
+}
+
+fn get_bool_param(
+    params: &std::collections::HashMap<String, toml::Value>,
+    key: &str,
+    default: bool,
+) -> Result<bool, SimError> {
+    match params.get(key) {
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(other) => Err(SimError::Strategy(format!(
+            "param '{key}' must be a boolean, got {other}"
+        ))),
+        None => Ok(default),
+    }
+}
+
+fn get_f64_param(
+    params: &std::collections::HashMap<String, toml::Value>,
+    key: &str,
+    default: f64,
+) -> Result<f64, SimError> {
+    match params.get(key) {
+        Some(toml::Value::Float(f)) => Ok(*f),
+        Some(toml::Value::Integer(i)) => Ok(*i as f64),
+        Some(other) => Err(SimError::Strategy(format!(
+            "param '{key}' must be a number, got {other}"
+        ))),
+        None => Ok(default),
+    }
+}
+
+fn get_string_param(
+    params: &std::collections::HashMap<String, toml::Value>,
+    key: &str,
+) -> Result<Option<String>, SimError> {
+    match params.get(key) {
+        Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(SimError::Strategy(format!(
+            "param '{key}' must be a string, got {other}"
+        ))),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn resolve_book_card() {
+        let seat = SeatConfig {
+            strategy: "book_card".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, true).unwrap();
+        assert_eq!(s.id(), "book_card");
+    }
+
+    #[test]
+    fn resolve_dealer_mimic() {
+        let seat = SeatConfig {
+            strategy: "dealer_mimic".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, true).unwrap();
+        assert_eq!(s.id(), "dealer_mimic");
+    }
+
+    #[test]
+    fn resolve_random() {
+        let seat = SeatConfig {
+            strategy: "random".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, true).unwrap();
+        assert_eq!(s.id(), "random");
+    }
+
+    #[test]
+    fn resolve_noisy() {
+        let mut params = HashMap::new();
+        params.insert("base".into(), toml::Value::String("book_card".into()));
+        params.insert("error_rate".into(), toml::Value::Float(0.1));
+        let seat = SeatConfig {
+            strategy: "noisy".into(),
+            params,
+        };
+        let s = resolve_strategy(&seat, true).unwrap();
+        assert_eq!(s.id(), "noisy");
+    }
+
+    #[test]
+    fn resolve_explore() {
+        let mut params = HashMap::new();
+        params.insert("base".into(), toml::Value::String("book_card".into()));
+        let seat = SeatConfig {
+            strategy: "explore".into(),
+            params,
+        };
+        let s = resolve_strategy(&seat, true).unwrap();
+        assert_eq!(s.id(), "explore");
+    }
+
+    #[test]
+    fn reject_unknown() {
+        let seat = SeatConfig {
+            strategy: "nonexistent".into(),
+            params: HashMap::new(),
+        };
+        assert!(resolve_strategy(&seat, true).is_err());
+    }
+
+    #[test]
+    fn noisy_requires_base() {
+        let seat = SeatConfig {
+            strategy: "noisy".into(),
+            params: HashMap::new(),
+        };
+        assert!(resolve_strategy(&seat, true).is_err());
+    }
+}

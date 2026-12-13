@@ -10,5 +10,8 @@ path = "src/main.rs"
 [dependencies]
 bj-core = { path = "../bj-core" }
 bj-strategy = { path = "../bj-strategy" }
+bj-sim = { path = "../bj-sim" }
 clap = { version = "4", features = ["derive"] }
+rayon = "1"
 anyhow = "1"
+chrono = "0.4"

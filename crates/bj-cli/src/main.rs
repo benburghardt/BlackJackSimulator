@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -16,6 +16,20 @@ enum Commands {
     Strategy {
         #[command(subcommand)]
         action: StrategyAction,
+    },
+    /// Run a simulation experiment [FR-RUN-008]
+    Run {
+        /// Path to experiment TOML config file
+        config: PathBuf,
+        /// Override number of rounds
+        #[arg(long)]
+        rounds: Option<u64>,
+        /// Override master seed
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Override thread count (0 = all cores)
+        #[arg(long)]
+        threads: Option<usize>,
     },
 }
 
@@ -39,7 +53,80 @@ fn main() -> Result<()> {
                 Ok(())
             }
         },
+        Commands::Run {
+            config,
+            rounds,
+            seed,
+            threads,
+        } => run_experiment(&config, rounds, seed, threads),
     }
+}
+
+/// Run a simulation experiment from a TOML config file. [FR-RUN-008]
+fn run_experiment(
+    config_path: &Path,
+    rounds_override: Option<u64>,
+    seed_override: Option<u64>,
+    threads_override: Option<usize>,
+) -> Result<()> {
+    let mut config = bj_sim::ExperimentConfig::from_file(config_path)
+        .with_context(|| format!("loading config from {}", config_path.display()))?;
+
+    // Apply CLI overrides.
+    if let Some(r) = rounds_override {
+        config.rounds = r;
+    }
+    if let Some(s) = seed_override {
+        config.seed = s;
+    }
+    if let Some(t) = threads_override {
+        config.threads = t;
+    }
+
+    let threads_used = if config.threads == 0 {
+        rayon::current_num_threads()
+    } else {
+        config.threads
+    };
+
+    eprintln!(
+        "Running experiment {:?}: {} rounds, seed={}, {} threads, {} seat(s)",
+        config.name,
+        config.rounds,
+        config.seed,
+        threads_used,
+        config.seats.len(),
+    );
+
+    let start = chrono::Utc::now();
+    let result = bj_sim::run_experiment(&config)
+        .with_context(|| "simulation failed")?;
+    let end = chrono::Utc::now();
+
+    let manifest =
+        bj_sim::Manifest::build(&config, &result, start, end, threads_used);
+
+    // Print manifest JSON to stdout.
+    println!("{}", manifest.to_json());
+
+    // Print summary to stderr.
+    let wall = manifest.timing.wall_clock_secs;
+    eprintln!(
+        "Completed in {:.2}s ({:.0} seat-rounds/sec)",
+        wall, manifest.timing.throughput_seat_rounds_per_sec
+    );
+    for seat in &manifest.seats {
+        eprintln!(
+            "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
+            seat.index,
+            seat.strategy_id,
+            seat.mean_net,
+            seat.ci_95_lower,
+            seat.ci_95_upper,
+        );
+    }
+
+    Ok(())
 }
 
 fn load_chart(id_or_path: &str) -> Result<bj_strategy::CompiledChart> {

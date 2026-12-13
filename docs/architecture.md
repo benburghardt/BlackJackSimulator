@@ -5,13 +5,27 @@
 bjsim is a Rust workspace. `bj-core` implements a deterministic blackjack
 round engine as a resumable state machine. `bj-strategy` provides the
 `Strategy` trait, chart loading/compilation, and built-in strategies.
-`bj-cli` provides the `bjsim` binary. Future crates (`bj-sim`, `bj-io`,
-`bj-py`) will layer parallelism, I/O, and bindings on top.
+`bj-sim` provides the experiment runner with chunked parallelism and streaming
+aggregation. `bj-cli` provides the `bjsim` binary. Future crates (`bj-io`,
+`bj-py`) will layer I/O formats and bindings on top.
 
 ```
 ┌──────────────────────────────────────────────┐
 │                  bj-cli                      │
 │  bjsim binary (clap CLI)                     │
+│  Commands: strategy show, run                │
+└──────────┬───────────────────────────────────┘
+           │
+┌──────────▼───────────────────────────────────┐
+│                  bj-sim                      │
+│                                              │
+│  ExperimentConfig ◄── TOML parser            │
+│  resolve (strategy string → Box<dyn Strat>)  │
+│  seed (SplitMix64 chunk derivation)          │
+│  chunk (single-thread driver loop)           │
+│  runner (rayon parallel dispatch + merge)    │
+│  aggregator (Welford + Chan's parallel)      │
+│  manifest (JSON output)                      │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -67,6 +81,19 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `explore` | First-decision-random strategy | `strategy`, `random` | know about charts |
 | `show` | Chart grid formatting | `chart` | mutate anything |
 
+### bj-sim modules
+
+| Module | Owns | May import | Must not |
+|---|---|---|---|
+| `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
+| `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `error` | know about strategies or the runner |
+| `resolve` | Strategy resolver: string+params → `Box<dyn Strategy>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
+| `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
+| `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI | nothing | know about game types |
+| `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator` | know about rayon or config |
+| `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator` | know about I/O or CLI |
+| `manifest` | `Manifest` struct, JSON serialization | `config`, `runner`, `aggregator` | mutate anything |
+
 Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
 
 ## Key flows
@@ -97,6 +124,24 @@ Requirements: `FR-ENGINE-004`, `FR-ENGINE-005`, `FR-ENGINE-006`
 4. `AllowedActions::compute()` enforces DAS, resplit limits, and ace rules
 
 Requirements: `FR-ENGINE-007` (split rules are configurable)
+
+### Experiment execution
+
+1. `ExperimentConfig::from_file()` parses TOML, merges rule defaults, validates
+2. `run_experiment()` resolves strategies (for validation and ID extraction),
+   calculates chunk layout, builds a rayon thread pool
+3. Each chunk: `map_init` resolves strategies per-thread, `run_chunk()` creates
+   a fresh Table + shoe RNG + per-seat RNGs from deterministic seed derivation,
+   runs N rounds, returns `ChunkResult` with per-seat Welford accumulators
+4. `reduce()` merges accumulators via Chan's parallel Welford formula
+5. `Manifest::build()` computes timing and per-seat statistics for JSON output
+
+**Non-obvious:** Strategies are resolved per-thread via `map_init` because
+`Box<dyn Strategy>` is `Send + Clone` but not `Sync`. This avoids wrapping in
+`Arc<Mutex<>>` while keeping the rayon closure `Send`. Each chunk's strategies
+are independent clones.
+
+Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`
 
 ## Data model
 

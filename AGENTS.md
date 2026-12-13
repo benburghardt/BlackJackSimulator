@@ -16,8 +16,10 @@ Read [DOCS-SYSTEM.md](DOCS-SYSTEM.md) once before your first change.
 crates/
   bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
   bj-strategy/   Strategy trait, chart loading, built-in strategies (chart, dealer_mimic, random, noisy, explore)
+  bj-sim/        Experiment runner: config, seeding, chunked simulation, rayon parallelism, Welford aggregation, manifest
   bj-cli/        `bjsim` binary (clap CLI)
 strategies/      Chart files (TOML); book_card.toml is the reference card
+experiments/     Experiment config files (TOML)
 docs/            Documentation set
   spec/          Requirements by domain
   decisions/     Architecture decision records
