@@ -16,7 +16,7 @@ threads = 1
 strategy = "book_card"
 "#;
     let config = ExperimentConfig::from_toml(toml).unwrap();
-    let result = bj_sim::run_experiment(&config).unwrap();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
 
     assert_eq!(result.seat_accumulators.len(), 1);
     assert_eq!(result.total_rounds, 1000);
@@ -52,7 +52,7 @@ strategy = "dealer_mimic"
 strategy = "random"
 "#;
     let config = ExperimentConfig::from_toml(toml).unwrap();
-    let result = bj_sim::run_experiment(&config).unwrap();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
 
     assert_eq!(result.seat_accumulators.len(), 3);
     assert_eq!(result.total_rounds, 500);
@@ -77,10 +77,10 @@ strategy = "book_card"
 "#;
     let config = ExperimentConfig::from_toml(toml).unwrap();
     let start = chrono::Utc::now();
-    let result = bj_sim::run_experiment(&config).unwrap();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
     let end = chrono::Utc::now();
 
-    let manifest = bj_sim::Manifest::build(&config, &result, start, end, 1);
+    let manifest = bj_sim::Manifest::build(&config, &result, start, end, 1, toml.to_string());
     let json = manifest.to_json();
 
     // Should be valid JSON.
@@ -107,7 +107,7 @@ threads = 1
 strategy = "book_card"
 "#;
     let config = ExperimentConfig::from_toml(toml).unwrap();
-    let result = bj_sim::run_experiment(&config).unwrap();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
     assert_eq!(result.total_rounds, 1000);
     assert_eq!(result.seat_accumulators[0].net.count, 1000);
 }

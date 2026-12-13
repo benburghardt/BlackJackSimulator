@@ -44,6 +44,11 @@ pub struct HandResult {
     pub net: f64,
     pub cards: SmallVec<[Card; 8]>,
     pub bet: f64,
+    pub doubled: bool,
+    pub surrendered: bool,
+    pub is_split_hand: bool,
+    pub split_depth: u8,
+    pub is_blackjack: bool,
 }
 
 /// Per-seat result.
@@ -52,6 +57,7 @@ pub struct SeatResult {
     pub hands: SmallVec<[HandResult; 4]>,
     pub insurance_net: f64,
     pub even_money_taken: bool,
+    pub insured: bool,
     pub total_net: f64,
 }
 
@@ -811,19 +817,31 @@ impl Table {
             if seat.even_money_taken {
                 let net = settle::even_money_net();
                 total_net += net;
+                let h0 = &seat.hands[0];
                 hand_results.push(HandResult {
                     outcome: Outcome::Win,
                     net,
-                    cards: seat.hands[0].cards.clone(),
-                    bet: seat.hands[0].bet,
+                    cards: h0.cards.clone(),
+                    bet: h0.bet,
+                    doubled: h0.doubled,
+                    surrendered: h0.surrendered,
+                    is_split_hand: h0.is_split_hand,
+                    split_depth: h0.split_depth,
+                    is_blackjack: h0.is_blackjack(),
                 });
             } else if seat.settled_early {
                 // Settled early for some other reason (shouldn't happen without even money).
+                let h0 = &seat.hands[0];
                 hand_results.push(HandResult {
                     outcome: Outcome::Push,
                     net: 0.0,
-                    cards: seat.hands[0].cards.clone(),
-                    bet: seat.hands[0].bet,
+                    cards: h0.cards.clone(),
+                    bet: h0.bet,
+                    doubled: h0.doubled,
+                    surrendered: h0.surrendered,
+                    is_split_hand: h0.is_split_hand,
+                    split_depth: h0.split_depth,
+                    is_blackjack: h0.is_blackjack(),
                 });
             } else {
                 for (h, hand) in seat.hands.iter().enumerate() {
@@ -841,6 +859,11 @@ impl Table {
                         net,
                         cards: hand.cards.clone(),
                         bet: hand.bet,
+                        doubled: hand.doubled,
+                        surrendered: hand.surrendered,
+                        is_split_hand: hand.is_split_hand,
+                        split_depth: hand.split_depth,
+                        is_blackjack: hand.is_blackjack(),
                     });
                 }
             }
@@ -858,6 +881,7 @@ impl Table {
                 hands: hand_results,
                 insurance_net,
                 even_money_taken: seat.even_money_taken,
+                insured: seat.insured,
                 total_net,
             });
         }

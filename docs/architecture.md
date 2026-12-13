@@ -6,14 +6,23 @@ bjsim is a Rust workspace. `bj-core` implements a deterministic blackjack
 round engine as a resumable state machine. `bj-strategy` provides the
 `Strategy` trait, chart loading/compilation, and built-in strategies.
 `bj-sim` provides the experiment runner with chunked parallelism and streaming
-aggregation. `bj-cli` provides the `bjsim` binary. Future crates (`bj-io`,
-`bj-py`) will layer I/O formats and bindings on top.
+aggregation. `bj-io` provides Parquet/CSV writers for per-hand and per-decision
+data. `bj-cli` provides the `bjsim` binary. A future crate (`bj-py`) will
+layer Python bindings on top.
 
 ```
 ┌──────────────────────────────────────────────┐
 │                  bj-cli                      │
 │  bjsim binary (clap CLI)                     │
-│  Commands: strategy show, run                │
+│  Commands: strategy show, run, replay        │
+└──────────┬───────────────────────────────────┘
+           │
+┌──────────▼───────────────────────────────────┐
+│                  bj-io                       │
+│                                              │
+│  Arrow schemas (hands, decisions)            │
+│  Parquet writer (zstd)                       │
+│  CSV writer                                  │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -26,6 +35,8 @@ aggregation. `bj-cli` provides the `bjsim` binary. Future crates (`bj-io`,
 │  runner (rayon parallel dispatch + merge)    │
 │  aggregator (Welford + Chan's parallel)      │
 │  manifest (JSON output)                      │
+│  rows (HandRow, DecisionRow)                 │
+│  collector (RoundCollector)                  │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -90,9 +101,20 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `resolve` | Strategy resolver: string+params → `Box<dyn Strategy>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
 | `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI | nothing | know about game types |
-| `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator` | know about rayon or config |
-| `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator` | know about I/O or CLI |
-| `manifest` | `Manifest` struct, JSON serialization | `config`, `runner`, `aggregator` | mutate anything |
+| `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator`, `collector` | know about rayon or config |
+| `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
+| `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
+| `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
+| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `bj-core::table`, `bj-strategy::chart` | know about Parquet or file I/O |
+
+### bj-io modules
+
+| Module | Owns | May import | Must not |
+|---|---|---|---|
+| `error` | `IoError` enum | `arrow`, `parquet`, `csv`, `std::io` | know about game types |
+| `schema` | Arrow `Schema` for hands and decisions tables | `arrow` | know about row structs |
+| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
+| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
 
 Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
 
@@ -135,6 +157,12 @@ Requirements: `FR-ENGINE-007` (split rules are configurable)
    runs N rounds, returns `ChunkResult` with per-seat Welford accumulators
 4. `reduce()` merges accumulators via Chan's parallel Welford formula
 5. `Manifest::build()` computes timing and per-seat statistics for JSON output
+
+When output is enabled, each chunk also creates a `RoundCollector` that
+captures `HandRow` and `DecisionRow` data during the round loop. After the
+chunk completes, a callback writes the rows to Parquet/CSV files. The callback
+is provided by the CLI layer via `bj-io`, keeping `bj-sim` independent of I/O
+format details.
 
 **Non-obvious:** Strategies are resolved per-thread via `map_init` because
 `Box<dyn Strategy>` is `Send + Clone` but not `Sync`. This avoids wrapping in

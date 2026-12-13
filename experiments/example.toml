@@ -21,3 +21,6 @@ strategy = "dealer_mimic"
 
 [output]
 dir = "runs/{name}/{timestamp}"
+# hands = "parquet"       # parquet / csv / both / none (default: none)
+# decisions = "parquet"   # parquet / csv / both / none (default: none)
+# sample_every = 1        # write every Nth round (default: 1)

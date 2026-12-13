@@ -97,8 +97,10 @@ Same config with 1 and 4 threads produces bit-identical mean/variance per seat.
 
 ## Out of scope (M3)
 
-- Output file I/O (Parquet/CSV/Excel) — M4
+- Excel summary — M5
 - Sweep experiments — M8
 - Python bindings — later milestone
 - Gymnasium compatibility — Phase 4
 - Betting strategy configuration — later
+
+**Note:** Parquet/CSV output and replay are now in domain `IO`, see [io.md](io.md).

@@ -27,7 +27,7 @@ strategy = "book_card"
     let config = ExperimentConfig::from_toml(toml).unwrap();
 
     let start = std::time::Instant::now();
-    let result = bj_sim::run_experiment(&config).unwrap();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
     let elapsed = start.elapsed().as_secs_f64();
 
     let seat_rounds = result.total_rounds as f64 * config.seats.len() as f64;

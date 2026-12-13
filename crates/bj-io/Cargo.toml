@@ -1,0 +1,15 @@
+[package]
+name = "bj-io"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bj-core = { path = "../bj-core" }
+bj-sim = { path = "../bj-sim" }
+arrow = { version = "54", default-features = false }
+parquet = { version = "54", default-features = false, features = ["arrow", "zstd"] }
+csv = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

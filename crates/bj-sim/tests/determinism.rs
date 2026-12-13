@@ -35,8 +35,8 @@ fn same_seed_same_results_1_vs_4_threads() {
     let config_1 = make_config(1);
     let config_4 = make_config(4);
 
-    let result_1 = bj_sim::run_experiment(&config_1).unwrap();
-    let result_4 = bj_sim::run_experiment(&config_4).unwrap();
+    let result_1 = bj_sim::run_experiment(&config_1, None).unwrap();
+    let result_4 = bj_sim::run_experiment(&config_4, None).unwrap();
 
     assert_eq!(result_1.total_rounds, result_4.total_rounds);
     assert_eq!(result_1.seat_accumulators.len(), result_4.seat_accumulators.len());
@@ -88,8 +88,8 @@ threads = 1
 [[seats]]
 strategy = "book_card"
 "#;
-    let result_a = bj_sim::run_experiment(&ExperimentConfig::from_toml(toml_a).unwrap()).unwrap();
-    let result_b = bj_sim::run_experiment(&ExperimentConfig::from_toml(toml_b).unwrap()).unwrap();
+    let result_a = bj_sim::run_experiment(&ExperimentConfig::from_toml(toml_a).unwrap(), None).unwrap();
+    let result_b = bj_sim::run_experiment(&ExperimentConfig::from_toml(toml_b).unwrap(), None).unwrap();
 
     // Different seeds should produce different means (statistically near-certain).
     assert!(

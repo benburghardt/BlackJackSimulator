@@ -7,6 +7,7 @@
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events | [engine.md](engine.md) | `FR-ENGINE-009` |
 | `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-010` |
 | `RUN` | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md) | `FR-RUN-009` |
+| `IO` | Parquet/CSV writers, per-round data output, replay | [io.md](io.md) | `FR-IO-008` |
 
 ## Status legend
 
@@ -51,6 +52,14 @@
 | `FR-RUN-008` | CLI `run` subcommand with experiment file + optional overrides | active |
 | `NFR-RUN-001` | ≥1M seat-rounds/sec per core throughput | active |
 | `NFR-RUN-002` | Identical results regardless of thread count | active |
+| `FR-IO-001` | Hands table Parquet/CSV writer with SPEC §9.1 schema | active |
+| `FR-IO-002` | Decisions table Parquet/CSV writer with SPEC §9.2 schema | active |
+| `FR-IO-003` | Output config parsing (hands/decisions/sample_every) | active |
+| `FR-IO-004` | sample_every gating — only write 1-of-N rounds | active |
+| `FR-IO-005` | Replay command regenerates any round from seed | active |
+| `FR-IO-006` | Chunk-level file output (part-NNN.parquet) | active |
+| `FR-IO-007` | book_action reference column from book_card chart | active |
+| `NFR-IO-001` | Zero overhead when output is "none" | active |
 
 ## Command map
 

@@ -27,10 +27,47 @@ pub struct SeatConfig {
     pub params: HashMap<String, toml::Value>,
 }
 
-/// Output configuration (mostly deferred to M4).
+/// Output format for hands/decisions tables. [FR-IO-003]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    Parquet,
+    Csv,
+    Both,
+    None,
+}
+
+impl OutputFormat {
+    pub fn wants_parquet(self) -> bool {
+        matches!(self, OutputFormat::Parquet | OutputFormat::Both)
+    }
+
+    pub fn wants_csv(self) -> bool {
+        matches!(self, OutputFormat::Csv | OutputFormat::Both)
+    }
+
+    pub fn is_none(self) -> bool {
+        matches!(self, OutputFormat::None)
+    }
+}
+
+/// Output configuration. [FR-IO-003]
 #[derive(Debug, Clone)]
 pub struct OutputConfig {
     pub dir: Option<String>,
+    pub hands: OutputFormat,
+    pub decisions: OutputFormat,
+    pub sample_every: u64,
+    /// M5 — parsed but ignored.
+    pub excel_summary: bool,
+    /// Future — parsed but ignored.
+    pub events_jsonl_rounds: u64,
+}
+
+impl OutputConfig {
+    /// Whether any per-round output is requested.
+    pub fn wants_output(&self) -> bool {
+        !self.hands.is_none() || !self.decisions.is_none()
+    }
 }
 
 // --- Raw TOML structs ---
@@ -73,6 +110,29 @@ struct RawSeat {
 #[derive(Deserialize)]
 struct RawOutput {
     dir: Option<String>,
+    #[serde(default)]
+    hands: Option<String>,
+    #[serde(default)]
+    decisions: Option<String>,
+    #[serde(default)]
+    sample_every: Option<u64>,
+    #[serde(default)]
+    excel_summary: Option<bool>,
+    #[serde(default)]
+    events_jsonl_rounds: Option<u64>,
+}
+
+fn parse_output_format(s: &str) -> Result<OutputFormat, SimError> {
+    match s.to_lowercase().as_str() {
+        "parquet" => Ok(OutputFormat::Parquet),
+        "csv" => Ok(OutputFormat::Csv),
+        "both" => Ok(OutputFormat::Both),
+        "none" => Ok(OutputFormat::None),
+        _ => Err(SimError::Config(format!(
+            "invalid output format {:?}, expected parquet/csv/both/none",
+            s
+        ))),
+    }
 }
 
 impl ExperimentConfig {
@@ -124,8 +184,36 @@ impl ExperimentConfig {
             .collect();
 
         let output = match raw.output {
-            Some(o) => OutputConfig { dir: o.dir },
-            None => OutputConfig { dir: None },
+            Some(o) => {
+                let hands = match o.hands.as_deref() {
+                    Some(s) => parse_output_format(s)?,
+                    None => OutputFormat::None,
+                };
+                let decisions = match o.decisions.as_deref() {
+                    Some(s) => parse_output_format(s)?,
+                    None => OutputFormat::None,
+                };
+                let sample_every = o.sample_every.unwrap_or(1);
+                if sample_every == 0 {
+                    return Err(SimError::Config("sample_every must be > 0".into()));
+                }
+                OutputConfig {
+                    dir: o.dir,
+                    hands,
+                    decisions,
+                    sample_every,
+                    excel_summary: o.excel_summary.unwrap_or(false),
+                    events_jsonl_rounds: o.events_jsonl_rounds.unwrap_or(0),
+                }
+            }
+            None => OutputConfig {
+                dir: None,
+                hands: OutputFormat::None,
+                decisions: OutputFormat::None,
+                sample_every: 1,
+                excel_summary: false,
+                events_jsonl_rounds: 0,
+            },
         };
 
         let exp = raw.experiment;

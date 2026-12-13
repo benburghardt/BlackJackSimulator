@@ -1,18 +1,21 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::ExperimentConfig;
 use crate::runner::ExperimentResult;
 
 /// Experiment manifest for JSON output. [FR-RUN-007]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
     pub experiment: ManifestExperiment,
     pub timing: ManifestTiming,
     pub seats: Vec<ManifestSeat>,
     pub software_version: String,
+    /// Original TOML config text, stored for replay. [FR-IO-005]
+    #[serde(default)]
+    pub config_toml: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ManifestExperiment {
     pub name: String,
     pub seed: u64,
@@ -21,7 +24,7 @@ pub struct ManifestExperiment {
     pub threads: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ManifestTiming {
     pub start: String,
     pub end: String,
@@ -29,7 +32,7 @@ pub struct ManifestTiming {
     pub throughput_seat_rounds_per_sec: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ManifestSeat {
     pub index: usize,
     pub strategy_id: String,
@@ -49,6 +52,7 @@ impl Manifest {
         start: chrono::DateTime<chrono::Utc>,
         end: chrono::DateTime<chrono::Utc>,
         threads_used: usize,
+        config_toml: String,
     ) -> Self {
         let wall_secs = (end - start).num_milliseconds() as f64 / 1000.0;
         let seat_rounds = result.total_rounds as f64 * config.seats.len() as f64;
@@ -93,7 +97,13 @@ impl Manifest {
             },
             seats,
             software_version: env!("CARGO_PKG_VERSION").to_string(),
+            config_toml,
         }
+    }
+
+    /// Parse a manifest from JSON text. [FR-IO-005]
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
     }
 
     /// Serialize to pretty JSON.
