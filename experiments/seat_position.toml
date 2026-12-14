@@ -1,0 +1,45 @@
+# SPEC §14.7 — Seat position (correctness check). [FR-RUN-014]
+# Seven basic_computed seats. Returns per seat should agree within the CI;
+# the Compare sheet should show "not significant" everywhere.
+
+[experiment]
+name = "seat_position"
+rounds = 10_000_000
+seed = 20261217
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true

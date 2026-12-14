@@ -256,7 +256,7 @@ impl Table {
         // Dealer hole card.
         match self.rules.hole_card {
             HoleCardRule::UsPeek => {
-                let hole = self.deal_card_no_count();
+                let hole = self.deal_card_no_count(obs);
                 self.dealer_hole_card = Some(hole);
                 obs.observe(&GameEvent::Deal {
                     to: DealTarget::DealerHole,
@@ -315,16 +315,49 @@ impl Table {
         self.peek_done = false;
     }
 
-    fn deal_card(&mut self, _obs: &mut dyn Observer) -> Card {
-        let card = self.shoe.deal().expect("shoe is empty");
+    fn deal_card(&mut self, obs: &mut dyn Observer) -> Card {
+        let card = self.draw(obs);
         self.counter.observe(card);
         card
     }
 
     /// Deal a card without updating the count (for the dealer hole card under US peek,
     /// which is not visible until revealed).
-    fn deal_card_no_count(&mut self) -> Card {
-        self.shoe.deal().expect("shoe is empty")
+    fn deal_card_no_count(&mut self, obs: &mut dyn Observer) -> Card {
+        self.draw(obs)
+    }
+
+    /// Take the next card, refilling an exhausted shoe from the discards. [FR-ENGINE-009]
+    fn draw(&mut self, obs: &mut dyn Observer) -> Card {
+        if let Some(card) = self.shoe.deal() {
+            return card;
+        }
+
+        // Rare path (small shoes, deep penetration): allocation is fine here.
+        let mut visible: Vec<Card> = self
+            .seats
+            .iter()
+            .flat_map(|s| s.hands.iter())
+            .flat_map(|h| h.cards.iter().copied())
+            .chain(self.dealer_hand.cards.iter().copied())
+            .collect();
+        let mut in_play = visible.clone();
+        in_play.extend(self.dealer_hole_card);
+        assert!(
+            self.shoe.reshuffle_discards(&in_play),
+            "stacked test shoe ran out of cards"
+        );
+
+        // The new shoe is the full shoe minus the table, so the count restarts
+        // from the cards a player can see.
+        self.counter.reset();
+        for c in visible.drain(..) {
+            self.counter.observe(c);
+        }
+        self.shuffled_this_round = true;
+        obs.observe(&GameEvent::Shuffle);
+
+        self.shoe.deal().expect("refilled shoe has cards")
     }
 
     /// After the initial deal, determine what phase comes first.

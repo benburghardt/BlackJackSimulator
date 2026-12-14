@@ -5,10 +5,10 @@
 
 | Domain     | Covers                                                                            | File                  | Next ID           |
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
-| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-009` |
+| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-010` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-017`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-009`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook        | [io.md](io.md)         | `FR-IO-015`     |
+| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-015`    |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook        | [io.md](io.md)         | `FR-IO-016`     |
 
 ## Status legend
 
@@ -31,8 +31,9 @@
 | `FR-ENGINE-006`  | Event stream emitted to Observer trait                                             | active |
 | `FR-ENGINE-007`  | All table rules configurable via Rules struct                                      | active |
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
+| `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
-| `NFR-ENGINE-002` | Table is Clone (required by oracle strategies)                                     | active |
+| `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
 | `FR-STRAT-002`   | Chart TOML format with hard/soft/pairs tables and cell codes                       | active |
 | `FR-STRAT-003`   | Charts compile to flat lookup; no hashing in hot path                              | active |
@@ -42,7 +43,7 @@
 | `FR-STRAT-007`   | NoisyStrategy: error_rate probability of random other action                       | active |
 | `FR-STRAT-008`   | ExploreStrategy: first decision random, then follows base                          | active |
 | `FR-STRAT-009`   | bjsim strategy show prints chart grid                                              | active |
-| `NFR-STRAT-001`  | CloneBox enables Box&lt;dyn Strategy&gt; cloning for oracle look-ahead             | active |
+| `NFR-STRAT-001`  | CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead             | active |
 | `FR-STRAT-010`   | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning   | active |
 | `FR-STRAT-011`   | EV calculator: player action EVs (stand, hit, double, surrender, split)            | active |
 | `FR-STRAT-012`   | `basic_computed` generates a total-dependent chart cached by rules hash          | active |
@@ -60,6 +61,12 @@
 | `FR-RUN-006`     | Rayon parallel runner with deterministic results                                   | active |
 | `FR-RUN-007`     | Manifest output with timing, config echo, per-seat stats                           | active |
 | `FR-RUN-008`     | CLI `run` subcommand with experiment file + optional overrides                   | active |
+| `FR-RUN-009`       | Sweep expands to one resolved config per cartesian point | active |
+| `FR-RUN-010`       | Each sweep point has its own random stream; point 0 keeps the master seed | active |
+| `FR-RUN-011`       | Sweep output: a directory per point, an index, one workbook | active |
+| `FR-RUN-012`       | Python `bjsim.run` returns a RunResult | active |
+| `FR-RUN-013`       | Python `bjsim.Env` steps one caller-driven seat through the engine | active |
+| `FR-RUN-014`       | SPEC §14 experiments ship and run end to end | active |
 | `NFR-RUN-001`    | ≥1M seat-rounds/sec per core throughput                                           | active |
 | `NFR-RUN-002`    | Identical results regardless of thread count                                       | active |
 | `FR-IO-001`      | Hands table Parquet/CSV writer with SPEC §9.1 schema                              | active |
@@ -76,6 +83,7 @@
 | `FR-IO-012`      | Action_EV sheet for explore seats                                                  | active |
 | `FR-IO-013`      | Count_buckets sheet with return by true-count bucket                               | active |
 | `FR-IO-014`      | Config sheet with manifest and resolved config                                     | active |
+| `FR-IO-015`        | Sweep sheet: one row per sweep point and seat | active |
 | `NFR-IO-001`     | Zero overhead when output is "none"                                                | active |
 | `NFR-IO-002`     | Zero overhead when excel_summary is false                                          | active |
 
@@ -83,10 +91,12 @@
 
 | Command                                         | Purpose                               | Requirements     |
 | ----------------------------------------------- | ------------------------------------- | ---------------- |
-| `bjsim run <experiment.toml>`                 | Run a simulation                      | `FR-RUN-*`     |
+| `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011` |
 | `bjsim replay --run DIR --chunk K --round R`  | Replay a specific round               | `FR-RUN-*`     |
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
 | `bjsim validate <experiment.toml>`            | Config consistency check              | `FR-RUN-*`     |
 | `bjsim bench`                                 | Benchmark rounds per second           | `NFR-ENGINE-*` |
+| `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
+| `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |

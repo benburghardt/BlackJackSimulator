@@ -10,15 +10,30 @@ pub struct Manifest {
     pub timing: ManifestTiming,
     pub seats: Vec<ManifestSeat>,
     pub software_version: String,
+    /// Swept keys and their values at this point; empty without a sweep. [FR-RUN-011]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sweep_params: Vec<ManifestSweepParam>,
     /// Original TOML config text, stored for replay. [FR-IO-005]
     #[serde(default)]
     pub config_toml: String,
 }
 
+/// One swept key at a sweep point. Value is the TOML rendering. [FR-RUN-011]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifestSweepParam {
+    pub key: String,
+    pub value: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ManifestExperiment {
     pub name: String,
+    /// Master seed from the config. The point's streams derive from this and
+    /// `config_id`. [FR-RUN-010]
     pub seed: u64,
+    /// Sweep point index; 0 without a sweep. [FR-RUN-010]
+    #[serde(default)]
+    pub config_id: u32,
     pub rounds: u64,
     pub chunk_size: u64,
     pub threads: usize,
@@ -85,6 +100,7 @@ impl Manifest {
             experiment: ManifestExperiment {
                 name: config.name.clone(),
                 seed: config.seed,
+                config_id: config.config_id,
                 rounds: config.rounds,
                 chunk_size: config.chunk_rounds,
                 threads: threads_used,
@@ -97,6 +113,7 @@ impl Manifest {
             },
             seats,
             software_version: env!("CARGO_PKG_VERSION").to_string(),
+            sweep_params: Vec::new(),
             config_toml,
         }
     }

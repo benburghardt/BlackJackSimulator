@@ -1,0 +1,227 @@
+//! Native module `bjsim._bjsim`. The public Python API (`bjsim.run`,
+//! `bjsim.Env`, `RunResult`) is in `python/bjsim/__init__.py`; this layer only
+//! converts values and releases the GIL around simulation work.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+
+use bj_core::{Action, Rules};
+use bj_sim::config::SeatConfig;
+use bj_sim::{AgentEnv, AgentObs, EnvStep, RunOverrides};
+
+/// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
+const ACTION_LETTERS: [char; 5] = ['H', 'S', 'D', 'P', 'R'];
+
+/// Run an experiment file; returns the outcome as a JSON string. [FR-RUN-012]
+#[pyfunction]
+#[pyo3(signature = (path, rounds=None, seed=None, threads=None, out=None))]
+fn run_json(
+    py: Python<'_>,
+    path: PathBuf,
+    rounds: Option<u64>,
+    seed: Option<u64>,
+    threads: Option<usize>,
+    out: Option<String>,
+) -> PyResult<String> {
+    let overrides = RunOverrides { rounds, seed, threads, out_dir: out };
+    let outcome = py
+        .detach(|| bj_io::run::run_experiment_file(&path, &overrides, &mut |_, _, _| {}))
+        .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", path.display())))?;
+
+    let points: Vec<serde_json::Value> = outcome
+        .points
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "config_id": p.point.config_id,
+                "params": p.point.params.iter().map(|(k, v)| (k.clone(), toml_to_json(v))).collect::<serde_json::Map<_, _>>(),
+                "output_dir": p.output_dir.as_ref().map(|d| d.display().to_string()),
+                "manifest": serde_json::from_str::<serde_json::Value>(&p.manifest.to_json()).unwrap_or_default(),
+            })
+        })
+        .collect();
+    let json = serde_json::json!({
+        "name": outcome.name,
+        "is_sweep": outcome.is_sweep,
+        "keys": outcome.keys,
+        "output_dir": outcome.output_dir.as_ref().map(|d| d.display().to_string()),
+        "summary_path": outcome.summary_path.as_ref().map(|d| d.display().to_string()),
+        "points": points,
+    });
+    Ok(json.to_string())
+}
+
+fn toml_to_json(v: &toml::Value) -> serde_json::Value {
+    serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
+}
+
+/// `(obs or None, reward, done, info)` as returned by `Env.step`.
+type StepTuple<'py> = (Option<Bound<'py, PyDict>>, f64, bool, Bound<'py, PyDict>);
+
+/// Native environment behind `bjsim.Env`. [FR-RUN-013]
+#[pyclass(unsendable, module = "bjsim._bjsim")]
+struct NativeEnv {
+    inner: AgentEnv,
+}
+
+#[pymethods]
+impl NativeEnv {
+    /// `rules_json`: object of `Rules` fields (missing ones default).
+    /// `seats_json`: array of `{"strategy": ..., "params": {...}}`, params
+    /// may also be given flat beside `strategy`.
+    #[new]
+    fn new(rules_json: &str, seats_json: &str, seed: u64) -> PyResult<Self> {
+        let rules = parse_rules(rules_json)?;
+        let seats = parse_seats(seats_json)?;
+        let inner = AgentEnv::new(rules, seats, seed).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(NativeEnv { inner })
+    }
+
+    fn reset<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let obs = self.inner.reset();
+        obs_to_dict(py, &obs)
+    }
+
+    /// Returns `(obs or None, reward, done, info)`.
+    fn step<'py>(
+        &mut self,
+        py: Python<'py>,
+        action: &Bound<'py, PyAny>,
+    ) -> PyResult<StepTuple<'py>> {
+        let action = parse_action(action)?;
+        let info = PyDict::new(py);
+        match self.inner.step(action).map_err(|e| PyValueError::new_err(e.to_string()))? {
+            EnvStep::Decision(obs) => Ok((Some(obs_to_dict(py, &obs)?), 0.0, false, info)),
+            EnvStep::Done { reward, result } => {
+                let seat = &result.seats[self.inner.agent_seat()];
+                let hands = PyList::empty(py);
+                for h in &seat.hands {
+                    let d = PyDict::new(py);
+                    d.set_item("cards", h.cards.iter().map(|c| c.value()).collect::<Vec<u8>>())?;
+                    d.set_item("outcome", format!("{:?}", h.outcome))?;
+                    d.set_item("net", h.net)?;
+                    d.set_item("bet", h.bet)?;
+                    hands.append(d)?;
+                }
+                info.set_item("hands", hands)?;
+                info.set_item("insurance_net", seat.insurance_net)?;
+                info.set_item("dealer_cards", result.dealer_cards.iter().map(|c| c.value()).collect::<Vec<u8>>())?;
+                info.set_item("dealer_total", result.dealer_total)?;
+                info.set_item("dealer_blackjack", result.dealer_blackjack)?;
+                Ok((None, reward, true, info))
+            }
+        }
+    }
+
+    #[getter]
+    fn agent_seat(&self) -> usize {
+        self.inner.agent_seat()
+    }
+
+    #[getter]
+    fn skipped_rounds(&self) -> u64 {
+        self.inner.skipped_rounds
+    }
+
+    #[getter]
+    fn skipped_net(&self) -> f64 {
+        self.inner.skipped_net
+    }
+}
+
+fn obs_to_dict<'py>(py: Python<'py>, o: &AgentObs) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("hand_idx", o.hand_idx)?;
+    d.set_item("cards", o.cards.clone())?;
+    d.set_item("total", o.total)?;
+    d.set_item("is_soft", o.is_soft)?;
+    d.set_item("is_pair", o.is_pair)?;
+    d.set_item("is_split_hand", o.is_split_hand)?;
+    d.set_item("split_depth", o.split_depth)?;
+    d.set_item("dealer_up", o.dealer_up)?;
+    d.set_item("allowed_mask", o.allowed_mask)?;
+    let allowed: Vec<String> = ACTION_LETTERS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| o.allowed_mask & (1 << i) != 0)
+        .map(|(_, c)| c.to_string())
+        .collect();
+    d.set_item("allowed", allowed)?;
+    d.set_item("running_count", o.running_count)?;
+    d.set_item("true_count", o.true_count)?;
+    d.set_item("cards_remaining", o.cards_remaining)?;
+    d.set_item("remaining_by_rank", o.remaining_by_rank.to_vec())?;
+    Ok(d)
+}
+
+/// Accept an action as its letter ("H", "S", "D", "P", "R") or code (0–4).
+fn parse_action(obj: &Bound<'_, PyAny>) -> PyResult<Action> {
+    let idx = if let Ok(s) = obj.extract::<String>() {
+        let up = s.trim().to_ascii_uppercase();
+        ACTION_LETTERS
+            .iter()
+            .position(|c| up.len() == 1 && up.starts_with(*c))
+            .ok_or_else(|| PyValueError::new_err(format!("unknown action {s:?}; use H, S, D, P or R")))?
+    } else {
+        let n: i64 = obj.extract()?;
+        usize::try_from(n)
+            .ok()
+            .filter(|&i| i < ACTION_LETTERS.len())
+            .ok_or_else(|| PyValueError::new_err(format!("action code {n} out of range 0..=4")))?
+    };
+    Ok(Action::ALL[idx])
+}
+
+fn parse_rules(json: &str) -> PyResult<Rules> {
+    let overlay: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| PyValueError::new_err(format!("rules: {e}")))?;
+    let mut base = serde_json::to_value(Rules::default()).expect("Rules serializes");
+    let (Some(base_map), Some(overlay_map)) = (base.as_object_mut(), overlay.as_object()) else {
+        return Err(PyValueError::new_err("rules must be a dict"));
+    };
+    for (k, v) in overlay_map {
+        if k == "seats" {
+            return Err(PyValueError::new_err("rules.seats is set by the length of seats"));
+        }
+        if !base_map.contains_key(k) {
+            return Err(PyValueError::new_err(format!("unknown rules field {k:?}")));
+        }
+        base_map.insert(k.clone(), v.clone());
+    }
+    serde_json::from_value(base).map_err(|e| PyValueError::new_err(format!("rules: {e}")))
+}
+
+fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
+    let seats: Vec<serde_json::Map<String, serde_json::Value>> =
+        serde_json::from_str(json).map_err(|e| PyValueError::new_err(format!("seats: {e}")))?;
+    seats
+        .into_iter()
+        .map(|mut s| {
+            let strategy = match s.remove("strategy") {
+                Some(serde_json::Value::String(name)) => name,
+                _ => return Err(PyValueError::new_err("each seat needs a \"strategy\" string")),
+            };
+            if let Some(serde_json::Value::Object(inner)) = s.remove("params") {
+                s.extend(inner);
+            }
+            let mut params = HashMap::new();
+            for (k, v) in s {
+                let tv = toml::Value::try_from(&v)
+                    .map_err(|e| PyValueError::new_err(format!("seat param {k:?}: {e}")))?;
+                params.insert(k, tv);
+            }
+            Ok(SeatConfig { strategy, params })
+        })
+        .collect()
+}
+
+#[pymodule]
+fn _bjsim(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(run_json, m)?)?;
+    m.add_class::<NativeEnv>()?;
+    Ok(())
+}

@@ -1,0 +1,149 @@
+"""Python bindings for the bjsim blackjack simulator (SPEC section 11).
+
+    import bjsim
+    res = bjsim.run("experiments/mistake_curve.toml", rounds=1_000_000)
+    res.summary          # pandas DataFrame: one row per (sweep point, seat)
+    res.hands_path       # Parquet directory, or None if hands were not written
+
+    env = bjsim.Env(rules={"decks": 6}, seats=[{"strategy": "agent"}, {"strategy": "book_card"}], seed=1)
+    obs = env.reset()
+    obs, reward, done, info = env.step("H")
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional, Union
+
+from . import _bjsim
+
+__all__ = ["run", "RunResult", "Env", "ACTIONS"]
+
+#: Action letters by code, as in the ``decisions`` table (H=0 ... R=4).
+ACTIONS = ("H", "S", "D", "P", "R")
+
+
+class RunResult:
+    """Outcome of :func:`run`. [FR-RUN-012]"""
+
+    def __init__(self, raw: dict[str, Any]):
+        self._raw = raw
+        self.name: str = raw["name"]
+        self.is_sweep: bool = raw["is_sweep"]
+        #: Swept keys, in enumeration order. Empty without a sweep.
+        self.keys: list[str] = raw["keys"]
+        #: One dict per sweep point: config_id, params, output_dir, manifest.
+        self.points: list[dict[str, Any]] = raw["points"]
+        self.output_dir: Optional[Path] = _path(raw["output_dir"])
+        self.summary_path: Optional[Path] = _path(raw["summary_path"])
+
+    @property
+    def manifest(self) -> dict[str, Any]:
+        """Manifest of the first (for a plain run, the only) point."""
+        return self.points[0]["manifest"]
+
+    @property
+    def hands_path(self) -> Optional[Path]:
+        return self._rows_path("hands")
+
+    @property
+    def decisions_path(self) -> Optional[Path]:
+        return self._rows_path("decisions")
+
+    def _rows_path(self, table: str) -> Optional[Path]:
+        # A sweep keeps each point's rows under point-NNN/<table>/; rows carry
+        # config_id, so the run directory works as one dataset root.
+        if self.output_dir is None:
+            return None
+        if self.is_sweep:
+            hits = list(self.output_dir.glob(f"point-*/{table}"))
+            return self.output_dir if hits else None
+        p = self.output_dir / table
+        return p if p.is_dir() else None
+
+    @property
+    def summary(self):
+        """Per (sweep point, seat) statistics as a pandas DataFrame."""
+        import pandas as pd
+
+        rows = []
+        for point in self.points:
+            for seat in point["manifest"]["seats"]:
+                row: dict[str, Any] = {"config_id": point["config_id"]}
+                row.update(point["params"])
+                row.update(
+                    seat=seat["index"],
+                    strategy_id=seat["strategy_id"],
+                    rounds=seat["total_rounds"],
+                    hands=seat["total_hands"],
+                    mean_net=seat["mean_net"],
+                    std_dev=seat["std_dev"],
+                    ci_95_lower=seat["ci_95_lower"],
+                    ci_95_upper=seat["ci_95_upper"],
+                )
+                rows.append(row)
+        return pd.DataFrame(rows)
+
+    def __repr__(self) -> str:
+        return f"RunResult(name={self.name!r}, points={len(self.points)}, output_dir={self.output_dir!s})"
+
+
+def run(
+    path: Union[str, Path],
+    rounds: Optional[int] = None,
+    seed: Optional[int] = None,
+    threads: Optional[int] = None,
+    out: Optional[str] = None,
+) -> RunResult:
+    """Run an experiment file (with or without a ``[sweep]``). [FR-RUN-012]
+
+    Keyword arguments override the file, like the CLI flags of ``bjsim run``.
+    """
+    raw = _bjsim.run_json(str(path), rounds=rounds, seed=seed, threads=threads, out=out)
+    return RunResult(json.loads(raw))
+
+
+class Env:
+    """One table where the seat with strategy ``"agent"`` is played by you. [FR-RUN-013]
+
+    ``reset()`` deals rounds until the agent has a decision and returns the
+    observation. ``step(action)`` takes an action letter (H, S, D, P, R) or
+    code (0-4) and returns ``(obs, reward, done, info)``. ``obs`` is ``None``
+    when ``done``; ``reward`` is the agent's net for the round, including
+    splits and doubles, and 0 until then. The agent declines insurance and
+    even money. Rounds that end before the agent acts (a blackjack on either
+    side) are counted in ``skipped_rounds`` and ``skipped_net``.
+    """
+
+    def __init__(
+        self,
+        rules: Optional[dict[str, Any]] = None,
+        seats: Optional[list[dict[str, Any]]] = None,
+        seed: int = 0,
+    ):
+        if seats is None:
+            seats = [{"strategy": "agent"}]
+        self._env = _bjsim.NativeEnv(json.dumps(rules or {}), json.dumps(seats), seed)
+
+    def reset(self) -> dict[str, Any]:
+        return self._env.reset()
+
+    def step(self, action: Union[str, int]):
+        return self._env.step(action)
+
+    @property
+    def agent_seat(self) -> int:
+        return self._env.agent_seat
+
+    @property
+    def skipped_rounds(self) -> int:
+        return self._env.skipped_rounds
+
+    @property
+    def skipped_net(self) -> float:
+        return self._env.skipped_net
+
+
+def _path(p: Optional[str]) -> Optional[Path]:
+    return Path(p) if p else None

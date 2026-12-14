@@ -9,6 +9,8 @@ pub mod runner;
 pub mod manifest;
 pub mod rows;
 pub mod collector;
+pub mod sweep;
+pub mod env;
 
 pub use config::{ExperimentConfig, OutputConfig, OutputFormat};
 pub use error::SimError;
@@ -17,3 +19,5 @@ pub use manifest::Manifest;
 pub use rows::{HandRow, DecisionRow};
 pub use collector::RoundCollector;
 pub use excel_aggregator::ExcelAccumulator;
+pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
+pub use env::{AgentEnv, AgentObs, EnvStep};

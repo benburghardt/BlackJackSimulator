@@ -17,8 +17,9 @@ crates/
   bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
   bj-strategy/   Strategy trait, chart loading, built-in strategies, EV calculator, basic_computed
   bj-sim/        Experiment runner: config, seeding, chunked simulation, rayon parallelism, Welford aggregation, Excel accumulators, manifest
-  bj-io/         Parquet/CSV writers for per-hand/decision data, Excel summary workbook
+  bj-io/         Parquet/CSV writers, Excel summary workbook, run-with-output path shared by CLI and Python
   bj-cli/        `bjsim` binary (clap CLI)
+  bj-py/         `bjsim` Python package (PyO3 + maturin); Python API in python/bjsim/
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
 docs/            Documentation set
@@ -61,7 +62,7 @@ Example: `feat(engine): add settlement logic [FR-ENGINE-005]`
 Constants: `UPPER_SNAKE_CASE`.
 
 **Dependency direction.** `bj-strategy → bj-core`. `bj-sim → bj-strategy`.
-`bj-io → bj-sim`. `bj-cli → bj-io`. Core has no upstream dependencies
+`bj-io → bj-sim`. `bj-cli → bj-io`. `bj-py → bj-io`. Core has no upstream dependencies
 beyond std and the listed Cargo deps.
 
 **Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
@@ -74,7 +75,15 @@ cargo test --workspace            # run all tests
 cargo test --workspace -- --ignored  # run ignored tests (allocation test)
 cargo clippy --workspace          # lint
 cargo build --release             # release build
+
+# Python bindings (from the repo root; .venv is git-ignored)
+python -m venv .venv && .venv/Scripts/python -m pip install maturin pandas
+.venv/Scripts/python -m pip install -e crates/bj-py
+.venv/Scripts/python -m unittest discover -s crates/bj-py/tests
 ```
+
+`cargo test --workspace` does not exercise `bj-py` (a cdylib has no Rust test
+harness here); run the Python tests after changing it or `bj_io::run`.
 
 Run `clippy` before considering any change complete.
 

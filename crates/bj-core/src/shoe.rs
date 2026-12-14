@@ -109,6 +109,61 @@ impl Shoe {
         Some(card)
     }
 
+    /// Refill an exhausted shoe mid-round by shuffling the discard tray back
+    /// in, as a casino does. [FR-ENGINE-009]
+    ///
+    /// The discards are every card of the full shoe except `in_play` (the
+    /// cards on the table this round, including an unrevealed hole card).
+    /// The shuffle is seeded from the exhausted shoe's card order, so it is
+    /// deterministic without drawing from the caller's RNG; runs that never
+    /// exhaust the shoe are unaffected. The cut card is placed at the front,
+    /// so the next round starts with a full shuffle.
+    ///
+    /// If every card is on the table there are no discards; a fresh shoe of
+    /// `num_decks` decks is opened instead.
+    ///
+    /// Returns `false`, leaving the shoe unchanged, for a stacked shoe (which
+    /// has no deck composition to rebuild) or while undealt cards remain.
+    pub fn reshuffle_discards(&mut self, in_play: &[Card]) -> bool {
+        use rand::SeedableRng;
+
+        if self.num_decks == 0 || self.position < self.cards.len() {
+            return false;
+        }
+        let mut counts = [4 * self.num_decks as u16; NUM_RANKS];
+        for c in in_play {
+            let n = &mut counts[c.rank() as usize];
+            *n = n.saturating_sub(1);
+        }
+        if counts.iter().all(|&n| n == 0) {
+            // Every card is on the table: open a fresh shoe instead.
+            counts = [4 * self.num_decks as u16; NUM_RANKS];
+        }
+
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for c in &self.cards {
+            seed = mix64(seed ^ c.0 as u64);
+        }
+
+        self.cards.clear();
+        self.remaining = [0; NUM_VALUES];
+        for (rank, &n) in counts.iter().enumerate() {
+            for _ in 0..n {
+                let c = Card::new(rank as u8);
+                self.cards.push(c);
+                self.remaining[c.value() as usize] += 1;
+            }
+        }
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(seed);
+        for i in (1..self.cards.len()).rev() {
+            let j = rng.gen_range(0..=i);
+            self.cards.swap(i, j);
+        }
+        self.position = 0;
+        self.cut_position = 0;
+        true
+    }
+
     /// Whether the cut card has been reached (finish current round, then reshuffle).
     #[inline]
     pub fn cut_card_reached(&self) -> bool {
@@ -152,6 +207,15 @@ impl Shoe {
     pub fn peek_at(&self, offset: usize) -> Option<Card> {
         self.cards.get(self.position + offset).copied()
     }
+}
+
+/// SplitMix64 finalizer, for seeding the discard reshuffle.
+#[inline]
+fn mix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 #[cfg(test)]
@@ -263,5 +327,54 @@ mod tests {
         let shoe = Shoe::from_order(order);
         // cut_position = order.len(), so it's only reached when fully dealt
         assert!(!shoe.cut_card_reached());
+    }
+
+    // [FR-ENGINE-009]
+    #[test]
+    fn reshuffle_discards_rebuilds_all_but_in_play() {
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(5);
+        let mut shoe = Shoe::new(1, 0.75);
+        shoe.shuffle(&mut rng);
+        assert!(!shoe.reshuffle_discards(&[]), "refuses while cards remain");
+        while shoe.deal().is_some() {}
+
+        let in_play = [Card::new(ACE), Card::new(TEN), Card::new(TEN), Card::new(5)];
+        let before = shoe.clone();
+        assert!(shoe.reshuffle_discards(&in_play));
+        assert_eq!(shoe.cards_remaining(), 48);
+        assert!(shoe.cut_card_reached(), "next round must reshuffle");
+        let rem = shoe.remaining_by_value();
+        assert_eq!(rem[1], 3); // one ace in play
+        assert_eq!(rem[10], 14); // two ten-value cards in play
+        assert_eq!(rem[6], 3); // rank code 5 is a six
+        let mut dealt = [0u16; NUM_VALUES];
+        while let Some(c) = shoe.deal() {
+            dealt[c.value() as usize] += 1;
+        }
+        assert_eq!(&dealt[1..], &[3, 4, 4, 4, 4, 3, 4, 4, 4, 14]);
+
+        // Deterministic from the exhausted shoe's order.
+        let mut again = before.clone();
+        again.reshuffle_discards(&in_play);
+        let mut a2 = before;
+        a2.reshuffle_discards(&in_play);
+        let order = |mut s: Shoe| std::iter::from_fn(move || s.deal()).collect::<Vec<_>>();
+        assert_eq!(order(again), order(a2));
+    }
+
+    #[test]
+    fn reshuffle_with_every_card_in_play_opens_fresh_shoe() {
+        let mut shoe = Shoe::new(1, 0.75);
+        let all: Vec<Card> = std::iter::from_fn(|| shoe.deal()).collect();
+        assert_eq!(all.len(), 52);
+        assert!(shoe.reshuffle_discards(&all));
+        assert_eq!(shoe.cards_remaining(), 52);
+    }
+
+    #[test]
+    fn reshuffle_discards_refuses_stacked_shoe() {
+        let mut shoe = Shoe::from_order(vec![Card::new(ACE)]);
+        shoe.deal();
+        assert!(!shoe.reshuffle_discards(&[]));
     }
 }

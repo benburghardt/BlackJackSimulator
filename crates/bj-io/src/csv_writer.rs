@@ -27,7 +27,7 @@ pub fn write_hands_csv(path: &Path, rows: &[HandRow]) -> Result<(), IoError> {
 
     // Header
     wtr.write_record([
-        "chunk_id", "round_in_chunk", "shoe_id", "seat", "strategy_id",
+        "config_id", "chunk_id", "round_in_chunk", "shoe_id", "seat", "strategy_id",
         "hand_idx", "split_depth", "p_card1", "p_card2", "p_cards",
         "p_final_total", "p_soft_final", "dealer_up", "dealer_hole",
         "dealer_cards", "dealer_final_total", "dealer_bust", "dealer_bj",
@@ -39,6 +39,7 @@ pub fn write_hands_csv(path: &Path, rows: &[HandRow]) -> Result<(), IoError> {
 
     for r in rows {
         wtr.write_record(&[
+            r.config_id.to_string(),
             r.chunk_id.to_string(),
             r.round_in_chunk.to_string(),
             r.shoe_id.to_string(),
@@ -133,6 +134,7 @@ mod tests {
 
     fn sample_hand_row() -> HandRow {
         HandRow {
+            config_id: 0,
             chunk_id: 0, round_in_chunk: 5, shoe_id: 1,
             seat: 0, strategy_id: "book_card".to_string(),
             hand_idx: 0, split_depth: 0,
@@ -164,7 +166,7 @@ mod tests {
         let content = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 4); // header + 3 rows
-        assert!(lines[0].starts_with("chunk_id,"));
+        assert!(lines[0].starts_with("config_id,chunk_id,"));
     }
 
     #[test]

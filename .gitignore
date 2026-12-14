@@ -1,2 +1,6 @@
 /target
 .claude/
+.venv/
+__pycache__/
+*.pyd
+*.so

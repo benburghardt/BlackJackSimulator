@@ -11,6 +11,10 @@ parquet = { version = "54", default-features = false, features = ["arrow", "zstd
 csv = "1"
 rust_xlsxwriter = "0.80"
 thiserror = "2"
+toml = "0.8"
+serde_json = "1"
+chrono = "0.4"
+rayon = "1"
 
 [dev-dependencies]
 tempfile = "3"

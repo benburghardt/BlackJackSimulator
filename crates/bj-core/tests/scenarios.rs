@@ -1028,3 +1028,61 @@ fn peek_dealer_ten_has_bj() {
     assert!(result.dealer_blackjack);
     assert_outcome(&result, 0, 0, Outcome::DealerBlackjackLoss);
 }
+
+// ---------------------------------------------------------------------------
+// Shoe exhaustion mid-round [FR-ENGINE-009]
+// ---------------------------------------------------------------------------
+
+/// One deck, deep penetration, seven seats that split and hit everything:
+/// rounds regularly run past the last card. Every round must complete, the
+/// refill must be announced with a Shuffle event, and the next round must
+/// start on a fresh shuffle.
+#[test]
+fn exhausted_shoe_reshuffles_discards_mid_round() {
+    use bj_core::event::GameEvent;
+    use rand::SeedableRng;
+
+    let rules = Rules {
+        decks: 1,
+        penetration: 0.9,
+        seats: 7,
+        ..Rules::default()
+    };
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(1);
+    let mut table = Table::new(rules);
+    let mut mid_round_refills = 0;
+
+    for _ in 0..2_000 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut ());
+        }
+        let mut log = EventLog::default();
+        let mut step = table.begin_round(&mut log);
+        let result = loop {
+            step = match step {
+                Step::RoundComplete(r) => break r,
+                Step::NeedDecision { ref view, .. } => {
+                    let a = if view.allowed.is_allowed(Action::Split) {
+                        Action::Split
+                    } else if view.best_total < 21 && view.allowed.is_allowed(Action::Hit) {
+                        Action::Hit
+                    } else {
+                        Action::Stand
+                    };
+                    table.apply(Decision::Play(a), &mut log)
+                }
+                Step::NeedInsurance { .. } => table.apply(Decision::Insurance(false), &mut log),
+                Step::NeedEvenMoney { .. } => table.apply(Decision::EvenMoney(false), &mut log),
+            };
+        };
+        if log.events.iter().any(|e| matches!(e, GameEvent::Shuffle)) {
+            mid_round_refills += 1;
+            assert!(result.shuffled);
+            assert!(table.needs_shuffle(), "next round must start on a full shuffle");
+            // A refilled shoe has no burn card, so unseen == undealt exactly.
+            let rem: u16 = table.shoe().remaining_by_value().iter().sum();
+            assert_eq!(rem as usize, table.shoe().cards_remaining());
+        }
+    }
+    assert!(mid_round_refills > 0, "test never exhausted the shoe; make it harsher");
+}

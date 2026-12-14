@@ -13,9 +13,37 @@ pub fn derive_chunk_seed(master_seed: u64, chunk_idx: u64) -> u64 {
     splitmix64(master_seed.wrapping_add(chunk_idx))
 }
 
+/// Derive the master seed for one sweep point. [FR-RUN-010]
+///
+/// `config_id` 0 returns `master_seed` unchanged, so a run without a sweep
+/// (always point 0) keeps the seed stream it had before sweeps existed.
+#[inline]
+pub fn derive_point_seed(master_seed: u64, config_id: u32) -> u64 {
+    if config_id == 0 {
+        master_seed
+    } else {
+        splitmix64(master_seed ^ splitmix64(0x5EED_0000_0000_0000 | config_id as u64))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_seed_zero_is_master() {
+        assert_eq!(derive_point_seed(42, 0), 42);
+    }
+
+    #[test]
+    fn point_seeds_distinct() {
+        let s: Vec<u64> = (0..50).map(|id| derive_point_seed(42, id)).collect();
+        for i in 0..s.len() {
+            for j in (i + 1)..s.len() {
+                assert_ne!(s[i], s[j], "points {i} and {j} share a seed");
+            }
+        }
+    }
 
     #[test]
     fn splitmix64_known_vectors() {

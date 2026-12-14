@@ -47,6 +47,7 @@ pub struct RoundCollector {
     cards_remaining_start: u16,
     shoe_id: u32,
     chunk_id: u32,
+    config_id: u32,
     collecting_this_round: bool,
 
     // Book chart for reference column:
@@ -68,11 +69,18 @@ impl RoundCollector {
             cards_remaining_start: 0,
             shoe_id: 0,
             chunk_id,
+            config_id: 0,
             collecting_this_round: false,
             book_chart,
             das,
             shoe_size,
         }
+    }
+
+    /// Tag every hand row with the sweep point it belongs to. [FR-RUN-011]
+    pub fn with_config_id(mut self, config_id: u32) -> Self {
+        self.config_id = config_id;
+        self
     }
 
     /// Call at the start of a round that should be collected.
@@ -142,7 +150,8 @@ impl RoundCollector {
             allowed_mask: view.allowed.bits(),
             action: action_to_u8(action),
             book_action: action_to_u8(book_action),
-            basic_action: action_to_u8(book_action), // placeholder until M6
+            // Not yet wired to basic_computed: currently repeats book_action (see io.md Out of scope).
+            basic_action: action_to_u8(book_action),
             rc: view.running_count,
             tc: view.true_count,
             cards_remaining: view.cards_remaining as u16,
@@ -300,6 +309,7 @@ impl RoundCollector {
                 ));
 
                 self.hand_rows.push(HandRow {
+                    config_id: self.config_id,
                     chunk_id: self.chunk_id,
                     round_in_chunk: self.round_in_chunk,
                     shoe_id: self.shoe_id,

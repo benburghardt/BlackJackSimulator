@@ -54,6 +54,7 @@ but not included in counts (unseen).
 **Acceptance:**
 - Per-rank remaining counts are always consistent with actual remaining cards.
 - Cut card mid-round: round completes, next round starts with a fresh shuffle.
+- Running out of cards entirely mid-round: see `FR-ENGINE-009`.
 - Burn cards reduce `cards_remaining` but do not affect running count.
 
 ---
@@ -157,6 +158,33 @@ card order, dealing from the front. Used exclusively in tests.
 
 **Acceptance:**
 - Cards dealt from a stacked shoe match the input order exactly.
+
+---
+
+### FR-ENGINE-009 — An exhausted shoe reshuffles its discards mid-round
+
+**Status:** active
+**Behavior:** If a round needs a card after the last one is dealt (possible
+with few decks and deep penetration), the discards (every card of the shoe
+not on the table this round, including an unrevealed hole card) are
+shuffled into a new shoe and the round continues. If every card is on the
+table, a fresh shoe of `decks` decks is opened instead. The next round starts
+with a normal full shuffle.
+
+**Constraints:**
+- Deterministic without consuming the caller's shoe RNG: runs that never
+  exhaust the shoe give identical results to before this requirement.
+- The Hi-Lo count restarts from the cards visible on the table, and a
+  `Shuffle` event is emitted.
+- A stacked test shoe that runs out is a test bug and still panics.
+
+**Acceptance:**
+- 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
+  round completes.
+- After a refill, per-value remaining counts equal the full shoe minus the
+  cards on the table.
+
+**Decision:** [ADR-0003](../decisions/0003-shoe-exhaustion-reshuffles-discards.md)
 
 ---
 

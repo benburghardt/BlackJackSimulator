@@ -35,7 +35,9 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
 | `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
 
-### FR-STRAT-001 Strategy trait
+### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
+
+**Status:** active
 
 ```rust
 pub trait Strategy: Send + CloneBox {
@@ -56,7 +58,9 @@ impl (no extra crate).
 variants. Privileged fields in `DecisionView` are populated only when
 requested.
 
-### FR-STRAT-002 Chart TOML format
+### FR-STRAT-002 — Chart TOML format with hard/soft/pairs tables and cell codes
+
+**Status:** active
 
 Charts have three sections: `[hard]` (rows 4–21), `[soft]` (rows 12–21), and
 `[pairs]` (rows "A", "2"–"10"). Each row is an array of 10 cell codes
@@ -69,7 +73,9 @@ hit), `Rs` (surrender else stand), `Rp` (surrender else split else hit).
 Codes are resolved against `AllowedActions` at decide() time, handling rule
 variations without per-rule pre-compilation.
 
-### FR-STRAT-003 Compiled chart lookup
+### FR-STRAT-003 — Charts compile to flat lookup; no hashing in hot path
+
+**Status:** active
 
 `CompiledChart` stores flat arrays: `hard[18][10]`, `soft[10][10]`,
 `pairs[10][10]`. Lookup order: pair table first (if pair, splitting allowed,
@@ -78,44 +84,60 @@ maps in the hot path.
 
 Missing rows default to: Stand on hard 17+ and soft 19+, Hit otherwise.
 
-### FR-STRAT-004 book_card.toml
+### FR-STRAT-004 — book_card.toml transcription of SPEC §6.3
+
+**Status:** active
 
 Exact transcription of the card from SPEC §6.3, embedded via `include_str!`.
 The `book_card()` convenience function compiles the chart from the embedded
 TOML. Verified cell-for-cell by the transcription test.
 
-### FR-STRAT-005 DealerMimic
+### FR-STRAT-005 — DealerMimic: hit below 17, never doubles/splits/surrenders
+
+**Status:** active
 
 Hit below 17, stand on 17+. Respects `hit_soft_17` parameter. Never doubles,
 splits, surrenders, or takes insurance.
 
-### FR-STRAT-006 RandomStrategy
+### FR-STRAT-006 — RandomStrategy: uniform over legal actions
+
+**Status:** active
 
 Uniform over legal actions. Insurance/even-money with configurable
 `p_insurance` probability (default 0.5).
 
-### FR-STRAT-007 NoisyStrategy
+### FR-STRAT-007 — NoisyStrategy: error_rate probability of random other action
+
+**Status:** active
 
 Wraps a base strategy. With `error_rate` probability, picks a uniformly
 random *other* legal action instead of the base action.
 
-### FR-STRAT-008 ExploreStrategy
+### FR-STRAT-008 — ExploreStrategy: first decision random, then follows base
+
+**Status:** active
 
 First decision of each hand is random (detected via `num_cards == 2`), then
 follows the base strategy. Stateless — no per-hand tracking needed.
 
-### FR-STRAT-009 bjsim strategy show
+### FR-STRAT-009 — bjsim strategy show prints chart grid
+
+**Status:** active
 
 `bjsim strategy show <id|path>` prints the chart as a formatted terminal grid
 with hard, soft, and pairs sections.
 
-### NFR-STRAT-001 CloneBox
+### NFR-STRAT-001 — CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead
+
+**Status:** active
 
 Manual blanket impl: `CloneStrategy` trait with `clone_box() -> Box<dyn
 Strategy>`, then `impl Clone for Box<dyn Strategy>`. Enables oracle strategies
 to clone the table including seated strategies.
 
-### FR-STRAT-010 EV calculator: dealer outcome distribution
+### FR-STRAT-010 — EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning
+
+**Status:** active
 
 Exact dealer outcome probabilities for all final totals (17–21, bust). Supports
 S17 and H17. Peek conditioning: when the dealer has shown Ace (or 10) and
@@ -125,7 +147,9 @@ probabilities renormalized.
 Memoized by `(Composition, DealerState)` so oracle strategies with different
 compositions get separate cache entries.
 
-### FR-STRAT-011 EV calculator: player action EVs
+### FR-STRAT-011 — EV calculator: player action EVs (stand, hit, double, surrender, split)
+
+**Status:** active
 
 Computes optimal EV for each player action: stand, hit, double, surrender,
 split. Hit uses recursive optimal play (choose best of stand/hit at each
@@ -136,30 +160,40 @@ Split approximation: EV(one post-split hand) × 2. See D-003.
 Composition is NOT updated on player draws (D-004). Player cache keys on
 `(PlayerState, up_value)`.
 
-### FR-STRAT-012 basic_computed
+### FR-STRAT-012 — `basic_computed` generates a total-dependent chart cached by rules hash
+
+**Status:** active
 
 `BasicComputedStrategy` computes the optimal total-dependent chart from rules
 at construction time, then delegates to a `ChartStrategy`. Process-level cache
 keyed by rules hash avoids recomputation across threads.
 
-### FR-STRAT-013 strategy compute CLI
+### FR-STRAT-013 — `strategy compute` CLI serializes computed chart to TOML
+
+**Status:** active
 
 `bjsim strategy compute --rules <rules.toml> -o <out.toml>` generates a
 computed basic strategy chart and writes it as TOML. Accepts both experiment
 config files and standalone rules files.
 
-### FR-STRAT-014 strategy diff CLI
+### FR-STRAT-014 — `strategy diff` CLI shows cell differences between two charts
+
+**Status:** active
 
 `bjsim strategy diff <a> <b> [--rules <rules.toml>]` loads two charts and
 prints all cells that differ, organized by section (hard/soft/pairs).
 
-### NFR-STRAT-002 Memoization
+### NFR-STRAT-002 — Memoized by (composition, dealer/player state); chart computed once per rules hash
+
+**Status:** active
 
 Dealer cache: `HashMap<(Composition, DealerState), DealerDist>`. Player cache:
 `HashMap<(PlayerState, u8), f64>`. Chart computed once per rules hash via a
 process-level `LazyLock<Mutex<HashMap>>`.
 
-### FR-STRAT-015 oracle_hole
+### FR-STRAT-015 — oracle_hole: sees hole card, picks highest-EV action per known dealer hand
+
+**Status:** active
 
 Sees the dealer's hole card. For each decision, builds the dealer outcome
 distribution from the known two-card dealer hand via `dealer_dist_known_hole`,
@@ -176,7 +210,9 @@ to probabilistic `dealer_dist` with peek conditioning, like basic strategy.
 
 Privileges: `HOLE_CARD`.
 
-### FR-STRAT-016 oracle_shoe
+### FR-STRAT-016 — oracle_shoe: brute-force tree search over own decisions via table cloning
+
+**Status:** active
 
 Knows the entire remaining shoe order. For each decision, clones the
 table + all strategies + seat RNGs, then searches all legal actions recursively.
@@ -193,7 +229,9 @@ table clone).
 Privileges: `HOLE_CARD | SHOE_ORDER`. Context provided via `set_oracle_context`
 before each decision call.
 
-### NFR-STRAT-003 Privilege wiring
+### NFR-STRAT-003 — Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER
+
+**Status:** active
 
 The driver loop in `chunk.rs` populates privileged view fields before each
 `decide()`/`insurance()`/`even_money()` call:

@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M7 complete (oracle_hole, oracle_shoe strategies; privilege wiring).
+**Status:** M8 complete (sweeps, Python bindings, SPEC §14 example experiments).
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -16,6 +16,7 @@ and reports confidence intervals so noise isn't mistaken for signal.
 ### Prerequisites
 
 - Rust stable (2021 edition or later)
+- Python 3.9+ (only for the `bjsim` Python package)
 
 ### Build
 
@@ -42,14 +43,13 @@ crates/
   bj-sim/        Experiment runner: config, seeding, parallelism, aggregation, manifest
   bj-io/         Parquet/CSV writers, Excel summary workbook
   bj-cli/        `bjsim` binary
+  bj-py/         `bjsim` Python package (PyO3 + maturin)
 strategies/      Chart files (TOML)
 experiments/     Experiment config files (TOML)
 docs/            Documentation set
   spec/          Requirements by domain
   decisions/     Architecture decision records
 ```
-
-A future crate (`bj-py`) is defined in SPEC.md but not yet implemented.
 
 ### Run a simulation
 
@@ -65,7 +65,38 @@ cargo run --release --bin bjsim -- run experiments/example.toml --out my_run
 ls my_run/hands/ my_run/decisions/
 ```
 
+### Run a sweep
+
+Any experiment with a `[sweep]` section runs every point of the cartesian
+product. See `experiments/rule_sensitivity.toml`; `experiments/` holds the
+SPEC §14 studies.
+
+```bash
+cargo run --release --bin bjsim -- run experiments/mistake_curve.toml --rounds 1000000 --out my_sweep
+ls my_sweep/              # point-000/ … point-005/, sweep.json, summary.xlsx
+```
+
+### Python
+
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install maturin pandas    # .venv/bin/python on Linux/macOS
+.venv/Scripts/python -m pip install -e crates/bj-py
+```
+
+```python
+import bjsim
+res = bjsim.run("experiments/mistake_curve.toml", rounds=1_000_000)
+res.summary                      # pandas DataFrame, one row per sweep point x seat
+
+env = bjsim.Env(rules={"decks": 6}, seats=[{"strategy": "agent"}, {"strategy": "book_card"}], seed=1)
+obs = env.reset()
+obs, reward, done, info = env.step("H")
+```
+
 ### Replay a specific round
+
+For a sweep, point `--run` at the point's directory (`my_sweep/point-003`).
 
 ```bash
 cargo run --bin bjsim -- replay --run my_run --chunk 0 --round 5 --events

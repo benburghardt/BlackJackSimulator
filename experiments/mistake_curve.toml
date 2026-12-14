@@ -1,0 +1,31 @@
+# SPEC §14.3 — Mistake curve. [FR-RUN-014]
+# noisy(basic_computed): with probability error_rate the seat plays a random
+# other legal action. error_rate = 0 is plain basic_computed.
+
+[experiment]
+name = "mistake_curve"
+rounds = 20_000_000
+seed = 20261213
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "noisy"
+params = { base = "basic_computed", error_rate = 0.0 }
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"seats[0].params.error_rate" = [0.0, 0.01, 0.02, 0.05, 0.10, 0.20]

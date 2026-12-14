@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -123,187 +122,57 @@ fn main() -> Result<()> {
     }
 }
 
-/// Resolve the output directory template, substituting `{name}` and `{timestamp}`.
-fn resolve_output_dir(template: &str, name: &str) -> PathBuf {
-    let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
-    let resolved = template
-        .replace("{name}", name)
-        .replace("{timestamp}", &timestamp);
-    PathBuf::from(resolved)
-}
-
-/// Run a simulation experiment from a TOML config file. [FR-RUN-008]
+/// Run a simulation experiment (or sweep) from a TOML config file. [FR-RUN-008] [FR-RUN-011]
 fn run_experiment(
     config_path: &Path,
-    rounds_override: Option<u64>,
-    seed_override: Option<u64>,
-    threads_override: Option<usize>,
-    out_dir_override: Option<String>,
+    rounds: Option<u64>,
+    seed: Option<u64>,
+    threads: Option<usize>,
+    out_dir: Option<String>,
 ) -> Result<()> {
-    let config_toml_text = std::fs::read_to_string(config_path)
-        .with_context(|| format!("reading config from {}", config_path.display()))?;
-    let mut config = bj_sim::ExperimentConfig::from_toml(&config_toml_text)
-        .with_context(|| format!("parsing config from {}", config_path.display()))?;
+    let overrides = bj_sim::RunOverrides { rounds, seed, threads, out_dir };
 
-    // Apply CLI overrides.
-    if let Some(r) = rounds_override {
-        config.rounds = r;
-    }
-    if let Some(s) = seed_override {
-        config.seed = s;
-    }
-    if let Some(t) = threads_override {
-        config.threads = t;
-    }
-    if let Some(d) = out_dir_override {
-        config.output.dir = Some(d);
-    }
-
-    let threads_used = if config.threads == 0 {
-        rayon::current_num_threads()
-    } else {
-        config.threads
-    };
-
-    eprintln!(
-        "Running experiment {:?}: {} rounds, seed={}, {} threads, {} seat(s)",
-        config.name,
-        config.rounds,
-        config.seed,
-        threads_used,
-        config.seats.len(),
-    );
-
-    // Set up output directory and writer if output is requested. [FR-IO-006]
-    let output_dir = if config.output.wants_output() {
-        let dir_template = config.output.dir.as_deref().unwrap_or("runs/{name}/{timestamp}");
-        let dir = resolve_output_dir(dir_template, &config.name);
-        Some(dir)
-    } else {
-        None
-    };
-
-    // Ensure output directory exists when any output is needed.
-    if let Some(ref out_dir) = output_dir {
-        std::fs::create_dir_all(out_dir)
-            .with_context(|| format!("creating output dir: {}", out_dir.display()))?;
-    }
-
-    type WriterArc = Arc<dyn Fn(u64, &[bj_sim::HandRow], &[bj_sim::DecisionRow]) -> Result<(), bj_sim::SimError> + Send + Sync>;
-    let chunk_writer: Option<WriterArc> =
-        if config.output.wants_row_output() {
-            if let Some(ref out_dir) = output_dir {
-                // Create output directories for rows.
-                let hands_format = config.output.hands;
-                let decisions_format = config.output.decisions;
-
-                if !hands_format.is_none() {
-                    let hands_dir = out_dir.join("hands");
-                    std::fs::create_dir_all(&hands_dir)
-                        .with_context(|| format!("creating hands dir: {}", hands_dir.display()))?;
-                }
-                if !decisions_format.is_none() {
-                    let decisions_dir = out_dir.join("decisions");
-                    std::fs::create_dir_all(&decisions_dir)
-                        .with_context(|| format!("creating decisions dir: {}", decisions_dir.display()))?;
-                }
-
-                let out_dir_clone = out_dir.clone();
-                Some(Arc::new(move |chunk_idx: u64, hand_rows: &[bj_sim::HandRow], decision_rows: &[bj_sim::DecisionRow]| {
-                // Write hands. [FR-IO-001]
-                if !hand_rows.is_empty() {
-                    let hands_dir = out_dir_clone.join("hands");
-                    if hands_format.wants_parquet() {
-                        let path = hands_dir.join(format!("part-{chunk_idx:06}.parquet"));
-                        bj_io::parquet_writer::write_hands_parquet(&path, hand_rows)
-                            .map_err(|e| bj_sim::SimError::Io(std::io::Error::other(e.to_string())))?;
-                    }
-                    if hands_format.wants_csv() {
-                        let path = hands_dir.join(format!("part-{chunk_idx:06}.csv"));
-                        bj_io::csv_writer::write_hands_csv(&path, hand_rows)
-                            .map_err(|e| bj_sim::SimError::Io(std::io::Error::other(e.to_string())))?;
-                    }
-                }
-
-                // Write decisions. [FR-IO-002]
-                if !decision_rows.is_empty() {
-                    let decisions_dir = out_dir_clone.join("decisions");
-                    if decisions_format.wants_parquet() {
-                        let path = decisions_dir.join(format!("part-{chunk_idx:06}.parquet"));
-                        bj_io::parquet_writer::write_decisions_parquet(&path, decision_rows)
-                            .map_err(|e| bj_sim::SimError::Io(std::io::Error::other(e.to_string())))?;
-                    }
-                    if decisions_format.wants_csv() {
-                        let path = decisions_dir.join(format!("part-{chunk_idx:06}.csv"));
-                        bj_io::csv_writer::write_decisions_csv(&path, decision_rows)
-                            .map_err(|e| bj_sim::SimError::Io(std::io::Error::other(e.to_string())))?;
-                    }
-                }
-                Ok(())
-            }))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-    let start = chrono::Utc::now();
-    let writer_ref: Option<&bj_sim::ChunkWriterFn> = chunk_writer.as_deref();
-    let mut result = bj_sim::run_experiment(&config, writer_ref)
-        .with_context(|| "simulation failed")?;
-    let end = chrono::Utc::now();
-
-    // Write manifest. [FR-RUN-007]
-    if let Some(ref out_dir) = output_dir {
-        result.output_dir = Some(out_dir.clone());
-    }
-
-    let manifest =
-        bj_sim::Manifest::build(&config, &result, start, end, threads_used, config_toml_text.clone());
-
-    if let Some(ref out_dir) = output_dir {
-        let manifest_path = out_dir.join("manifest.json");
-        std::fs::write(&manifest_path, manifest.to_json())
-            .with_context(|| format!("writing manifest to {}", manifest_path.display()))?;
-
-        // Write Excel summary workbook. [FR-IO-008]
-        if config.output.excel_summary {
-            if let Some(ref ea) = result.excel_accumulators {
-                let xlsx_path = out_dir.join("summary.xlsx");
-                bj_io::excel_writer::write_summary(
-                    &xlsx_path,
-                    &manifest,
-                    &result.seat_accumulators,
-                    ea,
-                    &config_toml_text,
-                )
-                .with_context(|| format!("writing Excel summary to {}", xlsx_path.display()))?;
-                eprintln!("Excel summary written to {}", xlsx_path.display());
-            }
+    let outcome = bj_io::run::run_experiment_file(config_path, &overrides, &mut |id, total, desc| {
+        if total > 1 {
+            eprintln!("Sweep point {}/{} (config_id {id}): {desc}", id + 1, total);
         }
+    })
+    .with_context(|| format!("running {}", config_path.display()))?;
 
-        eprintln!("Output written to {}", out_dir.display());
-    }
-
-    // Print manifest JSON to stdout.
-    println!("{}", manifest.to_json());
-
-    // Print summary to stderr.
-    let wall = manifest.timing.wall_clock_secs;
+    let first = &outcome.points[0].manifest.experiment;
     eprintln!(
-        "Completed in {:.2}s ({:.0} seat-rounds/sec)",
-        wall, manifest.timing.throughput_seat_rounds_per_sec
+        "Experiment {:?}: {} point(s), {} rounds each, seed={}, {} threads",
+        outcome.name,
+        outcome.points.len(),
+        first.rounds,
+        first.seed,
+        first.threads,
     );
-    for seat in &manifest.seats {
+
+    // Manifest (plain run) or sweep index (sweep) to stdout.
+    println!("{}", outcome.to_json());
+
+    for p in &outcome.points {
+        let m = &p.manifest;
+        if outcome.is_sweep {
+            eprintln!("[{}] {}", p.point.config_id, bj_sim::sweep::describe(&p.point.params));
+        }
         eprintln!(
-            "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
-            seat.index,
-            seat.strategy_id,
-            seat.mean_net,
-            seat.ci_95_lower,
-            seat.ci_95_upper,
+            "  Completed in {:.2}s ({:.0} seat-rounds/sec)",
+            m.timing.wall_clock_secs, m.timing.throughput_seat_rounds_per_sec
         );
+        for seat in &m.seats {
+            eprintln!(
+                "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
+                seat.index, seat.strategy_id, seat.mean_net, seat.ci_95_lower, seat.ci_95_upper,
+            );
+        }
+    }
+    if let Some(p) = &outcome.summary_path {
+        eprintln!("Excel summary written to {}", p.display());
+    }
+    if let Some(d) = &outcome.output_dir {
+        eprintln!("Output written to {}", d.display());
     }
 
     Ok(())
@@ -318,7 +187,7 @@ fn replay(
 ) -> Result<()> {
     use bj_core::{Decision, Step, Table};
     use bj_core::event::EventLog;
-    use bj_sim::seed::derive_chunk_seed;
+    use bj_sim::seed::{derive_chunk_seed, derive_point_seed};
     use bj_sim::seed::splitmix64;
     use rand::SeedableRng;
     use rand_xoshiro::Xoshiro256PlusPlus;
@@ -348,7 +217,10 @@ fn replay(
     }
 
     // Recreate table and RNGs from seed.
-    let chunk_seed = derive_chunk_seed(config.seed, chunk_idx);
+    // The stored TOML already carries any CLI overrides; config_id selects
+    // the sweep point's stream. [FR-RUN-010]
+    let point_seed = derive_point_seed(config.seed, manifest.experiment.config_id);
+    let chunk_seed = derive_chunk_seed(point_seed, chunk_idx);
     let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed);
 
     let num_seats = config.seats.len();

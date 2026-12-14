@@ -1,0 +1,28 @@
+# SPEC §14.5 — Value of information. [FR-RUN-014]
+# oracle_hole alone: sees the dealer's hole card.
+# The four files in this folder share rules and seed. Seat strategies
+# cannot be swept, so each table is its own experiment.
+
+[experiment]
+name = "voi_oracle_hole"
+rounds = 10_000_000
+seed = 20261215
+threads = 0
+chunk_rounds = 50_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "oracle_hole"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true

@@ -63,3 +63,49 @@ dealer's hole card.
 **Decision:** The driver populates `view.hole_card` for strategies with either
 `HOLE_CARD` or `SHOE_ORDER` privilege. This avoids requiring oracle_shoe to
 re-derive the hole card from the shoe position.
+
+## D-007 — Sweep seeding and expansion (§8.1–8.2)
+
+**Date:** 2026-12-14
+**Context:** §8.2 names `hash(master_seed, config_hash, k)`; the implementation
+used `hash(master_seed, k)`. Sweep points need distinct, replayable streams.
+**Decision:** Seed by `config_id`; point 0 keeps the master seed. Expand at
+the TOML level so every point stores its own config. Chosen by the owner.
+**ADR:** [0004-sweep-expansion-and-seeding](decisions/0004-sweep-expansion-and-seeding.md)
+
+## D-008 — Sweep enumeration order (§8.1)
+
+**Date:** 2026-12-14
+**Context:** §8.1 does not order sweep points. The TOML table's key order
+depends on crate features.
+**Decision:** Keys are sorted lexicographically; the last key varies fastest;
+`config_id` is the position in that order. This is deterministic regardless
+of how the TOML parser orders tables.
+
+## D-009 — One workbook per sweep holds Sweep and Config only (§9.4)
+
+**Date:** 2026-12-14
+**Context:** §9.4 asks for "a single workbook for a whole sweep" but its other
+sheets are per run (one seat set, one rule set).
+**Decision:** The sweep workbook has `Sweep` (one row per point × seat) and
+`Config` (the sweep TOML). Points skip the per-situation accumulators. A
+point's detail can be had by running it as a plain experiment.
+
+## D-010 — Env: agent declines insurance; rounds without an agent decision are skipped (§11)
+
+**Date:** 2026-12-14
+**Context:** §11 specifies `reset()` advancing "to the next NeedDecision for
+the agent seat" and does not cover insurance or rounds that end at the deal.
+**Decision:** Only play decisions are exposed; the agent declines insurance
+and even money. `reset()` deals on past rounds that end before the agent acts
+and accumulates them in `skipped_rounds`/`skipped_net`. `obs` is `None` when
+`done`.
+
+## D-011 — Shoe exhausted mid-round (§5.2)
+
+**Date:** 2026-12-14
+**Context:** §5.2 covers the cut card but not running out of cards; the engine
+panicked with small shoes.
+**Decision:** Reshuffle the discards into a new shoe and continue the round;
+open a fresh shoe if every card is on the table. Chosen by the owner.
+**ADR:** [0003-shoe-exhaustion-reshuffles-discards](decisions/0003-shoe-exhaustion-reshuffles-discards.md)

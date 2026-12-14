@@ -13,16 +13,22 @@ machinery.
 
 ## Functional requirements
 
-### FR-RUN-001 — Experiment config parsed from TOML
+### FR-RUN-001 — ExperimentConfig parsed from TOML with experiment/rules/seats/output sections
+
+**Status:** active
 
 `ExperimentConfig` is parsed from a TOML file with `[experiment]`, `[rules]`,
 `[[seats]]`, and `[output]` sections. Missing rules fields default from
 `Rules::default()`. Seat count is derived from the `[[seats]]` array length.
-The `[sweep]` section is recognized but rejected as "not yet implemented".
+Seat params may be given flat beside `strategy` or as the SPEC §8.1 inline
+table `params = { ... }`. A file with a `[sweep]` section is expanded first
+(`FR-RUN-009`); parsing it directly is an error.
 
 **Acceptance:** Valid TOML parses; invalid configs produce clear errors.
 
-### FR-RUN-002 — Strategy resolver
+### FR-RUN-002 — Strategy resolver maps config strings to Strategy instances
+
+**Status:** active
 
 `resolve_strategy()` maps a seat config's strategy string + params to a
 `Box<dyn Strategy>`:
@@ -36,7 +42,9 @@ The `[sweep]` section is recognized but rejected as "not yet implemented".
 
 **Acceptance:** All built-in names resolve; unknown name errors; `.toml` path resolves.
 
-### FR-RUN-003 — Deterministic chunk seeding
+### FR-RUN-003 — Deterministic chunk seeding via SplitMix64
+
+**Status:** active
 
 `derive_chunk_seed(master_seed, chunk_idx)` uses SplitMix64 finalizer.
 Each chunk creates its own `Xoshiro256PlusPlus` from the derived seed for
@@ -44,7 +52,9 @@ shuffling, plus per-seat RNGs seeded from `splitmix64(chunk_seed + seat_idx + 1)
 
 **Acceptance:** Known test vectors match; same seed → same output.
 
-### FR-RUN-004 — Single-chunk driver loop
+### FR-RUN-004 — Single-chunk driver loop producing ChunkResult
+
+**Status:** active
 
 `run_chunk()` creates a fresh `Table`, shuffles, runs N rounds, drives the
 state machine with strategy decisions, and accumulates per-seat results into
@@ -54,13 +64,17 @@ state machine with strategy decisions, and accumulates per-seat results into
 
 ### FR-RUN-005 — Welford streaming aggregation with parallel merge
 
+**Status:** active
+
 `WelfordAccumulator` tracks count/mean/M2 with `push(x)` and `merge(other)`
 (Chan's parallel algorithm). `SeatAccumulator` wraps one Welford for net, plus
 round/hand/wagered totals.
 
 **Acceptance:** Merge of two halves equals single-pass result.
 
-### FR-RUN-006 — Rayon parallel runner
+### FR-RUN-006 — Rayon parallel runner with deterministic results
+
+**Status:** active
 
 `run_experiment()` splits rounds into chunks, dispatches via
 `rayon::par_iter().map_init().reduce()`. Each chunk resolves strategies
@@ -68,7 +82,9 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 
 **Acceptance:** Determinism test passes (1 thread vs 4 threads identical).
 
-### FR-RUN-007 — Manifest output
+### FR-RUN-007 — Manifest output with timing, config echo, per-seat stats
+
+**Status:** active
 
 `Manifest` JSON includes: experiment name, seed, rounds, chunk_size, threads
 used, start/end time (ISO 8601), wall_clock_secs, throughput
@@ -77,30 +93,134 @@ ci_95_lower, ci_95_upper, total_rounds, total_hands), software version.
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 
-### FR-RUN-008 — CLI `run` subcommand
+### FR-RUN-008 — CLI `run` subcommand with experiment file + optional overrides
 
-`bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T]`
-parses config, applies CLI overrides, runs experiment, prints manifest JSON
-to stdout and summary to stderr.
+**Status:** active
+
+`bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR]`
+runs the experiment (every point, for a sweep) and prints the manifest — or,
+for a sweep, the sweep index (`FR-RUN-011`) — to stdout and a per-seat summary
+to stderr. Overrides apply to every sweep point and are written into each
+point's stored config, so `replay` sees them.
 
 **Acceptance:** CLI runs and produces expected output.
 
+### FR-RUN-009 — Sweep expands to one resolved config per cartesian point
+
+**Status:** active
+
+A `[sweep]` table maps keys to non-empty arrays of values. Each key is
+`rules.<field>` or `seats[<i>].params.<name>`; anything else (including
+`rules.seats`, an out-of-range seat, or an unknown rules field) is rejected
+before any simulation. The run covers the full cartesian product. Keys are
+enumerated in lexicographic order with the last key varying fastest, and a
+point's `config_id` is its position in that order.
+
+**Constraints:**
+- Each point is a complete config in its own right: if any point is invalid
+  (e.g. `decks = 9`), the error names the point and its values.
+- At most 100,000 points.
+
+**Acceptance:**
+- `decks = [1, 2]` × `dealer_hits_soft_17 = [false, true, false]` gives 6
+  points in the documented order.
+- Seat params are swept whichever param form the seat uses.
+
+**Decision:** [ADR-0004](../decisions/0004-sweep-expansion-and-seeding.md)
+
+### FR-RUN-010 — Each sweep point has its own random stream; point 0 keeps the master seed
+
+**Status:** active
+
+A point's streams derive from the master seed and its `config_id`. Point 0
+uses the master seed unchanged, so a run without a sweep, which is always
+point 0, gives the same results it did before sweeps existed.
+
+**Acceptance:**
+- A plain run equals point 0 of a sweep whose point 0 has the same config.
+- Two points with identical configs produce different results.
+- `replay` of any point reproduces its recorded rows.
+
+**Decision:** [ADR-0004](../decisions/0004-sweep-expansion-and-seeding.md)
+
+### FR-RUN-011 — Sweep output: a directory per point, an index, one workbook
+
+**Status:** active
+
+A sweep writes each point's `manifest.json` and rows to
+`<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
+directory, per-seat results), and, with `excel_summary`, one `summary.xlsx`
+for the whole sweep (`FR-IO-015`). Every hands row carries its `config_id`, and
+each point's manifest records `config_id` and the swept values. A run without
+a sweep keeps the single-directory layout.
+
+**Acceptance:** A 2×2 sweep produces `point-000`…`point-003`, each with a
+manifest and rows, plus `sweep.json` and `summary.xlsx`.
+
+### FR-RUN-012 — Python `bjsim.run` returns a RunResult
+
+**Status:** active
+
+`bjsim.run(path, rounds=, seed=, threads=, out=)` runs an experiment file,
+with or without a sweep, with the same overrides as the CLI. The result exposes
+`summary` (a pandas DataFrame, one row per point × seat, with a column per
+swept key), `hands_path`/`decisions_path`, `output_dir`, `summary_path`,
+`manifest` and `points`. The GIL is released while simulating.
+
+**Acceptance:** Summary row counts and swept-value columns match the
+experiment; paths exist when rows were written and are `None` otherwise.
+
+### FR-RUN-013 — Python `bjsim.Env` steps one caller-driven seat through the engine
+
+**Status:** active
+
+`bjsim.Env(rules=, seats=, seed=)` seats exactly one `"agent"` among
+ordinary strategies. `reset()` deals until the agent has a decision and
+returns its observation (cards, total, soft/pair flags, dealer up-card, legal
+actions, counts, shoe composition). `step(action)` takes a letter or code and
+returns `(obs, reward, done, info)`; `reward` is the agent's round net, given
+when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`).
+
+**Constraints:**
+- The agent declines insurance and even money; only play decisions are exposed.
+- Rounds that end before the agent acts are counted in `skipped_rounds` /
+  `skipped_net`, not returned as episodes.
+- `oracle_shoe` cannot share a table with the agent (its look-ahead needs every
+  seat's strategy).
+- Same seed, same actions → same trajectory.
+
+**Acceptance:** Illegal actions and malformed configs raise `ValueError`;
+episodes always terminate.
+
+### FR-RUN-014 — SPEC §14 experiments ship and run end to end
+
+**Status:** active
+
+`experiments/` holds the seven first experiments of SPEC §14. Value of
+information (§14.5) is four files in `experiments/value_of_information/`,
+because seat strategies are not sweepable.
+
+**Acceptance:** Every file under `experiments/` runs to completion with
+reduced rounds.
+
 ## Non-functional requirements
 
-### NFR-RUN-001 — Throughput ≥1M seat-rounds/sec per core
+### NFR-RUN-001 — ≥1M seat-rounds/sec per core throughput
+
+**Status:** active
 
 Single-threaded with `book_card` strategy, 6-deck shoe, 1M rounds.
 
 ### NFR-RUN-002 — Identical results regardless of thread count
 
+**Status:** active
+
 Same config with 1 and 4 threads produces bit-identical mean/variance per seat.
 
-## Out of scope (M3)
+## Out of scope
 
-- Excel summary — M5
-- Sweep experiments — M8
-- Python bindings — later milestone
-- Gymnasium compatibility — Phase 4
-- Betting strategy configuration — later
+- Sweeping `[experiment]`, `[output]` or a seat's strategy name
+- Gymnasium compatibility and vectorized environments — Phase 4
+- Betting strategy configuration — Phase 3
 
-**Note:** Parquet/CSV output and replay are now in domain `IO`, see [io.md](io.md).
+**Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

@@ -1,0 +1,376 @@
+//! Run an experiment file end to end: expand sweeps, simulate every point,
+//! and write rows, manifests and the summary workbook. Shared by the `bjsim`
+//! CLI and the Python bindings. [FR-RUN-008] [FR-RUN-011]
+
+use std::path::{Path, PathBuf};
+
+use bj_sim::aggregator::SeatAccumulator;
+use bj_sim::config::OutputConfig;
+use bj_sim::manifest::ManifestSweepParam;
+use bj_sim::{expand_sweep, ChunkWriterFn, DecisionRow, HandRow, Manifest, RunOverrides, SimError, SweepPoint};
+
+use crate::error::IoError;
+use crate::excel_writer::{self, SweepSheetPoint};
+use crate::{csv_writer, parquet_writer};
+
+/// Outcome of one sweep point (or the only point of a plain run).
+#[derive(Debug)]
+pub struct PointOutcome {
+    pub point: SweepPoint,
+    pub manifest: Manifest,
+    pub seat_accumulators: Vec<SeatAccumulator>,
+    /// Directory holding this point's manifest and rows, if output was written.
+    pub output_dir: Option<PathBuf>,
+}
+
+/// Outcome of a whole run.
+#[derive(Debug)]
+pub struct RunOutcome {
+    pub name: String,
+    pub is_sweep: bool,
+    /// Swept keys in enumeration order; empty without a sweep.
+    pub keys: Vec<String>,
+    pub points: Vec<PointOutcome>,
+    /// Top-level run directory, if any output was written.
+    pub output_dir: Option<PathBuf>,
+    /// `summary.xlsx`, if one was written.
+    pub summary_path: Option<PathBuf>,
+}
+
+impl RunOutcome {
+    /// JSON for stdout: the manifest of a plain run, or the sweep index.
+    pub fn to_json(&self) -> String {
+        if self.is_sweep {
+            serde_json::to_string_pretty(&self.sweep_index()).expect("sweep index serializes")
+        } else {
+            self.points[0].manifest.to_json()
+        }
+    }
+
+    /// Index of a sweep: one entry per point with its params, directory and
+    /// per-seat results. Written as `sweep.json`. [FR-RUN-011]
+    pub fn sweep_index(&self) -> serde_json::Value {
+        let points: Vec<serde_json::Value> = self
+            .points
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "config_id": p.point.config_id,
+                    "params": p.manifest.sweep_params,
+                    "dir": p.output_dir.as_ref().map(|d| d.display().to_string()),
+                    "wall_clock_secs": p.manifest.timing.wall_clock_secs,
+                    "seats": p.manifest.seats,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "name": self.name,
+            "keys": self.keys,
+            "points": points,
+        })
+    }
+}
+
+/// Run an experiment file. `on_point` is called before each point starts
+/// with (config_id, point count, description), for progress reporting.
+pub fn run_experiment_file(
+    path: &Path,
+    overrides: &RunOverrides,
+    on_point: &mut dyn FnMut(u32, usize, &str),
+) -> Result<RunOutcome, IoError> {
+    let text = std::fs::read_to_string(path)?;
+    run_experiment_text(&text, overrides, on_point)
+}
+
+/// Run an experiment given its TOML text. See [`run_experiment_file`].
+pub fn run_experiment_text(
+    text: &str,
+    overrides: &RunOverrides,
+    on_point: &mut dyn FnMut(u32, usize, &str),
+) -> Result<RunOutcome, IoError> {
+    let expansion = expand_sweep(text, overrides)?;
+    let first = &expansion.points[0].config;
+    let name = first.name.clone();
+    let output = first.output.clone();
+    let wants_excel = output.excel_summary;
+
+    let base_dir = if output.wants_output() {
+        let template = output.dir.as_deref().unwrap_or("runs/{name}/{timestamp}");
+        let dir = resolve_output_dir(template, &name);
+        std::fs::create_dir_all(&dir)?;
+        Some(dir)
+    } else {
+        None
+    };
+
+    let total = expansion.points.len();
+    let mut outcomes = Vec::with_capacity(total);
+    for point in expansion.points {
+        on_point(point.config_id, total, &bj_sim::sweep::describe(&point.params));
+
+        let point_dir = base_dir.as_ref().map(|b| {
+            if expansion.is_sweep {
+                b.join(format!("point-{:03}", point.config_id))
+            } else {
+                b.clone()
+            }
+        });
+        if let Some(d) = &point_dir {
+            std::fs::create_dir_all(d)?;
+        }
+
+        // A sweep writes one workbook for all points, built from the seat
+        // accumulators alone, so points skip the per-situation accumulators.
+        let mut config = point.config.clone();
+        if expansion.is_sweep {
+            config.output.excel_summary = false;
+        }
+
+        let writer = match &point_dir {
+            Some(d) if config.output.wants_row_output() => Some(make_chunk_writer(d, &config.output)?),
+            _ => None,
+        };
+
+        let threads_used = if config.threads == 0 { rayon::current_num_threads() } else { config.threads };
+        let start = chrono::Utc::now();
+        let mut result = bj_sim::run_experiment(&config, writer.as_deref())?;
+        let end = chrono::Utc::now();
+        result.output_dir = point_dir.clone();
+
+        let mut manifest =
+            Manifest::build(&config, &result, start, end, threads_used, point.config_toml.clone());
+        manifest.sweep_params = point
+            .params
+            .iter()
+            .map(|(k, v)| ManifestSweepParam { key: k.clone(), value: v.to_string() })
+            .collect();
+
+        if let Some(d) = &point_dir {
+            std::fs::write(d.join("manifest.json"), manifest.to_json())?;
+            if !expansion.is_sweep && wants_excel {
+                if let Some(ea) = &result.excel_accumulators {
+                    excel_writer::write_summary(
+                        &d.join("summary.xlsx"),
+                        &manifest,
+                        &result.seat_accumulators,
+                        ea,
+                        &point.config_toml,
+                    )?;
+                }
+            }
+        }
+
+        outcomes.push(PointOutcome {
+            point,
+            manifest,
+            seat_accumulators: result.seat_accumulators,
+            output_dir: point_dir,
+        });
+    }
+
+    let mut outcome = RunOutcome {
+        name,
+        is_sweep: expansion.is_sweep,
+        keys: expansion.keys,
+        points: outcomes,
+        output_dir: base_dir.clone(),
+        summary_path: None,
+    };
+
+    if let Some(b) = &base_dir {
+        if outcome.is_sweep {
+            std::fs::write(b.join("sweep.json"), outcome.to_json())?;
+            if wants_excel {
+                let path = b.join("summary.xlsx");
+                let params: Vec<Vec<(String, String)>> =
+                    outcome.points.iter().map(|p| sweep_param_strings(&p.point)).collect();
+                let ids: Vec<Vec<String>> = outcome
+                    .points
+                    .iter()
+                    .map(|p| p.manifest.seats.iter().map(|s| s.strategy_id.clone()).collect())
+                    .collect();
+                let sheet_points: Vec<SweepSheetPoint> = outcome
+                    .points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| SweepSheetPoint {
+                        config_id: p.point.config_id,
+                        params: &params[i],
+                        strategy_ids: &ids[i],
+                        seats: &p.seat_accumulators,
+                    })
+                    .collect();
+                excel_writer::write_sweep_summary(&path, &outcome.keys, &sheet_points, text)?;
+                outcome.summary_path = Some(path);
+            }
+        } else if wants_excel {
+            outcome.summary_path = Some(b.join("summary.xlsx"));
+        }
+    }
+
+    Ok(outcome)
+}
+
+/// Sweep values for display: strings unquoted, everything else as TOML.
+fn sweep_param_strings(point: &SweepPoint) -> Vec<(String, String)> {
+    point
+        .params
+        .iter()
+        .map(|(k, v)| {
+            let s = match v {
+                toml::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            (k.clone(), s)
+        })
+        .collect()
+}
+
+/// Resolve the output directory template, substituting `{name}` and `{timestamp}`.
+fn resolve_output_dir(template: &str, name: &str) -> PathBuf {
+    let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+    PathBuf::from(template.replace("{name}", name).replace("{timestamp}", &timestamp))
+}
+
+/// Build the per-chunk row writer for one point directory. [FR-IO-006]
+fn make_chunk_writer(dir: &Path, output: &OutputConfig) -> Result<Box<ChunkWriterFn>, IoError> {
+    let hands_format = output.hands;
+    let decisions_format = output.decisions;
+    if !hands_format.is_none() {
+        std::fs::create_dir_all(dir.join("hands"))?;
+    }
+    if !decisions_format.is_none() {
+        std::fs::create_dir_all(dir.join("decisions"))?;
+    }
+    let dir = dir.to_path_buf();
+    let to_sim = |e: IoError| SimError::Io(std::io::Error::other(e.to_string()));
+
+    Ok(Box::new(move |chunk_idx: u64, hand_rows: &[HandRow], decision_rows: &[DecisionRow]| {
+        // [FR-IO-001]
+        if !hand_rows.is_empty() {
+            let d = dir.join("hands");
+            if hands_format.wants_parquet() {
+                parquet_writer::write_hands_parquet(&d.join(format!("part-{chunk_idx:06}.parquet")), hand_rows)
+                    .map_err(to_sim)?;
+            }
+            if hands_format.wants_csv() {
+                csv_writer::write_hands_csv(&d.join(format!("part-{chunk_idx:06}.csv")), hand_rows)
+                    .map_err(to_sim)?;
+            }
+        }
+        // [FR-IO-002]
+        if !decision_rows.is_empty() {
+            let d = dir.join("decisions");
+            if decisions_format.wants_parquet() {
+                parquet_writer::write_decisions_parquet(
+                    &d.join(format!("part-{chunk_idx:06}.parquet")),
+                    decision_rows,
+                )
+                .map_err(to_sim)?;
+            }
+            if decisions_format.wants_csv() {
+                csv_writer::write_decisions_csv(&d.join(format!("part-{chunk_idx:06}.csv")), decision_rows)
+                    .map_err(to_sim)?;
+            }
+        }
+        Ok(())
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sweep_text(dir: &Path) -> String {
+        format!(
+            r#"
+[experiment]
+name = "io_sweep"
+rounds = 2000
+seed = 3
+chunk_rounds = 500
+threads = 2
+
+[[seats]]
+strategy = "book_card"
+
+[[seats]]
+strategy = "noisy"
+params = {{ base = "book_card", error_rate = 0.0 }}
+
+[output]
+dir = "{}"
+hands = "parquet"
+excel_summary = true
+
+[sweep]
+"rules.decks" = [1, 6]
+"seats[1].params.error_rate" = [0.0, 0.5]
+"#,
+            dir.display().to_string().replace('\\', "/")
+        )
+    }
+
+    // [FR-RUN-011]
+    #[test]
+    fn sweep_writes_point_dirs_index_and_workbook() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = run_experiment_text(&sweep_text(tmp.path()), &RunOverrides::default(), &mut |_, _, _| {})
+            .unwrap();
+        assert!(out.is_sweep);
+        assert_eq!(out.points.len(), 4);
+        for p in &out.points {
+            let d = p.output_dir.as_ref().unwrap();
+            assert!(d.ends_with(format!("point-{:03}", p.point.config_id)));
+            assert!(d.join("manifest.json").exists());
+            assert!(d.join("hands").read_dir().unwrap().next().is_some());
+            assert_eq!(p.manifest.experiment.config_id, p.point.config_id);
+            assert_eq!(p.manifest.sweep_params.len(), 2);
+        }
+        assert!(tmp.path().join("sweep.json").exists());
+        assert!(tmp.path().join("summary.xlsx").exists());
+
+        let idx: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(tmp.path().join("sweep.json")).unwrap()).unwrap();
+        assert_eq!(idx["points"].as_array().unwrap().len(), 4);
+    }
+
+    // [FR-RUN-010]
+    #[test]
+    fn sweep_points_have_distinct_streams() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = sweep_text(tmp.path()).replace("[1, 6]", "[6, 6]").replace("[0.0, 0.5]", "[0.0]");
+        let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        // Identical configs at points 0 and 1, so any difference comes from the seed.
+        let m0 = out.points[0].seat_accumulators[0].net.mean;
+        let m1 = out.points[1].seat_accumulators[0].net.mean;
+        assert_ne!(m0, m1);
+    }
+
+    // [FR-RUN-010]
+    #[test]
+    fn plain_run_matches_point_zero_seed() {
+        let base = r#"
+[experiment]
+name = "p"
+rounds = 3000
+seed = 77
+chunk_rounds = 1000
+
+[[seats]]
+strategy = "book_card"
+"#;
+        let plain = run_experiment_text(base, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        let swept = run_experiment_text(
+            &format!("{base}\n[sweep]\n\"rules.decks\" = [6, 2]\n"),
+            &RunOverrides::default(),
+            &mut |_, _, _| {},
+        )
+        .unwrap();
+        assert!(plain.output_dir.is_none());
+        assert_eq!(
+            plain.points[0].seat_accumulators[0].net.mean,
+            swept.points[0].seat_accumulators[0].net.mean
+        );
+    }
+}

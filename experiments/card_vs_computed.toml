@@ -1,0 +1,35 @@
+# SPEC §14.1 — Card vs computed. [FR-RUN-014]
+# book_card vs basic_computed at the same table, swept over the three rules
+# that separate the card's apparent rules from common casino rules:
+#   card's rules:   S17, no DAS, no surrender  (config_id 0)
+#   common casino:  H17, DAS, late surrender   (config_id 7)
+# The six points in between show which simplification costs what.
+
+[experiment]
+name = "card_vs_computed"
+rounds = 20_000_000
+seed = 20261211
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+decks = 6
+blackjack_payout = 1.5
+penetration = 0.75
+
+[[seats]]
+strategy = "book_card"
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"rules.dealer_hits_soft_17" = [false, true]
+"rules.double_after_split" = [false, true]
+"rules.surrender" = ["none", "late"]

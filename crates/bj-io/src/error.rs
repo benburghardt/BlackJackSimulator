@@ -16,6 +16,9 @@ pub enum IoError {
     #[error("Xlsx error: {0}")]
     Xlsx(#[from] rust_xlsxwriter::XlsxError),
 
+    #[error(transparent)]
+    Sim(#[from] bj_sim::SimError),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

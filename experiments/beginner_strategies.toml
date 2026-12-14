@@ -1,0 +1,32 @@
+# SPEC §14.4 — Beginner strategies. [FR-RUN-014]
+# dealer_mimic vs random vs book_card at one table.
+
+[experiment]
+name = "beginner_strategies"
+rounds = 10_000_000
+seed = 20261214
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "dealer_mimic"
+
+[[seats]]
+strategy = "random"
+
+[[seats]]
+strategy = "book_card"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true

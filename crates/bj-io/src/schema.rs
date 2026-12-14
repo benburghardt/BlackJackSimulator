@@ -7,6 +7,7 @@ use arrow::datatypes::{DataType, Field, Schema};
 /// Arrow schema for the hands table (SPEC §9.1). [FR-IO-001]
 pub fn hands_schema() -> Schema {
     Schema::new(vec![
+        Field::new("config_id", DataType::UInt32, false),
         Field::new("chunk_id", DataType::UInt32, false),
         Field::new("round_in_chunk", DataType::UInt32, false),
         Field::new("shoe_id", DataType::UInt32, false),
@@ -89,7 +90,7 @@ mod tests {
     #[test]
     fn hands_schema_field_count() {
         let s = hands_schema();
-        assert_eq!(s.fields().len(), 35);
+        assert_eq!(s.fields().len(), 36);
     }
 
     #[test]

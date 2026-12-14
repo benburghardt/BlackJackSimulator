@@ -100,7 +100,9 @@ pub fn run_experiment(
 
     let rules = &config.rules;
     let seats = &config.seats;
-    let seed = config.seed;
+    let config_id = config.config_id;
+    // Each sweep point has its own random stream; point 0 uses the master seed. [FR-RUN-010]
+    let seed = crate::seed::derive_point_seed(config.seed, config.config_id);
 
     // Collect write errors from the parallel closure.
     let write_error: Mutex<Option<SimError>> = Mutex::new(None);
@@ -144,7 +146,8 @@ pub fn run_experiment(
                             book_chart.clone().unwrap(),
                             rules.double_after_split,
                             shoe_size,
-                        );
+                        )
+                        .with_config_id(config_id);
 
                         let result = run_chunk(
                             rules, strategies, seed, chunk_idx, rounds,
@@ -263,6 +266,7 @@ mod tests {
             ],
             rounds: 100,
             seed: 42,
+            config_id: 0,
             threads: 1,
             chunk_rounds: 100,
             output: test_output_config(),
@@ -282,6 +286,7 @@ mod tests {
             ],
             rounds: 10,
             seed: 42,
+            config_id: 0,
             threads: 1,
             chunk_rounds: 10,
             output: test_output_config(),

@@ -17,15 +17,19 @@ gated behind `excel_summary = true` for zero overhead when disabled.
 
 ## Functional requirements
 
-### FR-IO-001 — Hands table Parquet/CSV writer
+### FR-IO-001 — Hands table Parquet/CSV writer with SPEC §9.1 schema
+
+**Status:** active
 
 `bj-io` writes one row per player hand (split hands each get a row) matching
-SPEC §9.1 schema: 35 columns including player cards, dealer cards, start class,
+SPEC §9.1 schema: 36 columns, starting with `config_id` (the sweep point), including player cards, dealer cards, start class,
 actions, outcome, net, and count state at round start.
 
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
-### FR-IO-002 — Decisions table Parquet/CSV writer
+### FR-IO-002 — Decisions table Parquet/CSV writer with SPEC §9.2 schema
+
+**Status:** active
 
 `bj-io` writes one row per decision point matching SPEC §9.2 schema: 24 columns
 including hand state, allowed actions, chosen action, book reference action,
@@ -33,7 +37,9 @@ remaining shoe composition, and final net labels.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
-### FR-IO-003 — Output config parsing
+### FR-IO-003 — Output config parsing (hands/decisions/sample_every)
+
+**Status:** active
 
 `OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
 (format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
@@ -42,23 +48,31 @@ but ignored).
 
 **Acceptance:** Invalid format strings produce clear errors; sample_every=0 rejected.
 
-### FR-IO-004 — sample_every gating
+### FR-IO-004 — sample_every gating — only write 1-of-N rounds
+
+**Status:** active
 
 When `sample_every > 1`, only rounds where `round_idx % sample_every == 0` are
 collected and written. All other rounds run with zero collector overhead.
 
 **Acceptance:** sample_every=5, 100 rounds → 20 hand rows.
 
-### FR-IO-005 — Replay command
+### FR-IO-005 — Replay command regenerates any round from seed
+
+**Status:** active
 
 `bjsim replay --run DIR --chunk K --round R [--events]` reads `manifest.json`,
-extracts the stored config TOML, recreates the Table/RNGs from seed derivation,
+extracts the stored config TOML (including any run overrides), recreates the
+Table/RNGs from seed derivation (using the manifest's `config_id` for a sweep
+point, whose `DIR` is its `point-NNN` directory),
 plays rounds 0..=R, and prints the target round's result as JSON. With `--events`,
 an `EventLog` captures all game events for the target round.
 
 **Acceptance:** Replayed round result is deterministic (matches original run).
 
-### FR-IO-006 — Chunk-level file output
+### FR-IO-006 — Chunk-level file output (part-NNN.parquet)
+
+**Status:** active
 
 Each chunk writes its own output file: `hands/part-{chunk_idx:06}.parquet` and
 `decisions/part-{chunk_idx:06}.parquet` (or `.csv`). This is Hive-compatible
@@ -66,7 +80,9 @@ partitioning for tools like polars `read_parquet("hands/")`.
 
 **Acceptance:** `ls hands/` shows one file per chunk.
 
-### FR-IO-007 — book_action reference column
+### FR-IO-007 — book_action reference column from book_card chart
+
+**Status:** active
 
 Each decision row includes `book_action`: what `book_card` chart would choose in
 the same state. Computed via `CompiledChart::lookup().resolve()` with the same
@@ -74,15 +90,19 @@ view/allowed state.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
 
-### FR-IO-008 — Excel summary workbook
+### FR-IO-008 — Excel summary workbook writer with all §9.4 sheets
+
+**Status:** active
 
 When `excel_summary = true` in `[output]`, `bj-io` produces `summary.xlsx` in the
 output directory with seven sheets (§9.4): Overview, Compare, EV_by_situation (per seat),
-Action_EV (explore seats only), Count_buckets, Sweep (stub for M8), Config.
+Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
 
 **Acceptance:** Workbook opens in Excel/LibreOffice with all sheets present and correct data.
 
-### FR-IO-009 — Overview sheet
+### FR-IO-009 — Overview sheet with per-seat statistics and outcome rates
+
+**Status:** active
 
 Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
 wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
@@ -90,41 +110,69 @@ double/split frequency, insurance taken/won, book agreement rate.
 
 **Acceptance:** Overview numbers match manifest JSON.
 
-### FR-IO-010 — Compare sheet
+### FR-IO-010 — Compare sheet with pairwise return differences and CIs
+
+**Status:** active
 
 Pairwise return difference (A−B) for each seat pair, with CI. "Not significant" when
 CI contains zero.
 
 **Acceptance:** Two-seat experiment shows comparison row; significance matches CI bounds.
 
-### FR-IO-011 — EV_by_situation sheet
+### FR-IO-011 — EV_by_situation sheet with green–red conditional formatting
+
+**Status:** active
 
 Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
 conditional formatting centered on 0.
 
 **Acceptance:** Grid layout matches chart card; formatting visible in Excel.
 
-### FR-IO-012 — Action_EV sheet
+### FR-IO-012 — Action_EV sheet for explore seats
+
+**Status:** active
 
 Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
 
 **Acceptance:** Only present when an explore seat exists; EV values are per-action.
 
-### FR-IO-013 — Count_buckets sheet
+### FR-IO-013 — Count_buckets sheet with return by true-count bucket
+
+**Status:** active
 
 Return by integer true-count bucket per strategy.
 
 **Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
 
-### FR-IO-014 — Config sheet
+### FR-IO-014 — Config sheet with manifest and resolved config
+
+**Status:** active
 
 Text dump of manifest JSON and resolved config TOML.
 
 **Acceptance:** Both full text bodies are present and readable.
 
+### FR-IO-015 — Sweep sheet: one row per sweep point and seat
+
+**Status:** active
+
+The `Sweep` sheet has one row per (point, seat): `config_id`, a column per
+swept key holding that point's value, then strategy, rounds, return per initial
+bet, return per unit wagered, std dev, 95% CI, and whether the CI excludes 0.
+A plain run's workbook shows its single point. A sweep writes one workbook for
+the whole sweep containing `Sweep` and `Config` (the sweep's TOML); the
+per-situation sheets belong to single runs.
+
+**Acceptance:** A 6-point sweep with one seat has 6 data rows whose swept-value
+column matches the sweep values.
+
+**Decision:** [D-009](../DECISIONS.md)
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
+
+**Status:** active
 
 When `output.hands = "none"` and `output.decisions = "none"`, no `RoundCollector`
 is created and the chunk loop runs the same code path as M3. The `Option` check
@@ -133,6 +181,8 @@ compiles to a branch-free path.
 **Acceptance:** Performance matches M3 baseline when output is disabled.
 
 ### NFR-IO-002 — Zero overhead when excel_summary is false
+
+**Status:** active
 
 All M5 accumulation (`ExcelAccumulator`, outcome counters) is gated behind
 `if excel_summary { ... }`. When false, no accumulators are created and the chunk
@@ -144,16 +194,22 @@ loop runs the same code path as M4.
 
 ```
 bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
+                                               ←  bj-py
 ```
 
 - **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`
 - **bj-io**: Arrow schema, Parquet writer (zstd), CSV writer, Excel summary writer
-- **bj-cli**: Output directory setup, chunk writer callback, Excel writing, replay command
+- **bj-io** `run`: output directory setup, chunk writer callback, manifests, sweep layout, Excel writing — shared by the CLI and Python
+- **bj-cli**: argument parsing, printing, replay command
 
 No circular dependencies. `run_experiment()` accepts a `ChunkWriterFn` callback
 so bj-sim doesn't depend on bj-io.
 
-## Out of scope (M5)
+## Out of scope
 
-- `basic_computed` agreement column in Overview — M6
-- Sweep sheet population — M8
+- Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
+  points — run a single point as a plain experiment for that detail
+- `basic_computed` agreement column in Overview: written as "N/A". It was
+  planned for M6 but not implemented.
+- `basic_action` column of the decisions table: currently repeats
+  `book_action`. It was planned for M6 but not wired to `basic_computed`.

@@ -1,0 +1,30 @@
+# SPEC §14.2 — Rule sensitivity. [FR-RUN-014]
+# basic_computed alone, 4 x 2 x 2 x 2 x 2 = 64 rule sets. basic_computed
+# computes its own chart for every rule set, so each point plays correctly
+# for its rules.
+
+[experiment]
+name = "rule_sensitivity"
+rounds = 10_000_000
+seed = 20261212
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+penetration = 0.75
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"rules.decks" = [1, 2, 6, 8]
+"rules.dealer_hits_soft_17" = [false, true]
+"rules.blackjack_payout" = [1.5, 1.2]
+"rules.surrender" = ["none", "late"]
+"rules.double_after_split" = [false, true]

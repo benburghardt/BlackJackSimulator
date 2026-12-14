@@ -6,6 +6,8 @@ use bj_core::event::Outcome;
 /// One row per player hand (split hands each get their own row). SPEC §9.1
 #[derive(Debug, Clone)]
 pub struct HandRow {
+    /// Sweep point this row belongs to; 0 for a run without a sweep.
+    pub config_id: u32,
     pub chunk_id: u32,
     pub round_in_chunk: u32,
     pub shoe_id: u32,

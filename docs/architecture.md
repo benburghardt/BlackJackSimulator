@@ -7,16 +7,19 @@ round engine as a resumable state machine. `bj-strategy` provides the
 `Strategy` trait, chart loading/compilation, and built-in strategies.
 `bj-sim` provides the experiment runner with chunked parallelism and streaming
 aggregation. `bj-io` provides Parquet/CSV writers for per-hand and per-decision
-data. `bj-cli` provides the `bjsim` binary. A future crate (`bj-py`) will
-layer Python bindings on top.
+data, the Excel workbook, and the shared run-with-output path (`run`).
+`bj-cli` provides the `bjsim` binary and `bj-py` the `bjsim` Python package;
+both are thin layers over `bj_io::run` (and, for `Env`, `bj_sim::env`).
 
 ```
-┌──────────────────────────────────────────────┐
-│                  bj-cli                      │
-│  bjsim binary (clap CLI)                     │
-│  Commands: strategy show/compute/diff, run,   │
-│           replay                              │
-└──────────┬───────────────────────────────────┘
+┌──────────────────────┐  ┌────────────────────┐
+│       bj-cli         │  │       bj-py        │
+│  bjsim binary (clap) │  │  PyO3 + maturin    │
+│  run, replay,        │  │  bjsim.run, Env    │
+│  strategy show/      │  │  (python/bjsim/)   │
+│  compute/diff        │  │                    │
+└──────────┬───────────┘  └─────────┬──────────┘
+           ├────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
 │                  bj-io                       │
@@ -25,12 +28,15 @@ layer Python bindings on top.
 │  Parquet writer (zstd)                       │
 │  CSV writer                                  │
 │  Excel summary writer (rust_xlsxwriter)      │
+│  run (sweep points → dirs, manifests, xlsx)  │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
 │                  bj-sim                      │
 │                                              │
 │  ExperimentConfig ◄── TOML parser            │
+│  sweep (TOML → one config per point)         │
+│  env (AgentEnv: caller-driven seat)          │
 │  resolve (strategy string → Box<dyn Strat>)  │
 │  seed (SplitMix64 chunk derivation)          │
 │  chunk (single-thread driver loop)           │
@@ -113,6 +119,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
 | `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `bj-core::table`, `bj-strategy::chart` | know about Parquet or file I/O |
+| `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
+| `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
 
 ### bj-io modules
 
@@ -122,9 +130,17 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `schema` | Arrow `Schema` for hands and decisions tables | `arrow` | know about row structs |
 | `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
-| `excel_writer` | `write_summary()`: 7-sheet Excel workbook | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
+| `excel_writer` | `write_summary()`: 7-sheet Excel workbook; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
+| `run` | Run an experiment file end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md)
+### bj-py
+
+`src/lib.rs` converts values and releases the GIL. The public API (`run`,
+`RunResult`, `Env`) and the pandas dependency live in `python/bjsim/__init__.py`.
+Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
+crate is needed.
+
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md)
 
 ## Key flows
 
@@ -157,27 +173,35 @@ Requirements: `FR-ENGINE-007` (split rules are configurable)
 
 ### Experiment execution
 
-1. `ExperimentConfig::from_file()` parses TOML, merges rule defaults, validates
-2. `run_experiment()` resolves strategies (for validation and ID extraction),
-   calculates chunk layout, builds a rayon thread pool
+1. `bj_io::run::run_experiment_file()` (called by the CLI and Python) hands the
+   file text and overrides to `expand_sweep()`, which yields one point (plain
+   run) or the cartesian product, each with its own TOML and `config_id`
+2. For each point, sequentially: `run_experiment()` resolves strategies,
+   calculates the chunk layout and builds a rayon pool; the point seed is
+   derived from the run seed and `config_id`
 3. Each chunk: `map_init` resolves strategies per-thread, `run_chunk()` creates
    a fresh Table + shoe RNG + per-seat RNGs from deterministic seed derivation,
    runs N rounds, returns `ChunkResult` with per-seat Welford accumulators
 4. `reduce()` merges accumulators via Chan's parallel Welford formula
-5. `Manifest::build()` computes timing and per-seat statistics for JSON output
+5. `Manifest::build()` computes timing and per-seat statistics; `run` writes it
+   to the point directory (`point-NNN/` for a sweep), then `sweep.json` and the
+   workbook once all points finish
 
 When output is enabled, each chunk also creates a `RoundCollector` that
 captures `HandRow` and `DecisionRow` data during the round loop. After the
 chunk completes, a callback writes the rows to Parquet/CSV files. The callback
-is provided by the CLI layer via `bj-io`, keeping `bj-sim` independent of I/O
-format details.
+is built by `bj_io::run`, keeping `bj-sim` independent of I/O format details.
 
 **Non-obvious:** Strategies are resolved per-thread via `map_init` because
 `Box<dyn Strategy>` is `Send + Clone` but not `Sync`. This avoids wrapping in
 `Arc<Mutex<>>` while keeping the rayon closure `Send`. Each chunk's strategies
 are independent clones.
 
-Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`
+**Non-obvious:** The manifest stores the point's re-serialized TOML (overrides
+applied, `[sweep]` removed), not the original file. That is what makes every
+point replayable; comments from the original file are not kept.
+
+Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-011`
 
 ## Data model
 
@@ -192,6 +216,8 @@ Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`
 ### Invariants
 
 - `remaining_by_value[v]` decrements on `deal()`, not on `burn()` (burns are unseen).
+- A shoe that runs dry mid-round is refilled from the discards, never left
+  empty (`FR-ENGINE-009`).
 - A natural 21 after a split is not blackjack.
 - Player bust always loses, even if the dealer also busts.
 - `Table` is `Clone` at all times (no `Rc`, no closures stored).

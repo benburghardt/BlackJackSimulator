@@ -45,8 +45,17 @@ pub fn write_summary(
     }
 
     write_count_buckets_sheet(&mut workbook, excel_accumulators, manifest)?;
-    write_sweep_sheet(&mut workbook)?;
-    write_config_sheet(&mut workbook, manifest, config_toml)?;
+
+    // A plain run is a sweep of one point. [FR-IO-015]
+    let strategy_ids: Vec<String> = manifest.seats.iter().map(|s| s.strategy_id.clone()).collect();
+    let single = SweepSheetPoint {
+        config_id: manifest.experiment.config_id,
+        params: &[],
+        strategy_ids: &strategy_ids,
+        seats: seat_accumulators,
+    };
+    write_sweep_sheet(&mut workbook, &[], std::slice::from_ref(&single))?;
+    write_config_sheet(&mut workbook, Some(manifest), config_toml)?;
 
     workbook.save(path)?;
     Ok(())
@@ -177,7 +186,7 @@ fn write_overview_sheet(
             0.0
         };
         sheet.write_number_with_format(row, 22, agreement_rate, &pct)?;
-        sheet.write_string(row, 23, "N/A")?; // M6 placeholder
+        sheet.write_string(row, 23, "N/A")?; // not implemented; see io.md Out of scope
     }
 
     // Auto-fit column widths.
@@ -493,18 +502,103 @@ fn write_count_buckets_sheet(
     Ok(())
 }
 
-/// Sweep sheet: stub for M8. [FR-IO-008]
-fn write_sweep_sheet(workbook: &mut Workbook) -> Result<(), IoError> {
+/// One sweep point's row group on the Sweep sheet. [FR-IO-015]
+pub struct SweepSheetPoint<'a> {
+    pub config_id: u32,
+    /// (key, display value) for each swept key, in `keys` order.
+    pub params: &'a [(String, String)],
+    pub strategy_ids: &'a [String],
+    pub seats: &'a [SeatAccumulator],
+}
+
+/// Write the workbook for a whole sweep: `Sweep` and `Config`. [FR-IO-015]
+///
+/// The per-situation sheets are per run; a sweep's points each have a
+/// manifest and rows of their own for that level of detail.
+pub fn write_sweep_summary(
+    path: &Path,
+    keys: &[String],
+    points: &[SweepSheetPoint],
+    config_toml: &str,
+) -> Result<(), IoError> {
+    let mut workbook = Workbook::new();
+    write_sweep_sheet(&mut workbook, keys, points)?;
+    write_config_sheet(&mut workbook, None, config_toml)?;
+    workbook.save(path)?;
+    Ok(())
+}
+
+/// Sweep sheet: one row per (sweep point, seat). [FR-IO-015]
+fn write_sweep_sheet(
+    workbook: &mut Workbook,
+    keys: &[String],
+    points: &[SweepSheetPoint],
+) -> Result<(), IoError> {
     let sheet = workbook.add_worksheet();
     sheet.set_name("Sweep")?;
-    sheet.write_string(0, 0, "Sweep results will be populated in M8.")?;
+
+    let mut headers: Vec<&str> = vec!["Config ID"];
+    headers.extend(keys.iter().map(String::as_str));
+    let metrics = [
+        "Seat",
+        "Strategy",
+        "Rounds",
+        "Return/Initial Bet",
+        "Return/Unit Wagered",
+        "Std Dev",
+        "95% CI Lower",
+        "95% CI Upper",
+        "Significant",
+    ];
+    headers.extend(metrics);
+    write_header_row(sheet, 0, &headers)?;
+
+    let d6 = dec6_fmt();
+    let first_metric = 1 + keys.len() as u16;
+    let mut row = 1u32;
+    for p in points {
+        for (seat, acc) in p.seats.iter().enumerate() {
+            sheet.write_number(row, 0, p.config_id as f64)?;
+            for (k, (_, v)) in p.params.iter().enumerate() {
+                let col = 1 + k as u16;
+                match v.parse::<f64>() {
+                    Ok(n) => sheet.write_number(row, col, n)?,
+                    Err(_) => sheet.write_string(row, col, v)?,
+                };
+            }
+            let c = first_metric;
+            let ci = acc.net.ci_95_half();
+            let per_wagered = if acc.total_wagered > 0.0 {
+                acc.net.mean * acc.total_rounds as f64 / acc.total_wagered
+            } else {
+                0.0
+            };
+            sheet.write_number(row, c, seat as f64)?;
+            sheet.write_string(row, c + 1, &p.strategy_ids[seat])?;
+            sheet.write_number(row, c + 2, acc.total_rounds as f64)?;
+            sheet.write_number_with_format(row, c + 3, acc.net.mean, &d6)?;
+            sheet.write_number_with_format(row, c + 4, per_wagered, &d6)?;
+            sheet.write_number_with_format(row, c + 5, acc.net.std_dev(), &d6)?;
+            sheet.write_number_with_format(row, c + 6, acc.net.mean - ci, &d6)?;
+            sheet.write_number_with_format(row, c + 7, acc.net.mean + ci, &d6)?;
+            // Whether the CI on the return excludes 0.
+            let sig = acc.net.mean - ci > 0.0 || acc.net.mean + ci < 0.0;
+            sheet.write_string(row, c + 8, if sig { "yes" } else { "not significant" })?;
+            row += 1;
+        }
+    }
+
+    for c in 0..headers.len() as u16 {
+        sheet.set_column_width(c, 18)?;
+    }
+    sheet.set_freeze_panes(1, 0)?;
     Ok(())
 }
 
 /// Config sheet: manifest JSON + config TOML dump. [FR-IO-014]
 fn write_config_sheet(
     workbook: &mut Workbook,
-    manifest: &Manifest,
+    manifest: Option<&Manifest>,
     config_toml: &str,
 ) -> Result<(), IoError> {
     let sheet = workbook.add_worksheet();
@@ -512,13 +606,15 @@ fn write_config_sheet(
 
     let hdr = header_fmt();
 
-    sheet.write_string_with_format(0, 0, "Manifest JSON", &hdr)?;
-    let manifest_json = manifest.to_json();
-    for (i, line) in manifest_json.lines().enumerate() {
-        sheet.write_string((i + 1) as u32, 0, line)?;
+    let mut toml_start = 0u32;
+    if let Some(manifest) = manifest {
+        sheet.write_string_with_format(0, 0, "Manifest JSON", &hdr)?;
+        let manifest_json = manifest.to_json();
+        for (i, line) in manifest_json.lines().enumerate() {
+            sheet.write_string((i + 1) as u32, 0, line)?;
+        }
+        toml_start = manifest_json.lines().count() as u32 + 3;
     }
-
-    let toml_start = manifest_json.lines().count() as u32 + 3;
     sheet.write_string_with_format(toml_start, 0, "Config TOML", &hdr)?;
     for (i, line) in config_toml.lines().enumerate() {
         sheet.write_string(toml_start + 1 + i as u32, 0, line)?;

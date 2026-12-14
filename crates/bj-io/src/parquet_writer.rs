@@ -49,6 +49,7 @@ pub fn write_decisions_parquet(path: &Path, rows: &[DecisionRow]) -> Result<(), 
 fn hands_to_record_batch(rows: &[HandRow], schema: &Arc<Schema>) -> Result<RecordBatch, IoError> {
     let len = rows.len();
 
+    let mut config_id = UInt32Builder::with_capacity(len);
     let mut chunk_id = UInt32Builder::with_capacity(len);
     let mut round_in_chunk = UInt32Builder::with_capacity(len);
     let mut shoe_id = UInt32Builder::with_capacity(len);
@@ -86,6 +87,7 @@ fn hands_to_record_batch(rows: &[HandRow], schema: &Arc<Schema>) -> Result<Recor
     let mut seats_active = UInt8Builder::with_capacity(len);
 
     for r in rows {
+        config_id.append_value(r.config_id);
         chunk_id.append_value(r.chunk_id);
         round_in_chunk.append_value(r.round_in_chunk);
         shoe_id.append_value(r.shoe_id);
@@ -132,6 +134,7 @@ fn hands_to_record_batch(rows: &[HandRow], schema: &Arc<Schema>) -> Result<Recor
     }
 
     let batch = RecordBatch::try_new(schema.clone(), vec![
+        Arc::new(config_id.finish()),
         Arc::new(chunk_id.finish()),
         Arc::new(round_in_chunk.finish()),
         Arc::new(shoe_id.finish()),
@@ -270,6 +273,7 @@ mod tests {
 
     fn sample_hand_row() -> HandRow {
         HandRow {
+            config_id: 0,
             chunk_id: 0, round_in_chunk: 0, shoe_id: 0,
             seat: 0, strategy_id: "test".to_string(),
             hand_idx: 0, split_depth: 0,

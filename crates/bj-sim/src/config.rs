@@ -15,6 +15,8 @@ pub struct ExperimentConfig {
     pub seed: u64,
     pub chunk_rounds: u64,
     pub threads: usize,
+    /// Sweep point index; 0 for a run without a sweep. [FR-RUN-009]
+    pub config_id: u32,
     pub rules: Rules,
     pub seats: Vec<SeatConfig>,
     pub output: OutputConfig,
@@ -57,9 +59,9 @@ pub struct OutputConfig {
     pub hands: OutputFormat,
     pub decisions: OutputFormat,
     pub sample_every: u64,
-    /// M5 — parsed but ignored.
+    /// Write `summary.xlsx` (`FR-IO-008`, `FR-IO-015`).
     pub excel_summary: bool,
-    /// Future — parsed but ignored.
+    /// Parsed but not yet acted on (SPEC §8.1 `events_jsonl_rounds`).
     pub events_jsonl_rounds: u64,
 }
 
@@ -146,7 +148,9 @@ impl ExperimentConfig {
         let raw: RawConfig = toml::from_str(text)?;
 
         if raw.sweep.is_some() {
-            return Err(SimError::Config("sweep section is not yet implemented".into()));
+            return Err(SimError::Config(
+                "config has a [sweep] section; expand it with sweep::expand_sweep first".into(),
+            ));
         }
 
         // Parse rules: start from defaults, overlay TOML values.
@@ -184,7 +188,7 @@ impl ExperimentConfig {
             .into_iter()
             .map(|s| SeatConfig {
                 strategy: s.strategy,
-                params: s.params,
+                params: flatten_seat_params(s.params),
             })
             .collect();
 
@@ -235,6 +239,7 @@ impl ExperimentConfig {
             seed: exp.seed,
             chunk_rounds: exp.chunk_rounds,
             threads: exp.threads,
+            config_id: 0,
             rules,
             seats,
             output,
@@ -246,6 +251,19 @@ impl ExperimentConfig {
         let text = std::fs::read_to_string(path)?;
         Self::from_toml(&text)
     }
+}
+
+/// Accept both seat param forms: flat keys beside `strategy`, and the
+/// SPEC §8.1 inline table `params = { ... }`. Keys inside `params` win. [FR-RUN-001]
+fn flatten_seat_params(
+    mut params: HashMap<String, toml::Value>,
+) -> HashMap<String, toml::Value> {
+    if let Some(toml::Value::Table(inner)) = params.remove("params") {
+        for (k, v) in inner {
+            params.insert(k, v);
+        }
+    }
+    params
 }
 
 /// Merge two TOML values, with `overlay` taking priority over `base`.
@@ -352,7 +370,25 @@ strategy = "book_card"
 foo = "bar"
 "#;
         let err = ExperimentConfig::from_toml(toml).unwrap_err();
-        assert!(err.to_string().contains("not yet implemented"));
+        assert!(err.to_string().contains("expand_sweep"));
+    }
+
+    #[test]
+    fn seat_params_inline_table_form() {
+        let toml = r#"
+[experiment]
+name = "test"
+rounds = 1000
+seed = 42
+
+[[seats]]
+strategy = "noisy"
+params = { base = "book_card", error_rate = 0.05 }
+"#;
+        let cfg = ExperimentConfig::from_toml(toml).unwrap();
+        assert_eq!(cfg.seats[0].params["base"].as_str(), Some("book_card"));
+        assert_eq!(cfg.seats[0].params["error_rate"].as_float(), Some(0.05));
+        assert!(!cfg.seats[0].params.contains_key("params"));
     }
 
     #[test]

@@ -1,0 +1,20 @@
+[package]
+name = "bj-py"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "_bjsim"
+crate-type = ["cdylib"]
+# The test harness can't link a cdylib-only Python extension; tests live in
+# tests/test_bjsim.py and in bj-sim (AgentEnv).
+test = false
+doctest = false
+
+[dependencies]
+bj-core = { path = "../bj-core" }
+bj-sim = { path = "../bj-sim" }
+bj-io = { path = "../bj-io" }
+pyo3 = { version = "0.30", features = ["abi3-py39"] }
+serde_json = "1"
+toml = "0.8"

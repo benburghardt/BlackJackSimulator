@@ -1,0 +1,29 @@
+# SPEC §14.6 — Empirical basic strategy. [FR-RUN-014]
+# explore(basic_computed): the first decision of each hand is random, then
+# basic_computed plays it out. The Action_EV sheet should reproduce the
+# computed chart.
+
+[experiment]
+name = "empirical_basic"
+rounds = 100_000_000
+seed = 20261216
+threads = 0
+chunk_rounds = 250_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "explore"
+params = { base = "basic_computed" }
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
