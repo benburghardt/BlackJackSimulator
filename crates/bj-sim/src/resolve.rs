@@ -3,7 +3,8 @@ use std::path::Path;
 use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, RandomStrategy, Strategy,
+    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
+    Strategy,
 };
 
 use crate::config::SeatConfig;
@@ -88,6 +89,22 @@ pub fn resolve_strategy(
             let base = resolve_strategy(&base_seat, rules)?;
             Ok(Box::new(ExploreStrategy::new(base)))
         }
+        "oracle_hole" => {
+            let mode_str = get_string_param(&seat.params, "mode")?
+                .unwrap_or_else(|| "approx".to_string());
+            let mode = match mode_str.as_str() {
+                "approx" => OracleHoleMode::Approx,
+                "exact" => OracleHoleMode::Exact,
+                other => {
+                    return Err(SimError::Strategy(format!(
+                        "oracle_hole mode must be 'approx' or 'exact', got {:?}",
+                        other
+                    )));
+                }
+            };
+            Ok(Box::new(OracleHoleStrategy::new(rules, mode)))
+        }
+        "oracle_shoe" => Ok(Box::new(OracleShoeStrategy::new())),
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {
@@ -236,5 +253,48 @@ mod tests {
             params: HashMap::new(),
         };
         assert!(resolve_strategy(&seat, &default_rules()).is_err());
+    }
+
+    #[test]
+    fn resolve_oracle_hole_approx() {
+        let seat = SeatConfig {
+            strategy: "oracle_hole".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
+        assert_eq!(s.id(), "oracle_hole");
+    }
+
+    #[test]
+    fn resolve_oracle_hole_exact() {
+        let mut params = HashMap::new();
+        params.insert("mode".into(), toml::Value::String("exact".into()));
+        let seat = SeatConfig {
+            strategy: "oracle_hole".into(),
+            params,
+        };
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
+        assert_eq!(s.id(), "oracle_hole");
+    }
+
+    #[test]
+    fn resolve_oracle_hole_bad_mode() {
+        let mut params = HashMap::new();
+        params.insert("mode".into(), toml::Value::String("bad".into()));
+        let seat = SeatConfig {
+            strategy: "oracle_hole".into(),
+            params,
+        };
+        assert!(resolve_strategy(&seat, &default_rules()).is_err());
+    }
+
+    #[test]
+    fn resolve_oracle_shoe() {
+        let seat = SeatConfig {
+            strategy: "oracle_shoe".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
+        assert_eq!(s.id(), "oracle_shoe");
     }
 }

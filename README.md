@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M6 complete (EV calculator, `basic_computed`, strategy compute/diff CLI).
+**Status:** M7 complete (oracle_hole, oracle_shoe strategies; privilege wiring).
 **Owner:** Ben Burghardt
 
 ## Quickstart

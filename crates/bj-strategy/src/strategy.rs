@@ -3,6 +3,7 @@
 use bj_core::action::Action;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
+use bj_core::Table;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 /// Per-seat RNG, seeded from chunk seed + seat index.
@@ -45,6 +46,15 @@ impl Clone for Box<dyn Strategy> {
     }
 }
 
+/// Context provided to oracle_shoe before each decide()/insurance()/even_money() call. [NFR-STRAT-003]
+#[derive(Clone)]
+pub struct OracleContext {
+    pub table: Table,
+    pub strategies: Vec<Box<dyn Strategy>>,
+    pub seat_rngs: Vec<SeatRng>,
+    pub my_seat: usize,
+}
+
 /// A playing strategy. Implementations must be `Send + Clone`.
 pub trait Strategy: Send + CloneStrategy {
     fn id(&self) -> &str;
@@ -64,4 +74,8 @@ pub trait Strategy: Send + CloneStrategy {
     }
 
     fn on_event(&mut self, _event: &GameEvent) {}
+
+    /// Called by the driver before decide()/insurance()/even_money() for
+    /// strategies with `SHOE_ORDER` privilege. Default is a no-op.
+    fn set_oracle_context(&mut self, _ctx: OracleContext) {}
 }

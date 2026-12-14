@@ -249,6 +249,24 @@ fn dealer_recurse(
     dist
 }
 
+/// Dealer distribution when both up-card and hole-card are known. [FR-STRAT-015]
+///
+/// `comp` must already have the up-card and hole-card removed.
+/// Used by oracle_hole, which sees the full dealer hand.
+pub fn dealer_dist_known_hole(
+    comp: &Composition,
+    up_value: u8,
+    hole_value: u8,
+    h17: bool,
+    cache: &mut DealerCache,
+) -> DealerDist {
+    let initial = DealerState {
+        hard_total: up_value + hole_value,
+        has_ace: up_value == 1 || hole_value == 1,
+    };
+    dealer_recurse(comp, initial, h17, cache)
+}
+
 // ---------------------------------------------------------------------------
 // Player EV calculations
 // ---------------------------------------------------------------------------

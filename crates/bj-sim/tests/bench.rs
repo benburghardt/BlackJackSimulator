@@ -44,3 +44,74 @@ strategy = "book_card"
         throughput,
     );
 }
+
+#[test]
+#[ignore]
+fn oracle_hole_throughput() {
+    let toml = r#"
+[experiment]
+name = "oracle_hole_bench"
+rounds = 1_000
+seed = 42
+chunk_rounds = 100
+threads = 1
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = true
+penetration = 0.75
+
+[[seats]]
+strategy = "oracle_hole"
+
+[seats.params]
+mode = "approx"
+"#;
+    let config = ExperimentConfig::from_toml(toml).unwrap();
+
+    let start = std::time::Instant::now();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+
+    let seat_rounds = result.total_rounds as f64;
+    let throughput = seat_rounds / elapsed;
+
+    eprintln!(
+        "oracle_hole: {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
+        throughput, elapsed, result.total_rounds,
+    );
+}
+
+#[test]
+#[ignore]
+fn oracle_shoe_throughput() {
+    let toml = r#"
+[experiment]
+name = "oracle_shoe_bench"
+rounds = 100
+seed = 42
+chunk_rounds = 10
+threads = 1
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = true
+penetration = 0.75
+
+[[seats]]
+strategy = "oracle_shoe"
+"#;
+    let config = ExperimentConfig::from_toml(toml).unwrap();
+
+    let start = std::time::Instant::now();
+    let result = bj_sim::run_experiment(&config, None).unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+
+    let seat_rounds = result.total_rounds as f64;
+    let throughput = seat_rounds / elapsed;
+
+    eprintln!(
+        "oracle_shoe: {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
+        throughput, elapsed, result.total_rounds,
+    );
+}

@@ -10,8 +10,10 @@ pub mod show;
 pub mod ev;
 pub mod computed;
 pub mod basic_computed;
+pub mod oracle_hole;
+pub mod oracle_shoe;
 
-pub use strategy::{Strategy, CloneStrategy, Privileges, SeatRng};
+pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng};
 pub use cell::CellCode;
 pub use chart::{CompiledChart, ChartStrategy};
 pub use loader::book_card;
@@ -20,3 +22,5 @@ pub use random::RandomStrategy;
 pub use noisy::NoisyStrategy;
 pub use explore::ExploreStrategy;
 pub use basic_computed::BasicComputedStrategy;
+pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
+pub use oracle_shoe::OracleShoeStrategy;

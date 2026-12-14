@@ -3,7 +3,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
-use bj_strategy::{SeatRng, Strategy};
+use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
 use bj_strategy::chart::CompiledChart;
 
 use crate::aggregator::SeatAccumulator;
@@ -130,7 +130,24 @@ pub fn run_chunk(
         // Drive the state machine to completion.
         loop {
             match step {
-                Step::NeedDecision { seat, hand_idx, view } => {
+                Step::NeedDecision { seat, hand_idx, mut view } => {
+                    // Wire privileged fields. [NFR-STRAT-003]
+                    let privs = strats[seat].privileges();
+                    if privs.contains(Privileges::HOLE_CARD)
+                        || privs.contains(Privileges::SHOE_ORDER)
+                    {
+                        view.hole_card = table.dealer_hole_card();
+                    }
+                    if privs.contains(Privileges::SHOE_ORDER) {
+                        let ctx = OracleContext {
+                            table: table.clone(),
+                            strategies: strats.clone(),
+                            seat_rngs: seat_rngs.clone(),
+                            my_seat: seat,
+                        };
+                        strats[seat].set_oracle_context(ctx);
+                    }
+
                     let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
 
                     if collecting {
@@ -176,7 +193,24 @@ pub fn run_chunk(
 
                     step = table.apply(Decision::Play(action), &mut ());
                 }
-                Step::NeedInsurance { seat, view } => {
+                Step::NeedInsurance { seat, mut view } => {
+                    // Wire privileged fields. [NFR-STRAT-003]
+                    let privs = strats[seat].privileges();
+                    if privs.contains(Privileges::HOLE_CARD)
+                        || privs.contains(Privileges::SHOE_ORDER)
+                    {
+                        view.hole_card = table.dealer_hole_card();
+                    }
+                    if privs.contains(Privileges::SHOE_ORDER) {
+                        let ctx = OracleContext {
+                            table: table.clone(),
+                            strategies: strats.clone(),
+                            seat_rngs: seat_rngs.clone(),
+                            my_seat: seat,
+                        };
+                        strats[seat].set_oracle_context(ctx);
+                    }
+
                     let take = strats[seat].insurance(&view, &mut seat_rngs[seat]);
 
                     // Track insurance for excel accumulators. [FR-IO-009]
@@ -199,7 +233,24 @@ pub fn run_chunk(
 
                     step = table.apply(Decision::Insurance(take), &mut ());
                 }
-                Step::NeedEvenMoney { seat, view } => {
+                Step::NeedEvenMoney { seat, mut view } => {
+                    // Wire privileged fields. [NFR-STRAT-003]
+                    let privs = strats[seat].privileges();
+                    if privs.contains(Privileges::HOLE_CARD)
+                        || privs.contains(Privileges::SHOE_ORDER)
+                    {
+                        view.hole_card = table.dealer_hole_card();
+                    }
+                    if privs.contains(Privileges::SHOE_ORDER) {
+                        let ctx = OracleContext {
+                            table: table.clone(),
+                            strategies: strats.clone(),
+                            seat_rngs: seat_rngs.clone(),
+                            my_seat: seat,
+                        };
+                        strats[seat].set_oracle_context(ctx);
+                    }
+
                     let take = strats[seat].even_money(&view, &mut seat_rngs[seat]);
 
                     if collecting {

@@ -1,0 +1,282 @@
+// [FR-STRAT-016]
+
+use bj_core::action::{Action, Decision};
+use bj_core::view::{DecisionView, InsuranceView};
+use bj_core::{Step, Table};
+
+use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+
+/// Oracle that knows the exact shoe order and searches its own decision tree
+/// via table cloning. At most one per table (enforced by the config loader).
+#[derive(Clone, Default)]
+pub struct OracleShoeStrategy {
+    context: Option<OracleContext>,
+}
+
+impl std::fmt::Debug for OracleShoeStrategy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OracleShoeStrategy")
+            .field("has_context", &self.context.is_some())
+            .finish()
+    }
+}
+
+impl OracleShoeStrategy {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// Tie-break order: Stand > Hit > Double > Split > Surrender.
+/// Iterating in this order with strict `>` gives the right priority.
+const TIE_BREAK_ORDER: [Action; 5] = [
+    Action::Stand,
+    Action::Hit,
+    Action::Double,
+    Action::Split,
+    Action::Surrender,
+];
+
+/// Recursive mini-driver: plays out a round from the given step, searching
+/// all legal actions at the oracle's own decision points, using other seats'
+/// real strategies for their decisions. Returns the best achievable net for
+/// the oracle's seat.
+fn best_net_for_oracle(
+    mut table: Table,
+    mut strategies: Vec<Box<dyn Strategy>>,
+    mut seat_rngs: Vec<SeatRng>,
+    oracle_seat: usize,
+    step: Step,
+) -> f64 {
+    match step {
+        Step::NeedDecision { seat, view, .. } => {
+            if seat == oracle_seat {
+                let mut best = f64::NEG_INFINITY;
+                for &action in &TIE_BREAK_ORDER {
+                    if !view.allowed.is_allowed(action) {
+                        continue;
+                    }
+                    let t2 = table.clone();
+                    let s2 = strategies.clone();
+                    let r2 = seat_rngs.clone();
+                    let mut t2 = t2;
+                    let next = t2.apply(Decision::Play(action), &mut ());
+                    let net = best_net_for_oracle(t2, s2, r2, oracle_seat, next);
+                    if net > best {
+                        best = net;
+                    }
+                }
+                best
+            } else {
+                let action = strategies[seat].decide(&view, &mut seat_rngs[seat]);
+                let next = table.apply(Decision::Play(action), &mut ());
+                best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
+            }
+        }
+        Step::NeedInsurance { seat, view } => {
+            let take = if seat == oracle_seat {
+                dealer_has_blackjack_from_view(&view, &table)
+            } else {
+                strategies[seat].insurance(&view, &mut seat_rngs[seat])
+            };
+            let next = table.apply(Decision::Insurance(take), &mut ());
+            best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
+        }
+        Step::NeedEvenMoney { seat, view } => {
+            let take = if seat == oracle_seat {
+                dealer_has_blackjack_from_view(&view, &table)
+            } else {
+                strategies[seat].even_money(&view, &mut seat_rngs[seat])
+            };
+            let next = table.apply(Decision::EvenMoney(take), &mut ());
+            best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
+        }
+        Step::RoundComplete(result) => result.seats[oracle_seat].total_net,
+    }
+}
+
+/// Check if the dealer has blackjack by examining the hole card.
+fn dealer_has_blackjack_from_view(_view: &InsuranceView, table: &Table) -> bool {
+    if let Some(hole) = table.dealer_hole_card() {
+        let up = _view.dealer_up.value();
+        let hv = hole.value();
+        (up == 1 && hv == 10) || (up == 10 && hv == 1)
+    } else {
+        false
+    }
+}
+
+impl Strategy for OracleShoeStrategy {
+    fn id(&self) -> &str {
+        "oracle_shoe"
+    }
+
+    fn decide(&mut self, view: &DecisionView, _rng: &mut SeatRng) -> Action {
+        let ctx = self.context.take().expect("oracle_shoe: no context set before decide()");
+
+        let mut best_action = Action::Stand;
+        let mut best_net = f64::NEG_INFINITY;
+
+        for &action in &TIE_BREAK_ORDER {
+            if !view.allowed.is_allowed(action) {
+                continue;
+            }
+            let mut t = ctx.table.clone();
+            let s = ctx.strategies.clone();
+            let r = ctx.seat_rngs.clone();
+            let next = t.apply(Decision::Play(action), &mut ());
+            let net = best_net_for_oracle(t, s, r, ctx.my_seat, next);
+            if net > best_net {
+                best_net = net;
+                best_action = action;
+            }
+        }
+
+        best_action
+    }
+
+    fn insurance(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
+        if let Some(ref ctx) = self.context {
+            dealer_has_blackjack_from_view(view, &ctx.table)
+        } else {
+            false
+        }
+    }
+
+    fn even_money(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
+        if let Some(ref ctx) = self.context {
+            dealer_has_blackjack_from_view(view, &ctx.table)
+        } else {
+            false
+        }
+    }
+
+    fn privileges(&self) -> Privileges {
+        Privileges::HOLE_CARD.union(Privileges::SHOE_ORDER)
+    }
+
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.context = Some(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bj_core::card::*;
+    use bj_core::rules::Rules;
+    use bj_core::Shoe;
+    use rand::SeedableRng;
+
+    /// Helper: build a 1-seat table with a stacked shoe and run oracle_shoe
+    /// through a full round via manual driver loop.
+    fn run_oracle_shoe_round(shoe_order: Vec<Card>, rules: Rules) -> f64 {
+        let shoe = Shoe::from_order(shoe_order);
+        let mut table = Table::with_shoe(rules.clone(), shoe);
+        let mut oracle = OracleShoeStrategy::new();
+        let strategies: Vec<Box<dyn Strategy>> = vec![Box::new(oracle.clone())];
+        let mut seat_rngs = vec![SeatRng::seed_from_u64(42)];
+
+        let mut step = table.begin_round(&mut ());
+
+        loop {
+            match step {
+                Step::NeedDecision { seat, ref view, .. } => {
+                    let ctx = OracleContext {
+                        table: table.clone(),
+                        strategies: strategies.clone(),
+                        seat_rngs: seat_rngs.clone(),
+                        my_seat: seat,
+                    };
+                    oracle.set_oracle_context(ctx);
+                    let action = oracle.decide(view, &mut seat_rngs[seat]);
+                    step = table.apply(Decision::Play(action), &mut ());
+                }
+                Step::NeedInsurance { seat, ref view } => {
+                    let ctx = OracleContext {
+                        table: table.clone(),
+                        strategies: strategies.clone(),
+                        seat_rngs: seat_rngs.clone(),
+                        my_seat: seat,
+                    };
+                    oracle.set_oracle_context(ctx);
+                    let take = oracle.insurance(view, &mut seat_rngs[seat]);
+                    step = table.apply(Decision::Insurance(take), &mut ());
+                }
+                Step::NeedEvenMoney { seat, ref view } => {
+                    let ctx = OracleContext {
+                        table: table.clone(),
+                        strategies: strategies.clone(),
+                        seat_rngs: seat_rngs.clone(),
+                        my_seat: seat,
+                    };
+                    oracle.set_oracle_context(ctx);
+                    let take = oracle.even_money(view, &mut seat_rngs[seat]);
+                    step = table.apply(Decision::EvenMoney(take), &mut ());
+                }
+                Step::RoundComplete(result) => {
+                    return result.seats[0].total_net;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_shoe_stands_when_dealer_busts() {
+        // Player: T+6=16, Dealer: 6 up + T hole = 16, next card = T → dealer busts.
+        // Standing wins (+1); hitting draws T and busts (-1).
+        // Oracle should stand.
+        let shoe = vec![
+            Card::new(TEN),   // P card 1
+            Card::new(SIX),   // D up
+            Card::new(SIX),   // P card 2
+            Card::new(TEN),   // D hole
+            Card::new(TEN),   // next card (dealer draw or player hit)
+        ];
+        let rules = Rules { seats: 1, ..Rules::default() };
+        let net = run_oracle_shoe_round(shoe, rules);
+        assert!(net > 0.0, "oracle should win by standing, net={net}");
+    }
+
+    #[test]
+    fn oracle_shoe_hits_when_stand_loses() {
+        // Player: T+2=12, Dealer: T up + 7 hole = 17. Next card = 9.
+        // Standing: 12 vs 17 → lose (-1).
+        // Hitting: 12+9=21 vs 17 → win (+1).
+        // Oracle should hit.
+        let shoe = vec![
+            Card::new(TEN),   // P card 1
+            Card::new(TEN),   // D up (value 10)
+            Card::new(TWO),   // P card 2
+            Card::new(SEVEN), // D hole
+            Card::new(NINE),  // P hit card → 21
+        ];
+        let rules = Rules { seats: 1, ..Rules::default() };
+        let net = run_oracle_shoe_round(shoe, rules);
+        assert!(net > 0.0, "oracle should win by hitting, net={net}");
+    }
+
+    #[test]
+    fn oracle_shoe_tie_break_prefers_stand() {
+        // Player: T+T=20, Dealer: T up + T hole = 20.
+        // Standing pushes (net=0). Every other action is worse (hit/double bust,
+        // split loses cards). Extra cards for the Split branch's tree search.
+        let shoe = vec![
+            Card::new(TEN),   // P card 1
+            Card::new(TEN),   // D up
+            Card::new(TEN),   // P card 2
+            Card::new(TEN),   // D hole
+            Card::new(FIVE),  // spare cards for oracle tree search
+            Card::new(TWO),
+            Card::new(THREE),
+            Card::new(FOUR),
+            Card::new(SIX),
+            Card::new(SEVEN),
+            Card::new(EIGHT),
+            Card::new(NINE),
+        ];
+        let rules = Rules { seats: 1, ..Rules::default() };
+        let net = run_oracle_shoe_round(shoe, rules);
+        assert!((net - 0.0).abs() < 1e-9, "oracle should push by standing, net={net}");
+    }
+}

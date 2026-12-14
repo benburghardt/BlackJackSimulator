@@ -188,6 +188,11 @@ impl Table {
         &self.shoe
     }
 
+    /// Access the dealer's hole card (for privileged oracle strategies).
+    pub fn dealer_hole_card(&self) -> Option<Card> {
+        self.dealer_hole_card
+    }
+
     /// Access the counter.
     pub fn counter(&self) -> &HiLoCounter {
         &self.counter

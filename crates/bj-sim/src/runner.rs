@@ -54,6 +54,14 @@ pub fn run_experiment(
         })
         .collect::<Result<Vec<_>, SimError>>()?;
 
+    // Validate: at most one oracle_shoe per table. [FR-STRAT-016]
+    let oracle_shoe_count = strategy_ids.iter().filter(|id| *id == "oracle_shoe").count();
+    if oracle_shoe_count > 1 {
+        return Err(SimError::Config(
+            "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
+        ));
+    }
+
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
     let is_explore: Vec<bool> = config
         .seats
@@ -225,4 +233,60 @@ pub fn run_experiment(
         output_dir: None, // Set by caller
         excel_accumulators: merged.excel_accumulators,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{OutputConfig, OutputFormat, SeatConfig};
+    use std::collections::HashMap;
+
+    fn test_output_config() -> OutputConfig {
+        OutputConfig {
+            dir: None,
+            hands: OutputFormat::None,
+            decisions: OutputFormat::None,
+            sample_every: 1,
+            excel_summary: false,
+            events_jsonl_rounds: 0,
+        }
+    }
+
+    #[test]
+    fn reject_multiple_oracle_shoe() {
+        let config = ExperimentConfig {
+            name: "test".into(),
+            rules: bj_core::Rules { seats: 2, ..Default::default() },
+            seats: vec![
+                SeatConfig { strategy: "oracle_shoe".into(), params: HashMap::new() },
+                SeatConfig { strategy: "oracle_shoe".into(), params: HashMap::new() },
+            ],
+            rounds: 100,
+            seed: 42,
+            threads: 1,
+            chunk_rounds: 100,
+            output: test_output_config(),
+        };
+        let err = run_experiment(&config, None).unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("oracle_shoe"), "error should mention oracle_shoe: {msg}");
+    }
+
+    #[test]
+    fn allow_single_oracle_shoe() {
+        let config = ExperimentConfig {
+            name: "test".into(),
+            rules: bj_core::Rules { seats: 1, ..Default::default() },
+            seats: vec![
+                SeatConfig { strategy: "oracle_shoe".into(), params: HashMap::new() },
+            ],
+            rounds: 10,
+            seed: 42,
+            threads: 1,
+            chunk_rounds: 10,
+            output: test_output_config(),
+        };
+        let result = run_experiment(&config, None).unwrap();
+        assert_eq!(result.total_rounds, 10);
+    }
 }

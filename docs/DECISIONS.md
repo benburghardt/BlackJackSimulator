@@ -41,3 +41,25 @@ draw, or use a fixed composition.
 **Decision:** Fixed composition = full shoe − 3 visible cards (player's two +
 dealer up). Not updated on player draws. Standard simplification used by
 published generators.
+
+## D-005 — Oracle context via Strategy trait method (§6.5–6.6)
+
+**Date:** 2026-12-14
+**Context:** `oracle_shoe` needs a full table clone + other-seat strategies +
+RNGs to run recursive tree search. The context can't live in `DecisionView`
+(bj-core can't depend on bj-strategy). Alternatives considered: `Box<dyn Any>`
+(loses type safety), downcasting in the driver (couples bj-sim to concrete
+types).
+**Decision:** Add a default-noop `set_oracle_context(&mut self, ctx:
+OracleContext)` method to the `Strategy` trait. `OracleContext` lives in
+bj-strategy. The driver calls it before each decision for SHOE_ORDER
+strategies. Non-oracle strategies ignore it via the default.
+
+## D-006 — SHOE_ORDER implies HOLE_CARD (§6.6)
+
+**Date:** 2026-12-14
+**Context:** A strategy that knows the entire shoe order inherently knows the
+dealer's hole card.
+**Decision:** The driver populates `view.hole_card` for strategies with either
+`HOLE_CARD` or `SHOE_ORDER` privilege. This avoids requiring oracle_shoe to
+re-derive the hole card from the shoe position.

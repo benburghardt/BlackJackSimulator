@@ -31,6 +31,9 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-013` | `strategy compute` CLI serializes computed chart to TOML | active |
 | `FR-STRAT-014` | `strategy diff` CLI shows cell differences between two charts | active |
 | `NFR-STRAT-002` | Memoized by (composition, dealer/player state); chart computed once per rules hash | active |
+| `FR-STRAT-015` | oracle_hole: sees hole card, picks highest-EV action per known dealer hand | active |
+| `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
+| `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
 
 ### FR-STRAT-001 Strategy trait
 
@@ -156,8 +159,52 @@ Dealer cache: `HashMap<(Composition, DealerState), DealerDist>`. Player cache:
 `HashMap<(PlayerState, u8), f64>`. Chart computed once per rules hash via a
 process-level `LazyLock<Mutex<HashMap>>`.
 
+### FR-STRAT-015 oracle_hole
+
+Sees the dealer's hole card. For each decision, builds the dealer outcome
+distribution from the known two-card dealer hand via `dealer_dist_known_hole`,
+then evaluates all allowed actions using the existing EV functions and picks the
+highest. Two modes:
+
+- **Approx**: uses start-of-shoe composition minus visible cards. Cacheable.
+- **Exact**: uses live `remaining_by_value` from the view.
+
+Insurance/even-money: accepts exactly when the hole card reveals dealer BJ.
+
+When the hole card is `None` (ENHC rules — no hole card dealt yet), falls back
+to probabilistic `dealer_dist` with peek conditioning, like basic strategy.
+
+Privileges: `HOLE_CARD`.
+
+### FR-STRAT-016 oracle_shoe
+
+Knows the entire remaining shoe order. For each decision, clones the
+table + all strategies + seat RNGs, then searches all legal actions recursively.
+At the oracle's own subsequent decision points: searches all actions. At other
+seats: uses their real strategies. Returns the action with the highest net.
+
+Tie-break order: Stand > Hit > Double > Split > Surrender. At most one
+oracle_shoe per table (enforced by the config loader; nested oracles would
+recurse without bound).
+
+Insurance/even-money: checks the hole card for dealer BJ (available via
+table clone).
+
+Privileges: `HOLE_CARD | SHOE_ORDER`. Context provided via `set_oracle_context`
+before each decision call.
+
+### NFR-STRAT-003 Privilege wiring
+
+The driver loop in `chunk.rs` populates privileged view fields before each
+`decide()`/`insurance()`/`even_money()` call:
+
+- `HOLE_CARD` or `SHOE_ORDER`: sets `view.hole_card = table.dealer_hole_card()`
+- `SHOE_ORDER`: builds `OracleContext` from cloned table + strategies + RNGs,
+  calls `set_oracle_context()` on the strategy
+
+`SHOE_ORDER` implies `HOLE_CARD` data population (D-006).
+
 ## Out of scope
 
 - Count-based play deviations — Phase 3
 - ML-trained policies — Phase 4
-- Oracles — M7
