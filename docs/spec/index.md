@@ -5,7 +5,7 @@
 | Domain | Covers | File | Next ID |
 |---|---|---|---|
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events | [engine.md](engine.md) | `FR-ENGINE-009` |
-| `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-010` |
+| `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-015` |
 | `RUN` | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md) | `FR-RUN-009` |
 | `IO` | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook | [io.md](io.md) | `FR-IO-015` |
 
@@ -42,6 +42,12 @@
 | `FR-STRAT-008` | ExploreStrategy: first decision random, then follows base | active |
 | `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
 | `NFR-STRAT-001` | CloneBox enables Box&lt;dyn Strategy&gt; cloning for oracle look-ahead | active |
+| `FR-STRAT-010` | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning | active |
+| `FR-STRAT-011` | EV calculator: player action EVs (stand, hit, double, surrender, split) | active |
+| `FR-STRAT-012` | `basic_computed` generates a total-dependent chart cached by rules hash | active |
+| `FR-STRAT-013` | `strategy compute` CLI serializes computed chart to TOML | active |
+| `FR-STRAT-014` | `strategy diff` CLI shows cell differences between two charts | active |
+| `NFR-STRAT-002` | Memoized by (composition, dealer/player state); chart computed once per rules hash | active |
 | `FR-RUN-001` | ExperimentConfig parsed from TOML with experiment/rules/seats/output sections | active |
 | `FR-RUN-002` | Strategy resolver maps config strings to Strategy instances | active |
 | `FR-RUN-003` | Deterministic chunk seeding via SplitMix64 | active |

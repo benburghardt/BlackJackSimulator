@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M5 complete (Excel summary workbook). Advanced strategies not yet built.
+**Status:** M6 complete (EV calculator, `basic_computed`, strategy compute/diff CLI).
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -76,6 +76,19 @@ cargo run --bin bjsim -- replay --run my_run --chunk 0 --round 5 --events
 ```bash
 cargo run --bin bjsim -- strategy show book_card
 cargo run --bin bjsim -- strategy show strategies/book_card.toml
+```
+
+### Compute optimal basic strategy
+
+```bash
+cargo run --release --bin bjsim -- strategy compute --rules experiments/example.toml -o computed.toml
+cargo run --bin bjsim -- strategy show computed.toml
+```
+
+### Compare two strategy charts
+
+```bash
+cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rules experiments/example.toml
 ```
 
 ## Documentation

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
     NoisyStrategy, RandomStrategy, Strategy,
@@ -8,15 +9,53 @@ use bj_strategy::{
 use crate::config::SeatConfig;
 use crate::error::SimError;
 
+/// Process-level cache for computed basic strategy charts, keyed by rules hash.
+/// Avoids recomputing the chart on every thread. [NFR-STRAT-002]
+static COMPUTED_CHART_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<u64, bj_strategy::CompiledChart>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Compute a simple hash of the rules fields relevant to basic strategy.
+fn rules_hash(rules: &Rules) -> u64 {
+    use std::hash::{Hash, Hasher};
+    use std::collections::hash_map::DefaultHasher;
+    // Hash the serialized form for simplicity.
+    let mut h = DefaultHasher::new();
+    // Hash each field that affects the computed chart.
+    rules.decks.hash(&mut h);
+    rules.dealer_hits_soft_17.hash(&mut h);
+    // blackjack_payout doesn't affect the chart (only settlement)
+    rules.hole_card.hash(&mut h);
+    rules.surrender.hash(&mut h);
+    rules.double_on.hash(&mut h);
+    rules.double_after_split.hash(&mut h);
+    rules.hit_split_aces.hash(&mut h);
+    h.finish()
+}
+
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]
 pub fn resolve_strategy(
     seat: &SeatConfig,
-    double_after_split: bool,
+    rules: &Rules,
 ) -> Result<Box<dyn Strategy>, SimError> {
+    let das = rules.double_after_split;
+
     match seat.strategy.as_str() {
         "book_card" => {
             let chart = book_card();
-            Ok(Box::new(ChartStrategy::new(chart, double_after_split)))
+            Ok(Box::new(ChartStrategy::new(chart, das)))
+        }
+        "basic_computed" => {
+            // Check the process-level cache first; compute once if missing. [NFR-STRAT-002]
+            let hash = rules_hash(rules);
+            let chart = {
+                let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
+                cache
+                    .entry(hash)
+                    .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
+                    .clone()
+            };
+            Ok(Box::new(ChartStrategy::new(chart, das)))
         }
         "dealer_mimic" => {
             let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
@@ -34,7 +73,7 @@ pub fn resolve_strategy(
                 strategy: base_name,
                 params: Default::default(),
             };
-            let base = resolve_strategy(&base_seat, double_after_split)?;
+            let base = resolve_strategy(&base_seat, rules)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
         "explore" => {
@@ -46,7 +85,7 @@ pub fn resolve_strategy(
                 strategy: base_name,
                 params: Default::default(),
             };
-            let base = resolve_strategy(&base_seat, double_after_split)?;
+            let base = resolve_strategy(&base_seat, rules)?;
             Ok(Box::new(ExploreStrategy::new(base)))
         }
         other => {
@@ -54,7 +93,7 @@ pub fn resolve_strategy(
             if other.ends_with(".toml") {
                 let path = Path::new(other);
                 let chart = load_chart_file(path)?;
-                Ok(Box::new(ChartStrategy::new(chart, double_after_split)))
+                Ok(Box::new(ChartStrategy::new(chart, das)))
             } else {
                 Err(SimError::Strategy(format!(
                     "unknown strategy: {:?}",
@@ -112,14 +151,28 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    fn default_rules() -> Rules {
+        Rules::default()
+    }
+
     #[test]
     fn resolve_book_card() {
         let seat = SeatConfig {
             strategy: "book_card".into(),
             params: HashMap::new(),
         };
-        let s = resolve_strategy(&seat, true).unwrap();
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
         assert_eq!(s.id(), "book_card");
+    }
+
+    #[test]
+    fn resolve_basic_computed() {
+        let seat = SeatConfig {
+            strategy: "basic_computed".into(),
+            params: HashMap::new(),
+        };
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
+        assert_eq!(s.id(), "basic_computed");
     }
 
     #[test]
@@ -128,7 +181,7 @@ mod tests {
             strategy: "dealer_mimic".into(),
             params: HashMap::new(),
         };
-        let s = resolve_strategy(&seat, true).unwrap();
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
         assert_eq!(s.id(), "dealer_mimic");
     }
 
@@ -138,7 +191,7 @@ mod tests {
             strategy: "random".into(),
             params: HashMap::new(),
         };
-        let s = resolve_strategy(&seat, true).unwrap();
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
         assert_eq!(s.id(), "random");
     }
 
@@ -151,7 +204,7 @@ mod tests {
             strategy: "noisy".into(),
             params,
         };
-        let s = resolve_strategy(&seat, true).unwrap();
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
         assert_eq!(s.id(), "noisy");
     }
 
@@ -163,7 +216,7 @@ mod tests {
             strategy: "explore".into(),
             params,
         };
-        let s = resolve_strategy(&seat, true).unwrap();
+        let s = resolve_strategy(&seat, &default_rules()).unwrap();
         assert_eq!(s.id(), "explore");
     }
 
@@ -173,7 +226,7 @@ mod tests {
             strategy: "nonexistent".into(),
             params: HashMap::new(),
         };
-        assert!(resolve_strategy(&seat, true).is_err());
+        assert!(resolve_strategy(&seat, &default_rules()).is_err());
     }
 
     #[test]
@@ -182,6 +235,6 @@ mod tests {
             strategy: "noisy".into(),
             params: HashMap::new(),
         };
-        assert!(resolve_strategy(&seat, true).is_err());
+        assert!(resolve_strategy(&seat, &default_rules()).is_err());
     }
 }

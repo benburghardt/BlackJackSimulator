@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::BjError;
 
 /// US peek vs European no-hole-card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HoleCardRule {
     UsPeek,
@@ -11,7 +11,7 @@ pub enum HoleCardRule {
 }
 
 /// What happens to doubled/split bets when the dealer has blackjack under ENHC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnhcLose {
     All,
@@ -19,7 +19,7 @@ pub enum EnhcLose {
 }
 
 /// When surrender is available.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SurrenderRule {
     None,
@@ -29,7 +29,7 @@ pub enum SurrenderRule {
 }
 
 /// Which two-card totals allow doubling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DoubleOn {
     AnyTwo,

@@ -166,6 +166,57 @@ pub fn load_chart_file(path: &std::path::Path) -> Result<CompiledChart, ChartLoa
     load_chart(&text)
 }
 
+/// Serialize a compiled chart to deterministic TOML text.
+pub fn chart_to_toml(chart: &CompiledChart) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+
+    // Meta section
+    writeln!(out, "[meta]").unwrap();
+    writeln!(out, "id = {:?}", chart.id).unwrap();
+    writeln!(out, "name = {:?}", chart.name).unwrap();
+    writeln!(out).unwrap();
+
+    // Hard section: rows 4–21
+    writeln!(out, "[hard]").unwrap();
+    for total in 4u8..=21 {
+        let idx = (total - 4) as usize;
+        let row: Vec<String> = chart.hard[idx].iter().map(|c| format!("{c}")).collect();
+        writeln!(out, "\"{}\" = [{}]", total, row.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")).unwrap();
+    }
+    writeln!(out).unwrap();
+
+    // Soft section: rows 12–21
+    writeln!(out, "[soft]").unwrap();
+    for total in 12u8..=21 {
+        let idx = (total - 12) as usize;
+        let row: Vec<String> = chart.soft[idx].iter().map(|c| format!("{c}")).collect();
+        writeln!(out, "\"{}\" = [{}]", total, row.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")).unwrap();
+    }
+    writeln!(out).unwrap();
+
+    // Pairs section: rows A, 2–10
+    writeln!(out, "[pairs]").unwrap();
+    // A first, then 2–10
+    {
+        let row: Vec<String> = chart.pairs[0].iter().map(|c| format!("{c}")).collect();
+        writeln!(out, "\"A\" = [{}]", row.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")).unwrap();
+    }
+    for value in 2u8..=10 {
+        let idx = (value - 1) as usize;
+        let row: Vec<String> = chart.pairs[idx].iter().map(|c| format!("{c}")).collect();
+        writeln!(out, "\"{}\" = [{}]", value, row.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")).unwrap();
+    }
+
+    out
+}
+
+/// Write a chart to a TOML file.
+pub fn write_chart_file(path: &std::path::Path, chart: &CompiledChart) -> Result<(), ChartLoadError> {
+    let toml = chart_to_toml(chart);
+    std::fs::write(path, toml).map_err(ChartLoadError::Io)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +260,18 @@ name = "Test Chart"
 "17" = ["S","S","S","S","S","S","S","S","S","X"]
 "#;
         assert!(load_chart(toml).is_err());
+    }
+
+    #[test]
+    fn chart_to_toml_round_trip() {
+        let original = book_card();
+        let toml_text = chart_to_toml(&original);
+        let reloaded = load_chart(&toml_text).unwrap();
+        assert_eq!(original.id, reloaded.id);
+        assert_eq!(original.name, reloaded.name);
+        assert_eq!(original.hard, reloaded.hard);
+        assert_eq!(original.soft, reloaded.soft);
+        assert_eq!(original.pairs, reloaded.pairs);
     }
 
     #[test]

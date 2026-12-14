@@ -59,6 +59,25 @@ enum StrategyAction {
         /// Strategy ID (e.g. "book_card") or path to a TOML chart file
         id_or_path: String,
     },
+    /// Compute optimal basic strategy chart from rules [FR-STRAT-013]
+    Compute {
+        /// Path to a TOML file containing [rules] (experiment config or standalone)
+        #[arg(long)]
+        rules: PathBuf,
+        /// Output path for the computed chart TOML
+        #[arg(short, long)]
+        o: PathBuf,
+    },
+    /// Show cell differences between two charts [FR-STRAT-014]
+    Diff {
+        /// First chart: "book_card", "basic_computed", or path to TOML file
+        a: String,
+        /// Second chart: "book_card", "basic_computed", or path to TOML file
+        b: String,
+        /// Path to rules TOML (required when using "basic_computed")
+        #[arg(long)]
+        rules: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -67,8 +86,24 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Strategy { action } => match action {
             StrategyAction::Show { id_or_path } => {
-                let chart = load_chart(&id_or_path)?;
+                let chart = load_chart(&id_or_path, None)?;
                 print!("{}", bj_strategy::show::format_chart(&chart));
+                Ok(())
+            }
+            StrategyAction::Compute { rules, o } => {
+                let parsed_rules = load_rules(&rules)?;
+                eprintln!("Computing basic strategy chart...");
+                let chart = bj_strategy::computed::compute_basic_chart(&parsed_rules);
+                bj_strategy::loader::write_chart_file(&o, &chart)
+                    .with_context(|| format!("writing chart to {}", o.display()))?;
+                eprintln!("Chart written to {}", o.display());
+                Ok(())
+            }
+            StrategyAction::Diff { a, b, rules } => {
+                let parsed_rules = rules.as_ref().map(|p| load_rules(p)).transpose()?;
+                let chart_a = load_chart(&a, parsed_rules.as_ref())?;
+                let chart_b = load_chart(&b, parsed_rules.as_ref())?;
+                diff_charts(&chart_a, &chart_b);
                 Ok(())
             }
         },
@@ -313,7 +348,6 @@ fn replay(
     }
 
     // Recreate table and RNGs from seed.
-    let das = config.rules.double_after_split;
     let chunk_seed = derive_chunk_seed(config.seed, chunk_idx);
     let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed);
 
@@ -328,7 +362,7 @@ fn replay(
     let mut strats: Vec<Box<dyn bj_strategy::Strategy>> = config
         .seats
         .iter()
-        .map(|seat| bj_sim::resolve::resolve_strategy(seat, das).unwrap())
+        .map(|seat| bj_sim::resolve::resolve_strategy(seat, &config.rules).unwrap())
         .collect();
 
     let mut table = Table::new(config.rules.clone());
@@ -419,10 +453,15 @@ fn replay(
     Ok(())
 }
 
-fn load_chart(id_or_path: &str) -> Result<bj_strategy::CompiledChart> {
-    // Check if it's a known built-in ID.
+fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_strategy::CompiledChart> {
     match id_or_path {
         "book_card" => Ok(bj_strategy::book_card()),
+        "basic_computed" => {
+            let r = rules.ok_or_else(|| {
+                anyhow::anyhow!("basic_computed requires --rules to be specified")
+            })?;
+            Ok(bj_strategy::computed::compute_basic_chart(r))
+        }
         _ => {
             // Try as a file path.
             let path = PathBuf::from(id_or_path);
@@ -436,5 +475,93 @@ fn load_chart(id_or_path: &str) -> Result<bj_strategy::CompiledChart> {
                 )
             }
         }
+    }
+}
+
+/// Load rules from a TOML file. Supports both experiment configs and standalone [rules] files.
+fn load_rules(path: &Path) -> Result<bj_core::Rules> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading rules from {}", path.display()))?;
+
+    // Try parsing as a full experiment config first.
+    if let Ok(config) = bj_sim::ExperimentConfig::from_toml(&text) {
+        return Ok(config.rules);
+    }
+
+    // Try parsing as a standalone rules table.
+    #[derive(serde::Deserialize)]
+    struct RulesWrapper {
+        rules: bj_core::Rules,
+    }
+    if let Ok(wrapper) = toml::from_str::<RulesWrapper>(&text) {
+        return Ok(wrapper.rules);
+    }
+
+    // Try parsing directly as Rules.
+    toml::from_str::<bj_core::Rules>(&text)
+        .with_context(|| format!("parsing rules from {}", path.display()))
+}
+
+/// Print cell-by-cell differences between two charts.
+fn diff_charts(a: &bj_strategy::CompiledChart, b: &bj_strategy::CompiledChart) {
+    let dealer_labels = ["2", "3", "4", "5", "6", "7", "8", "9", "T", "A"];
+    let mut count = 0;
+
+    // Hard hands
+    for total in 4u8..=21 {
+        let idx = (total - 4) as usize;
+        for (col, dlabel) in dealer_labels.iter().enumerate() {
+            if a.hard[idx][col] != b.hard[idx][col] {
+                println!(
+                    "hard {:<3} vs {}: {} → {}",
+                    total, dlabel, a.hard[idx][col], b.hard[idx][col]
+                );
+                count += 1;
+            }
+        }
+    }
+
+    // Soft hands
+    for total in 12u8..=21 {
+        let idx = (total - 12) as usize;
+        for (col, dlabel) in dealer_labels.iter().enumerate() {
+            if a.soft[idx][col] != b.soft[idx][col] {
+                let label = if total == 12 {
+                    "A,A*".to_string()
+                } else {
+                    format!("A,{}", total - 11)
+                };
+                println!(
+                    "soft {:<3} vs {}: {} → {}",
+                    label, dlabel, a.soft[idx][col], b.soft[idx][col]
+                );
+                count += 1;
+            }
+        }
+    }
+
+    // Pairs
+    for value in 1u8..=10 {
+        let idx = (value - 1) as usize;
+        for (col, dlabel) in dealer_labels.iter().enumerate() {
+            if a.pairs[idx][col] != b.pairs[idx][col] {
+                let label = match value {
+                    1 => "A,A".to_string(),
+                    10 => "T,T".to_string(),
+                    v => format!("{v},{v}"),
+                };
+                println!(
+                    "pair {:<3} vs {}: {} → {}",
+                    label, dlabel, a.pairs[idx][col], b.pairs[idx][col]
+                );
+                count += 1;
+            }
+        }
+    }
+
+    if count == 0 {
+        println!("Charts are identical.");
+    } else {
+        println!("\n{count} cell(s) differ.");
     }
 }

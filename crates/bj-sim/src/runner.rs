@@ -49,7 +49,7 @@ pub fn run_experiment(
         .seats
         .iter()
         .map(|seat| {
-            let s = resolve_strategy(seat, config.rules.double_after_split)?;
+            let s = resolve_strategy(seat, &config.rules)?;
             Ok(s.id().to_string())
         })
         .collect::<Result<Vec<_>, SimError>>()?;
@@ -92,7 +92,6 @@ pub fn run_experiment(
 
     let rules = &config.rules;
     let seats = &config.seats;
-    let das = config.rules.double_after_split;
     let seed = config.seed;
 
     // Collect write errors from the parallel closure.
@@ -108,7 +107,7 @@ pub fn run_experiment(
                     // Per-thread: resolve strategies once per thread.
                     seats
                         .iter()
-                        .map(|seat| resolve_strategy(seat, das).unwrap())
+                        .map(|seat| resolve_strategy(seat, rules).unwrap())
                         .collect::<Vec<_>>()
                 },
                 |strategies, chunk_idx| {
@@ -135,7 +134,7 @@ pub fn run_experiment(
                         let mut collector = RoundCollector::new(
                             chunk_idx as u32,
                             book_chart.clone().unwrap(),
-                            das,
+                            rules.double_after_split,
                             shoe_size,
                         );
 

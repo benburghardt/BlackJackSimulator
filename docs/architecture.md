@@ -14,7 +14,8 @@ layer Python bindings on top.
 ┌──────────────────────────────────────────────┐
 │                  bj-cli                      │
 │  bjsim binary (clap CLI)                     │
-│  Commands: strategy show, run, replay        │
+│  Commands: strategy show/compute/diff, run,   │
+│           replay                              │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -46,6 +47,7 @@ layer Python bindings on top.
 │  Strategy trait ─► ChartStrategy             │
 │  CompiledChart ◄── loader (TOML)             │
 │  DealerMimic, Random, Noisy, Explore         │
+│  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
 └──────────┬───────────────────────────────────┘
            │
@@ -92,6 +94,9 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `noisy` | Error-rate wrapper strategy | `strategy`, `random` | know about charts |
 | `explore` | First-decision-random strategy | `strategy`, `random` | know about charts |
 | `show` | Chart grid formatting | `chart` | mutate anything |
+| `ev` | EV calculator: composition, dealer dist, player EVs | `cell`, `bj-core::rules` | know about charts or file I/O |
+| `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
+| `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 
 ### bj-sim modules
 
@@ -119,7 +124,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
 | `excel_writer` | `write_summary()`: 7-sheet Excel workbook | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
 
-Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md)
 
 ## Key flows
 

@@ -15,7 +15,7 @@ Read [DOCS-SYSTEM.md](DOCS-SYSTEM.md) once before your first change.
 ```
 crates/
   bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
-  bj-strategy/   Strategy trait, chart loading, built-in strategies (chart, dealer_mimic, random, noisy, explore)
+  bj-strategy/   Strategy trait, chart loading, built-in strategies, EV calculator, basic_computed
   bj-sim/        Experiment runner: config, seeding, chunked simulation, rayon parallelism, Welford aggregation, Excel accumulators, manifest
   bj-io/         Parquet/CSV writers for per-hand/decision data, Excel summary workbook
   bj-cli/        `bjsim` binary (clap CLI)

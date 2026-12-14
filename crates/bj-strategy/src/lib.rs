@@ -7,6 +7,9 @@ pub mod random;
 pub mod noisy;
 pub mod explore;
 pub mod show;
+pub mod ev;
+pub mod computed;
+pub mod basic_computed;
 
 pub use strategy::{Strategy, CloneStrategy, Privileges, SeatRng};
 pub use cell::CellCode;
@@ -16,3 +19,4 @@ pub use dealer_mimic::DealerMimic;
 pub use random::RandomStrategy;
 pub use noisy::NoisyStrategy;
 pub use explore::ExploreStrategy;
+pub use basic_computed::BasicComputedStrategy;

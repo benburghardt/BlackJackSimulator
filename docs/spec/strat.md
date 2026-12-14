@@ -25,6 +25,12 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-008` | ExploreStrategy: first decision random, then follows base | active |
 | `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
 | `NFR-STRAT-001` | CloneBox enables Box<dyn Strategy> cloning for oracle look-ahead | active |
+| `FR-STRAT-010` | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning | active |
+| `FR-STRAT-011` | EV calculator: player action EVs (stand, hit, double, surrender, split) | active |
+| `FR-STRAT-012` | `basic_computed` generates a total-dependent chart cached by rules hash | active |
+| `FR-STRAT-013` | `strategy compute` CLI serializes computed chart to TOML | active |
+| `FR-STRAT-014` | `strategy diff` CLI shows cell differences between two charts | active |
+| `NFR-STRAT-002` | Memoized by (composition, dealer/player state); chart computed once per rules hash | active |
 
 ### FR-STRAT-001 Strategy trait
 
@@ -106,8 +112,52 @@ Manual blanket impl: `CloneStrategy` trait with `clone_box() -> Box<dyn
 Strategy>`, then `impl Clone for Box<dyn Strategy>`. Enables oracle strategies
 to clone the table including seated strategies.
 
+### FR-STRAT-010 EV calculator: dealer outcome distribution
+
+Exact dealer outcome probabilities for all final totals (17–21, bust). Supports
+S17 and H17. Peek conditioning: when the dealer has shown Ace (or 10) and
+peeked for BJ, the hole card value that would make BJ is excluded and
+probabilities renormalized.
+
+Memoized by `(Composition, DealerState)` so oracle strategies with different
+compositions get separate cache entries.
+
+### FR-STRAT-011 EV calculator: player action EVs
+
+Computes optimal EV for each player action: stand, hit, double, surrender,
+split. Hit uses recursive optimal play (choose best of stand/hit at each
+draw). Double draws exactly one card at 2× stakes. Surrender = −0.5.
+
+Split approximation: EV(one post-split hand) × 2. See D-003.
+
+Composition is NOT updated on player draws (D-004). Player cache keys on
+`(PlayerState, up_value)`.
+
+### FR-STRAT-012 basic_computed
+
+`BasicComputedStrategy` computes the optimal total-dependent chart from rules
+at construction time, then delegates to a `ChartStrategy`. Process-level cache
+keyed by rules hash avoids recomputation across threads.
+
+### FR-STRAT-013 strategy compute CLI
+
+`bjsim strategy compute --rules <rules.toml> -o <out.toml>` generates a
+computed basic strategy chart and writes it as TOML. Accepts both experiment
+config files and standalone rules files.
+
+### FR-STRAT-014 strategy diff CLI
+
+`bjsim strategy diff <a> <b> [--rules <rules.toml>]` loads two charts and
+prints all cells that differ, organized by section (hard/soft/pairs).
+
+### NFR-STRAT-002 Memoization
+
+Dealer cache: `HashMap<(Composition, DealerState), DealerDist>`. Player cache:
+`HashMap<(PlayerState, u8), f64>`. Chart computed once per rules hash via a
+process-level `LazyLock<Mutex<HashMap>>`.
+
 ## Out of scope
 
 - Count-based play deviations — Phase 3
 - ML-trained policies — Phase 4
-- EV calculator, `basic_computed`, oracles — M6/M7
+- Oracles — M7
