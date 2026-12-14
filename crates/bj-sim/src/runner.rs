@@ -10,6 +10,7 @@ use crate::chunk::{run_chunk, ChunkResult};
 use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
+use crate::excel_aggregator::ExcelAccumulator;
 use crate::resolve::resolve_strategy;
 use crate::rows::{HandRow, DecisionRow};
 
@@ -21,6 +22,8 @@ pub struct ExperimentResult {
     pub strategy_ids: Vec<String>,
     /// Output directory, if output was written.
     pub output_dir: Option<PathBuf>,
+    /// Per-seat Excel accumulators, present when `excel_summary` was true. [FR-IO-008]
+    pub excel_accumulators: Option<Vec<ExcelAccumulator>>,
 }
 
 /// Callback invoked after each chunk completes with collected rows.
@@ -36,7 +39,8 @@ pub fn run_experiment(
     chunk_writer: Option<&ChunkWriterFn>,
 ) -> Result<ExperimentResult, SimError> {
     let num_seats = config.seats.len();
-    let wants_output = config.output.wants_output() && chunk_writer.is_some();
+    let wants_row_output = config.output.wants_row_output() && chunk_writer.is_some();
+    let wants_excel = config.output.excel_summary;
     let sample_every = config.output.sample_every;
 
     // Resolve strategies once to validate and get IDs, then resolve per-chunk
@@ -50,8 +54,16 @@ pub fn run_experiment(
         })
         .collect::<Result<Vec<_>, SimError>>()?;
 
-    // Resolve book_card chart once for the collector's reference column. [FR-IO-007]
-    let book_chart = if wants_output { Some(book_card()) } else { None };
+    // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
+    let is_explore: Vec<bool> = config
+        .seats
+        .iter()
+        .map(|seat| seat.strategy == "explore")
+        .collect();
+
+    // Resolve book_card chart once for the collector's reference column [FR-IO-007]
+    // and for book agreement tracking when excel is enabled.
+    let book_chart = if wants_row_output || wants_excel { Some(book_card()) } else { None };
 
     // Shoe size for penetration computation.
     let shoe_size = config.rules.decks as usize * 52;
@@ -106,7 +118,19 @@ pub fn run_experiment(
                         chunk_rounds
                     };
 
-                    if wants_output {
+                    // Create per-chunk excel accumulators when needed. [FR-IO-008]
+                    let mut excel_accs: Option<Vec<ExcelAccumulator>> = if wants_excel {
+                        Some(
+                            is_explore
+                                .iter()
+                                .map(|&is_exp| ExcelAccumulator::new(is_exp))
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    };
+
+                    if wants_row_output {
                         // Create collector for this chunk.
                         let mut collector = RoundCollector::new(
                             chunk_idx as u32,
@@ -118,6 +142,8 @@ pub fn run_experiment(
                         let result = run_chunk(
                             rules, strategies, seed, chunk_idx, rounds,
                             Some(&mut collector), sample_every,
+                            excel_accs.as_mut(),
+                            book_chart.as_ref(),
                         );
 
                         // Write collected rows via callback. [FR-IO-006]
@@ -130,10 +156,21 @@ pub fn run_experiment(
                             }
                         }
 
-                        result
+                        ChunkResult {
+                            seat_accumulators: result.seat_accumulators,
+                            excel_accumulators: excel_accs,
+                        }
                     } else {
-                        // No output — zero overhead path. [NFR-IO-001]
-                        run_chunk(rules, strategies, seed, chunk_idx, rounds, None, 1)
+                        // No row output — but may still need excel accumulators. [NFR-IO-001]
+                        let result = run_chunk(
+                            rules, strategies, seed, chunk_idx, rounds, None, 1,
+                            excel_accs.as_mut(),
+                            book_chart.as_ref(),
+                        );
+                        ChunkResult {
+                            seat_accumulators: result.seat_accumulators,
+                            excel_accumulators: excel_accs,
+                        }
                     }
                 },
             )
@@ -142,12 +179,29 @@ pub fn run_experiment(
                     seat_accumulators: (0..num_seats)
                         .map(|_| SeatAccumulator::new())
                         .collect(),
+                    excel_accumulators: if wants_excel {
+                        Some(
+                            is_explore
+                                .iter()
+                                .map(|&is_exp| ExcelAccumulator::new(is_exp))
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    },
                 },
                 |mut a, b| {
                     for (acc_a, acc_b) in
                         a.seat_accumulators.iter_mut().zip(b.seat_accumulators.iter())
                     {
                         acc_a.merge(acc_b);
+                    }
+                    if let (Some(ref mut ea), Some(ref eb)) =
+                        (&mut a.excel_accumulators, &b.excel_accumulators)
+                    {
+                        for (ea_seat, eb_seat) in ea.iter_mut().zip(eb.iter()) {
+                            ea_seat.merge(eb_seat);
+                        }
                     }
                     a
                 },
@@ -170,5 +224,6 @@ pub fn run_experiment(
         total_rounds,
         strategy_ids,
         output_dir: None, // Set by caller
+        excel_accumulators: merged.excel_accumulators,
     })
 }

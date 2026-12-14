@@ -23,6 +23,7 @@ layer Python bindings on top.
 │  Arrow schemas (hands, decisions)            │
 │  Parquet writer (zstd)                       │
 │  CSV writer                                  │
+│  Excel summary writer (rust_xlsxwriter)      │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -101,6 +102,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `resolve` | Strategy resolver: string+params → `Box<dyn Strategy>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
 | `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI | nothing | know about game types |
+| `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
@@ -115,6 +117,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `schema` | Arrow `Schema` for hands and decisions tables | `arrow` | know about row structs |
 | `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
+| `excel_writer` | `write_summary()`: 7-sheet Excel workbook | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
 
 Decision: [ADR-0001](decisions/0001-state-machine-round-engine.md)
 

@@ -16,7 +16,8 @@ Read [DOCS-SYSTEM.md](DOCS-SYSTEM.md) once before your first change.
 crates/
   bj-core/       Cards, shoe, rules, hand evaluation, round state machine, events
   bj-strategy/   Strategy trait, chart loading, built-in strategies (chart, dealer_mimic, random, noisy, explore)
-  bj-sim/        Experiment runner: config, seeding, chunked simulation, rayon parallelism, Welford aggregation, manifest
+  bj-sim/        Experiment runner: config, seeding, chunked simulation, rayon parallelism, Welford aggregation, Excel accumulators, manifest
+  bj-io/         Parquet/CSV writers for per-hand/decision data, Excel summary workbook
   bj-cli/        `bjsim` binary (clap CLI)
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
@@ -60,7 +61,8 @@ Example: `feat(engine): add settlement logic [FR-ENGINE-005]`
 Constants: `UPPER_SNAKE_CASE`.
 
 **Dependency direction.** `bj-strategy → bj-core`. `bj-sim → bj-strategy`.
-Core has no upstream dependencies beyond std and the listed Cargo deps.
+`bj-io → bj-sim`. `bj-cli → bj-io`. Core has no upstream dependencies
+beyond std and the listed Cargo deps.
 
 **Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
 public API except on debug assertions for impossible states.

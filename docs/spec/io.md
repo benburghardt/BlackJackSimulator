@@ -1,14 +1,19 @@
 # I/O Specification
 
 **Domain code:** `IO`
-**Owns:** Parquet/CSV writers, per-round data output, replay command.
-**Related:** [SPEC.md](../../SPEC.md) §9, §13 M4
+**Owns:** Parquet/CSV writers, Excel summary workbook, per-round data output, replay command.
+**Related:** [SPEC.md](../../SPEC.md) §9, §13 M4–M5
 
 ## Context
 
 M4 adds per-hand and per-decision data output for analysis and ML training.
 Output is written per-chunk as partitioned files. A replay command regenerates
 any single round from the original seed.
+
+M5 adds an Excel summary workbook (`summary.xlsx`) with per-seat statistics,
+pairwise comparisons, situation EV grids, count-bucket analysis, and config
+dump. Accumulation uses streaming Welford aggregators merged across chunks,
+gated behind `excel_summary = true` for zero overhead when disabled.
 
 ## Functional requirements
 
@@ -32,7 +37,8 @@ remaining shoe composition, and final net labels.
 
 `OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
 (format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
-and future fields (`excel_summary`, `events_jsonl_rounds`) that are parsed but ignored.
+`excel_summary` (bool, default false), and `events_jsonl_rounds` (future, parsed
+but ignored).
 
 **Acceptance:** Invalid format strings produce clear errors; sample_every=0 rejected.
 
@@ -68,6 +74,54 @@ view/allowed state.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
 
+### FR-IO-008 — Excel summary workbook
+
+When `excel_summary = true` in `[output]`, `bj-io` produces `summary.xlsx` in the
+output directory with seven sheets (§9.4): Overview, Compare, EV_by_situation (per seat),
+Action_EV (explore seats only), Count_buckets, Sweep (stub for M8), Config.
+
+**Acceptance:** Workbook opens in Excel/LibreOffice with all sheets present and correct data.
+
+### FR-IO-009 — Overview sheet
+
+Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
+wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
+double/split frequency, insurance taken/won, book agreement rate.
+
+**Acceptance:** Overview numbers match manifest JSON.
+
+### FR-IO-010 — Compare sheet
+
+Pairwise return difference (A−B) for each seat pair, with CI. "Not significant" when
+CI contains zero.
+
+**Acceptance:** Two-seat experiment shows comparison row; significance matches CI bounds.
+
+### FR-IO-011 — EV_by_situation sheet
+
+Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
+conditional formatting centered on 0.
+
+**Acceptance:** Grid layout matches chart card; formatting visible in Excel.
+
+### FR-IO-012 — Action_EV sheet
+
+Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
+
+**Acceptance:** Only present when an explore seat exists; EV values are per-action.
+
+### FR-IO-013 — Count_buckets sheet
+
+Return by integer true-count bucket per strategy.
+
+**Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
+
+### FR-IO-014 — Config sheet
+
+Text dump of manifest JSON and resolved config TOML.
+
+**Acceptance:** Both full text bodies are present and readable.
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -78,21 +132,28 @@ compiles to a branch-free path.
 
 **Acceptance:** Performance matches M3 baseline when output is disabled.
 
+### NFR-IO-002 — Zero overhead when excel_summary is false
+
+All M5 accumulation (`ExcelAccumulator`, outcome counters) is gated behind
+`if excel_summary { ... }`. When false, no accumulators are created and the chunk
+loop runs the same code path as M4.
+
+**Acceptance:** Performance matches M4 baseline when excel is disabled.
+
 ## Crate architecture
 
 ```
 bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
 ```
 
-- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`
-- **bj-io**: Arrow schema, Parquet writer (zstd), CSV writer
-- **bj-cli**: Output directory setup, chunk writer callback, replay command
+- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`
+- **bj-io**: Arrow schema, Parquet writer (zstd), CSV writer, Excel summary writer
+- **bj-cli**: Output directory setup, chunk writer callback, Excel writing, replay command
 
 No circular dependencies. `run_experiment()` accepts a `ChunkWriterFn` callback
 so bj-sim doesn't depend on bj-io.
 
-## Out of scope (M4)
+## Out of scope (M5)
 
-- Excel summary — M5
-- `basic_computed` strategy — M6
-- Sweep experiments — M8
+- `basic_computed` agreement column in Overview — M6
+- Sweep sheet population — M8

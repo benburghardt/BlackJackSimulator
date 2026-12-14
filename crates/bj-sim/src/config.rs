@@ -64,9 +64,14 @@ pub struct OutputConfig {
 }
 
 impl OutputConfig {
-    /// Whether any per-round output is requested.
-    pub fn wants_output(&self) -> bool {
+    /// Whether any per-round output is requested (hands/decisions tables).
+    pub fn wants_row_output(&self) -> bool {
         !self.hands.is_none() || !self.decisions.is_none()
+    }
+
+    /// Whether any output at all is requested (rows or excel summary).
+    pub fn wants_output(&self) -> bool {
+        self.wants_row_output() || self.excel_summary
     }
 }
 

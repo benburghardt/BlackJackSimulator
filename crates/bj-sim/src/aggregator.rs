@@ -89,6 +89,27 @@ pub struct SeatAccumulator {
     pub total_rounds: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
+
+    // Outcome counters [FR-IO-009]
+    pub wins: u64,
+    pub losses: u64,
+    pub pushes: u64,
+    pub blackjacks: u64,
+    pub busts: u64,
+    pub surrenders: u64,
+    pub dealer_bj_losses: u64,
+
+    // Action frequency counters [FR-IO-009]
+    pub doubles: u64,
+    pub splits: u64,
+
+    // Insurance counters [FR-IO-009]
+    pub insurance_taken: u64,
+    pub insurance_won: u64,
+
+    // Book agreement counters [FR-IO-009]
+    pub book_agreements: u64,
+    pub book_comparisons: u64,
 }
 
 impl SeatAccumulator {
@@ -98,6 +119,19 @@ impl SeatAccumulator {
             total_rounds: 0,
             total_hands: 0,
             total_wagered: 0.0,
+            wins: 0,
+            losses: 0,
+            pushes: 0,
+            blackjacks: 0,
+            busts: 0,
+            surrenders: 0,
+            dealer_bj_losses: 0,
+            doubles: 0,
+            splits: 0,
+            insurance_taken: 0,
+            insurance_won: 0,
+            book_agreements: 0,
+            book_comparisons: 0,
         }
     }
 
@@ -107,6 +141,19 @@ impl SeatAccumulator {
         self.total_rounds += other.total_rounds;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;
+        self.wins += other.wins;
+        self.losses += other.losses;
+        self.pushes += other.pushes;
+        self.blackjacks += other.blackjacks;
+        self.busts += other.busts;
+        self.surrenders += other.surrenders;
+        self.dealer_bj_losses += other.dealer_bj_losses;
+        self.doubles += other.doubles;
+        self.splits += other.splits;
+        self.insurance_taken += other.insurance_taken;
+        self.insurance_won += other.insurance_won;
+        self.book_agreements += other.book_agreements;
+        self.book_comparisons += other.book_comparisons;
     }
 }
 

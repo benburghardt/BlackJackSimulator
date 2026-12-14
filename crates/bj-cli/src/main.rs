@@ -148,26 +148,33 @@ fn run_experiment(
         None
     };
 
+    // Ensure output directory exists when any output is needed.
+    if let Some(ref out_dir) = output_dir {
+        std::fs::create_dir_all(out_dir)
+            .with_context(|| format!("creating output dir: {}", out_dir.display()))?;
+    }
+
     type WriterArc = Arc<dyn Fn(u64, &[bj_sim::HandRow], &[bj_sim::DecisionRow]) -> Result<(), bj_sim::SimError> + Send + Sync>;
     let chunk_writer: Option<WriterArc> =
-        if let Some(ref out_dir) = output_dir {
-            // Create output directories.
-            let hands_format = config.output.hands;
-            let decisions_format = config.output.decisions;
+        if config.output.wants_row_output() {
+            if let Some(ref out_dir) = output_dir {
+                // Create output directories for rows.
+                let hands_format = config.output.hands;
+                let decisions_format = config.output.decisions;
 
-            if !hands_format.is_none() {
-                let hands_dir = out_dir.join("hands");
-                std::fs::create_dir_all(&hands_dir)
-                    .with_context(|| format!("creating hands dir: {}", hands_dir.display()))?;
-            }
-            if !decisions_format.is_none() {
-                let decisions_dir = out_dir.join("decisions");
-                std::fs::create_dir_all(&decisions_dir)
-                    .with_context(|| format!("creating decisions dir: {}", decisions_dir.display()))?;
-            }
+                if !hands_format.is_none() {
+                    let hands_dir = out_dir.join("hands");
+                    std::fs::create_dir_all(&hands_dir)
+                        .with_context(|| format!("creating hands dir: {}", hands_dir.display()))?;
+                }
+                if !decisions_format.is_none() {
+                    let decisions_dir = out_dir.join("decisions");
+                    std::fs::create_dir_all(&decisions_dir)
+                        .with_context(|| format!("creating decisions dir: {}", decisions_dir.display()))?;
+                }
 
-            let out_dir_clone = out_dir.clone();
-            Some(Arc::new(move |chunk_idx: u64, hand_rows: &[bj_sim::HandRow], decision_rows: &[bj_sim::DecisionRow]| {
+                let out_dir_clone = out_dir.clone();
+                Some(Arc::new(move |chunk_idx: u64, hand_rows: &[bj_sim::HandRow], decision_rows: &[bj_sim::DecisionRow]| {
                 // Write hands. [FR-IO-001]
                 if !hand_rows.is_empty() {
                     let hands_dir = out_dir_clone.join("hands");
@@ -199,6 +206,9 @@ fn run_experiment(
                 }
                 Ok(())
             }))
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -215,12 +225,29 @@ fn run_experiment(
     }
 
     let manifest =
-        bj_sim::Manifest::build(&config, &result, start, end, threads_used, config_toml_text);
+        bj_sim::Manifest::build(&config, &result, start, end, threads_used, config_toml_text.clone());
 
     if let Some(ref out_dir) = output_dir {
         let manifest_path = out_dir.join("manifest.json");
         std::fs::write(&manifest_path, manifest.to_json())
             .with_context(|| format!("writing manifest to {}", manifest_path.display()))?;
+
+        // Write Excel summary workbook. [FR-IO-008]
+        if config.output.excel_summary {
+            if let Some(ref ea) = result.excel_accumulators {
+                let xlsx_path = out_dir.join("summary.xlsx");
+                bj_io::excel_writer::write_summary(
+                    &xlsx_path,
+                    &manifest,
+                    &result.seat_accumulators,
+                    ea,
+                    &config_toml_text,
+                )
+                .with_context(|| format!("writing Excel summary to {}", xlsx_path.display()))?;
+                eprintln!("Excel summary written to {}", xlsx_path.display());
+            }
+        }
+
         eprintln!("Output written to {}", out_dir.display());
     }
 

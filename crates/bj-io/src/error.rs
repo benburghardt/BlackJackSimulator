@@ -13,6 +13,9 @@ pub enum IoError {
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
 
+    #[error("Xlsx error: {0}")]
+    Xlsx(#[from] rust_xlsxwriter::XlsxError),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

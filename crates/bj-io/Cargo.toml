@@ -9,6 +9,7 @@ bj-sim = { path = "../bj-sim" }
 arrow = { version = "54", default-features = false }
 parquet = { version = "54", default-features = false, features = ["arrow", "zstd"] }
 csv = "1"
+rust_xlsxwriter = "0.80"
 thiserror = "2"
 
 [dev-dependencies]

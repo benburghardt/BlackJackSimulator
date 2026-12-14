@@ -2,16 +2,22 @@ use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Decision, Rules, Step, Table};
+use bj_core::event::Outcome;
 use bj_strategy::{SeatRng, Strategy};
+use bj_strategy::chart::CompiledChart;
 
 use crate::aggregator::SeatAccumulator;
 use crate::collector::RoundCollector;
+use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col};
+use crate::rows::compute_start_class;
 use crate::seed::{derive_chunk_seed, splitmix64};
 
 /// Result of running a single chunk of rounds. [FR-RUN-004]
 #[derive(Debug, Clone)]
 pub struct ChunkResult {
     pub seat_accumulators: Vec<SeatAccumulator>,
+    /// Per-seat Excel accumulators, present when `excel_summary` was true. [FR-IO-008]
+    pub excel_accumulators: Option<Vec<ExcelAccumulator>>,
 }
 
 /// Run a single chunk of simulation rounds. [FR-RUN-004]
@@ -21,6 +27,7 @@ pub struct ChunkResult {
 ///
 /// When `collector` is `Some`, per-hand and per-decision data is recorded
 /// for rounds matching the `sample_every` gate. [FR-IO-004] [NFR-IO-001]
+#[allow(clippy::too_many_arguments)]
 pub fn run_chunk(
     rules: &Rules,
     strategies: &[Box<dyn Strategy>],
@@ -29,6 +36,8 @@ pub fn run_chunk(
     chunk_rounds: u64,
     mut collector: Option<&mut RoundCollector>,
     sample_every: u64,
+    mut excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
+    book_chart: Option<&CompiledChart>,
 ) -> ChunkResult {
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
@@ -64,12 +73,26 @@ pub fn run_chunk(
     // Reset per round.
     let mut decision_counters: Vec<Vec<u8>> = Vec::new();
 
+    // Track first-action per (seat, hand) for book agreement. [FR-IO-009]
+    // Only when excel accumulators are active.
+    let has_excel = excel_accumulators.is_some();
+    let das = rules.double_after_split;
+    let mut first_actions: Vec<Vec<Option<u8>>> = Vec::new(); // [seat][hand_idx]
+    let mut book_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
+
     for round_idx in 0..chunk_rounds {
         // Check if we need to reshuffle.
         if table.needs_shuffle() {
             table.shuffle_and_burn(&mut shoe_rng, &mut ());
             shoe_id += 1;
         }
+
+        // Capture TC at round start for count_buckets. [FR-IO-013]
+        let tc_at_start = if has_excel {
+            table.counter().true_count(table.shoe().cards_remaining())
+        } else {
+            0.0
+        };
 
         // Determine if we're collecting this round. [FR-IO-004]
         let collecting = collector.is_some() && (sample_every <= 1 || round_idx % sample_every == 0);
@@ -91,6 +114,14 @@ pub fn run_chunk(
         if collecting {
             decision_counters.clear();
             decision_counters.resize(num_seats, Vec::new());
+        }
+
+        // Reset per-round first-action tracking for excel.
+        if has_excel {
+            first_actions.clear();
+            first_actions.resize(num_seats, Vec::new());
+            book_first_actions.clear();
+            book_first_actions.resize(num_seats, Vec::new());
         }
 
         // Begin round.
@@ -121,10 +152,37 @@ pub fn run_chunk(
                         }
                     }
 
+                    // Track first action per hand for book agreement. [FR-IO-009]
+                    if has_excel {
+                        while first_actions[seat].len() <= hand_idx {
+                            first_actions[seat].push(None);
+                            book_first_actions[seat].push(None);
+                        }
+                        if first_actions[seat][hand_idx].is_none() {
+                            let action_code = crate::rows::action_to_u8(action);
+                            first_actions[seat][hand_idx] = Some(action_code);
+
+                            // Compute book action.
+                            if let Some(chart) = book_chart {
+                                let splitting_allowed = view.allowed.is_allowed(bj_core::action::Action::Split)
+                                    || (view.is_pair && view.num_cards == 2);
+                                let code = chart.lookup(&view, splitting_allowed);
+                                let book_action = code.resolve(view.allowed, das);
+                                book_first_actions[seat][hand_idx] =
+                                    Some(crate::rows::action_to_u8(book_action));
+                            }
+                        }
+                    }
+
                     step = table.apply(Decision::Play(action), &mut ());
                 }
                 Step::NeedInsurance { seat, view } => {
                     let take = strats[seat].insurance(&view, &mut seat_rngs[seat]);
+
+                    // Track insurance for excel accumulators. [FR-IO-009]
+                    if has_excel && take {
+                        accumulators[seat].insurance_taken += 1;
+                    }
 
                     if collecting {
                         if let Some(ref mut coll) = collector {
@@ -167,6 +225,9 @@ pub fn run_chunk(
                         }
                     }
 
+                    let dealer_up_value = result.dealer_cards[0].value();
+                    let tc_bucket = tc_at_start.round() as i16;
+
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         let acc = &mut accumulators[seat_idx];
@@ -178,6 +239,99 @@ pub fn run_chunk(
                             .iter()
                             .map(|h| h.bet)
                             .sum::<f64>();
+
+                        // Excel-gated accumulation. [FR-IO-008] [NFR-IO-002]
+                        if let Some(ref mut ea) = excel_accumulators {
+                            let d_col = dealer_up_col(dealer_up_value);
+
+                            // Insurance win tracking.
+                            if seat_result.insured && seat_result.insurance_net > 0.0 {
+                                acc.insurance_won += 1;
+                            }
+
+                            // Count bucket accumulation. [FR-IO-013]
+                            ea[seat_idx]
+                                .count_buckets
+                                .entry(tc_bucket)
+                                .or_insert_with(crate::aggregator::WelfordAccumulator::new)
+                                .push(seat_result.total_net);
+
+                            for (h, hand_result) in seat_result.hands.iter().enumerate() {
+                                // Outcome counters. [FR-IO-009]
+                                match hand_result.outcome {
+                                    Outcome::Win => acc.wins += 1,
+                                    Outcome::Loss => acc.losses += 1,
+                                    Outcome::Push => acc.pushes += 1,
+                                    Outcome::BlackjackWin => acc.blackjacks += 1,
+                                    Outcome::Bust => acc.busts += 1,
+                                    Outcome::Surrender => acc.surrenders += 1,
+                                    Outcome::DealerBlackjackLoss => acc.dealer_bj_losses += 1,
+                                }
+
+                                if hand_result.doubled {
+                                    acc.doubles += 1;
+                                }
+                                if hand_result.is_split_hand {
+                                    acc.splits += 1;
+                                }
+
+                                // Book agreement tracking. [FR-IO-009]
+                                if let Some(fa) = first_actions.get(seat_idx).and_then(|v| v.get(h)).copied().flatten() {
+                                    if let Some(ba) = book_first_actions.get(seat_idx).and_then(|v| v.get(h)).copied().flatten() {
+                                        acc.book_comparisons += 1;
+                                        if fa == ba {
+                                            acc.book_agreements += 1;
+                                        }
+                                    }
+                                }
+
+                                // Situation accumulation (start_class × dealer_up). [FR-IO-011]
+                                let p_cards: Vec<u8> = hand_result.cards.iter().map(|c| c.value()).collect();
+                                let p_card1 = p_cards.first().copied().unwrap_or(0);
+                                let p_card2 = if p_cards.len() >= 2 { p_cards[1] } else { 0 };
+
+                                let (sc_best, sc_soft, sc_pair) = if p_cards.len() >= 2 {
+                                    let ht: u8 = p_card1 + p_card2;
+                                    let sc_has_ace = p_card1 == 1 || p_card2 == 1;
+                                    let sc_best = if sc_has_ace && ht + 10 <= 21 { ht + 10 } else { ht };
+                                    let sc_soft = sc_has_ace && ht + 10 <= 21;
+                                    let sc_pair = p_card1 == p_card2;
+                                    (sc_best, sc_soft, sc_pair)
+                                } else {
+                                    (p_card1, false, false)
+                                };
+
+                                let start_class = compute_start_class(
+                                    p_card1,
+                                    p_card2,
+                                    sc_best,
+                                    sc_soft,
+                                    sc_pair,
+                                    hand_result.is_blackjack,
+                                    hand_result.is_split_hand,
+                                );
+
+                                if let Some(class_idx) = start_class_index(&start_class) {
+                                    ea[seat_idx].situation_net[class_idx][d_col]
+                                        .push(hand_result.net);
+
+                                    // Action_EV for explore seats. [FR-IO-012]
+                                    if let Some(ref mut aev) = ea[seat_idx].action_ev {
+                                        if let Some(fa) = first_actions
+                                            .get(seat_idx)
+                                            .and_then(|v| v.get(h))
+                                            .copied()
+                                            .flatten()
+                                        {
+                                            if (fa as usize) < crate::excel_aggregator::NUM_ACTIONS {
+                                                aev[class_idx][d_col][fa as usize]
+                                                    .push(hand_result.net);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -187,5 +341,6 @@ pub fn run_chunk(
 
     ChunkResult {
         seat_accumulators: accumulators,
+        excel_accumulators: None, // Accumulators are owned by the caller (runner)
     }
 }

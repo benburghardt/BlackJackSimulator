@@ -7,7 +7,7 @@
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events | [engine.md](engine.md) | `FR-ENGINE-009` |
 | `STRAT` | Strategy trait, chart loading, built-in strategies, EV calculator, oracles | [strat.md](strat.md) | `FR-STRAT-010` |
 | `RUN` | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md) | `FR-RUN-009` |
-| `IO` | Parquet/CSV writers, per-round data output, replay | [io.md](io.md) | `FR-IO-008` |
+| `IO` | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook | [io.md](io.md) | `FR-IO-015` |
 
 ## Status legend
 
@@ -59,7 +59,15 @@
 | `FR-IO-005` | Replay command regenerates any round from seed | active |
 | `FR-IO-006` | Chunk-level file output (part-NNN.parquet) | active |
 | `FR-IO-007` | book_action reference column from book_card chart | active |
+| `FR-IO-008` | Excel summary workbook writer with all §9.4 sheets | active |
+| `FR-IO-009` | Overview sheet with per-seat statistics and outcome rates | active |
+| `FR-IO-010` | Compare sheet with pairwise return differences and CIs | active |
+| `FR-IO-011` | EV_by_situation sheet with green–red conditional formatting | active |
+| `FR-IO-012` | Action_EV sheet for explore seats | active |
+| `FR-IO-013` | Count_buckets sheet with return by true-count bucket | active |
+| `FR-IO-014` | Config sheet with manifest and resolved config | active |
 | `NFR-IO-001` | Zero overhead when output is "none" | active |
+| `NFR-IO-002` | Zero overhead when excel_summary is false | active |
 
 ## Command map
 
