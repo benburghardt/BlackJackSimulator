@@ -9,10 +9,16 @@
   <body>
     <header class="controls">
       <label class="file">
-        Open experiment…
-        <input id="file" type="file" accept=".toml" />
+        Open…
+        <input id="file" type="file" accept=".toml,.json,.jsonl" />
       </label>
-      <span id="name" class="name">No experiment open</span>
+      <span id="name" class="name">Open an experiment (.toml), a run's manifest.json or an events.jsonl</span>
+      <form id="goto" class="goto">
+        <label>Chunk <input id="chunk" type="number" min="0" step="1" value="0" required /></label>
+        <label>Round <input id="to-round" type="number" min="0" step="1" value="0" required /></label>
+        <button id="go" disabled>Go to</button>
+      </form>
+      <button id="back" disabled>Step back</button>
       <button id="step" disabled>Step</button>
       <button id="play" disabled>Play</button>
       <label>

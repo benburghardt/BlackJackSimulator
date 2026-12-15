@@ -97,8 +97,8 @@ ci_95_lower, ci_95_upper, total_rounds, total_hands), software version.
 
 **Status:** active
 
-`bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR]`
-runs the experiment (every point, for a sweep) and prints the manifest — or,
+`bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR]
+[--events N]` runs the experiment (every point, for a sweep) and prints the manifest — or,
 for a sweep, the sweep index (`FR-RUN-011`) — to stdout and a per-seat summary
 to stderr. Overrides apply to every sweep point and are written into each
 point's stored config, so `replay` sees them.

@@ -12,6 +12,8 @@ pub mod collector;
 pub mod sweep;
 pub mod env;
 pub mod live;
+pub mod replay;
+pub mod event_log;
 
 pub use config::{ExperimentConfig, OutputConfig, OutputFormat};
 pub use error::SimError;
@@ -23,3 +25,5 @@ pub use excel_aggregator::ExcelAccumulator;
 pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
 pub use env::{AgentEnv, AgentObs, EnvStep};
 pub use live::{LiveEvent, LiveTable, TableView};
+pub use replay::{Frame, Player, RunReplay};
+pub use event_log::write_event_log;

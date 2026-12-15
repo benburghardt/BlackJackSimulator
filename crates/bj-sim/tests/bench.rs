@@ -1,5 +1,5 @@
 //! Throughput benchmark: ≥1M seat-rounds/sec per core. [NFR-RUN-001]
-//! Run with: cargo test --package bj-sim -- --ignored
+//! Run with: cargo test --release --package bj-sim -- --ignored
 
 use bj_sim::ExperimentConfig;
 

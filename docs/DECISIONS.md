@@ -109,3 +109,12 @@ panicked with small shoes.
 **Decision:** Reshuffle the discards into a new shoe and continue the round;
 open a fresh shoe if every card is on the table. Chosen by the owner.
 **ADR:** [0003-shoe-exhaustion-reshuffles-discards](decisions/0003-shoe-exhaustion-reshuffles-discards.md)
+
+## D-012 — Event log written after the run, not by an observer (§5.4)
+
+**Date:** 2026-12-14
+**Context:** §5.4 describes a `JsonlEventLog` observer; §15 has the visualizer
+replay `events.jsonl` or `bjsim replay` output.
+**Decision:** `events.jsonl` is regenerated from the config once the run is
+done, and the visualizer opens a run's manifest instead of `replay` output.
+**ADR:** [0007-replay-by-regeneration](decisions/0007-replay-by-regeneration.md)

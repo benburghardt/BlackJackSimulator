@@ -1,7 +1,7 @@
 # I/O Specification
 
 **Domain code:** `IO`
-**Owns:** Parquet/CSV writers, Excel summary workbook, per-round data output, replay command.
+**Owns:** Parquet/CSV writers, Excel summary workbook, per-round data output, event log, replay command.
 **Related:** [SPEC.md](../../SPEC.md) §9, §13 M4–M5
 
 ## Context
@@ -43,8 +43,8 @@ remaining shoe composition, and final net labels.
 
 `OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
 (format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
-`excel_summary` (bool, default false), and `events_jsonl_rounds` (future, parsed
-but ignored).
+`excel_summary` (bool, default false), and `events_jsonl_rounds` (default 0,
+`FR-IO-016`).
 
 **Acceptance:** Invalid format strings produce clear errors; sample_every=0 rejected.
 
@@ -66,9 +66,16 @@ extracts the stored config TOML (including any run overrides), recreates the
 Table/RNGs from seed derivation (using the manifest's `config_id` for a sweep
 point, whose `DIR` is its `point-NNN` directory),
 plays rounds 0..=R, and prints the target round's result as JSON. With `--events`,
-an `EventLog` captures all game events for the target round.
+all game events of the target round are printed too, including a shuffle just
+before it.
 
-**Acceptance:** Replayed round result is deterministic (matches original run).
+**Constraints:**
+- A chunk or round outside the run is rejected, naming the last valid index.
+
+**Acceptance:** A replayed round has the result the original run recorded, for
+every strategy, oracles included.
+
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
 
 ### FR-IO-006 — Chunk-level file output (part-NNN.parquet)
 
@@ -168,6 +175,28 @@ column matches the sweep values.
 
 **Decision:** [D-009](../DECISIONS.md)
 
+### FR-IO-016 — Event log: the first N rounds' events as events.jsonl
+
+**Status:** active
+
+With `events_jsonl_rounds = N` in `[output]`, or `bjsim run --events N`, a run
+writes every event of its first N rounds (all of them if it has fewer) to
+`events.jsonl` beside its manifest. A sweep writes one per point. Meant for
+small N: a round takes a few kilobytes.
+
+**Constraints:**
+- The file can be replayed without the run that wrote it: its first line holds
+  a format version, the rules and each seat's strategy; every other line is one
+  event with its chunk and round.
+- Asking for events alone is enough to create the output directory.
+- The simulation loop does no extra work for it.
+
+**Acceptance:** Reading a log back gives the events the run's rounds emit, in
+order.
+
+**Depends on:** `FR-ENGINE-006`, `FR-IO-005`
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -197,10 +226,10 @@ bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
                                                ←  bj-py
 ```
 
-- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`
+- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
 - **bj-io**: Arrow schema, Parquet writer (zstd), CSV writer, Excel summary writer
 - **bj-io** `run`: output directory setup, chunk writer callback, manifests, sweep layout, Excel writing — shared by the CLI and Python
-- **bj-cli**: argument parsing, printing, replay command
+- **bj-cli**: argument parsing, printing
 
 No circular dependencies. `run_experiment()` accepts a `ChunkWriterFn` callback
 so bj-sim doesn't depend on bj-io.

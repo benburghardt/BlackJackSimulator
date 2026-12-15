@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::ExperimentConfig;
+use crate::error::SimError;
 use crate::runner::ExperimentResult;
 
 /// Experiment manifest for JSON output. [FR-RUN-007]
@@ -121,6 +122,20 @@ impl Manifest {
     /// Parse a manifest from JSON text. [FR-IO-005]
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(text)
+    }
+
+    /// The config that regenerates this run's rounds. The stored TOML already
+    /// carries any overrides; `config_id` selects the sweep point's random
+    /// stream. [FR-IO-005] [FR-RUN-010]
+    pub fn config(&self) -> Result<ExperimentConfig, SimError> {
+        if self.config_toml.is_empty() {
+            return Err(SimError::Config(
+                "the manifest stores no config, so its rounds cannot be replayed".into(),
+            ));
+        }
+        let mut config = ExperimentConfig::from_toml(&self.config_toml)?;
+        config.config_id = self.experiment.config_id;
+        Ok(config)
     }
 
     /// Serialize to pretty JSON.

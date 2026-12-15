@@ -8,8 +8,8 @@
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-010` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-017`  |
 | `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-015`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook        | [io.md](io.md)         | `FR-IO-016`     |
-| `VIZ`    | Phase 2 desktop visualizer: live table stepping and drawing                       | [viz.md](viz.md)       | `FR-VIZ-006`     |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-017`     |
+| `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-008`     |
 
 ## Status legend
 
@@ -85,6 +85,7 @@
 | `FR-IO-013`      | Count_buckets sheet with return by true-count bucket                               | active |
 | `FR-IO-014`      | Config sheet with manifest and resolved config                                     | active |
 | `FR-IO-015`        | Sweep sheet: one row per sweep point and seat | active |
+| `FR-IO-016`        | Event log: the first N rounds' events as events.jsonl | active |
 | `NFR-IO-001`     | Zero overhead when output is "none"                                                | active |
 | `NFR-IO-002`     | Zero overhead when excel_summary is false                                          | active |
 | `FR-VIZ-001`       | Visualizer plays a live table from an experiment config | active |
@@ -92,14 +93,16 @@
 | `FR-VIZ-003`       | Play runs steps continuously at an adjustable speed | active |
 | `FR-VIZ-004`       | Table view is drawn from the event stream alone | active |
 | `FR-VIZ-005`       | View shows the Hi-Lo running count, true count and cards remaining | active |
+| `FR-VIZ-006`       | Viewer steps back one event and jumps to any round | active |
+| `FR-VIZ-007`       | Viewer replays a finished run or an event log | active |
 | `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
 
 ## Command map
 
 | Command                                         | Purpose                               | Requirements     |
 | ----------------------------------------------- | ------------------------------------- | ---------------- |
-| `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011` |
-| `bjsim replay --run DIR --chunk K --round R`  | Replay a specific round               | `FR-RUN-*`     |
+| `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011`, `FR-IO-016` |
+| `bjsim replay --run DIR --chunk K --round R`  | Replay a specific round               | `FR-IO-005`    |
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
@@ -107,4 +110,4 @@
 | `bjsim bench`                                 | Benchmark rounds per second           | `NFR-ENGINE-*` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
-| `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: step, play and pause a live table | `FR-VIZ-001`..`005` |
+| `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`007` |

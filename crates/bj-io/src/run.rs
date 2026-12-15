@@ -2,6 +2,7 @@
 //! and write rows, manifests and the summary workbook. Shared by the `bjsim`
 //! CLI and the Python bindings. [FR-RUN-008] [FR-RUN-011]
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use bj_sim::aggregator::SeatAccumulator;
@@ -147,6 +148,12 @@ pub fn run_experiment_text(
 
         if let Some(d) = &point_dir {
             std::fs::write(d.join("manifest.json"), manifest.to_json())?;
+            if config.output.events_jsonl_rounds > 0 {
+                // [FR-IO-016]
+                let mut file = std::io::BufWriter::new(std::fs::File::create(d.join("events.jsonl"))?);
+                bj_sim::write_event_log(&config, config.output.events_jsonl_rounds, &mut file)?;
+                file.flush()?;
+            }
             if !expansion.is_sweep && wants_excel {
                 if let Some(ea) = &result.excel_accumulators {
                     excel_writer::write_summary(
@@ -333,6 +340,31 @@ excel_summary = true
         let idx: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(tmp.path().join("sweep.json")).unwrap()).unwrap();
         assert_eq!(idx["points"].as_array().unwrap().len(), 4);
+    }
+
+    // [FR-IO-016] Each sweep point logs its own table, and asking for events alone writes output.
+    #[test]
+    fn events_override_writes_a_playable_log_per_point() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = sweep_text(tmp.path()).replace("hands = \"parquet\"", "").replace("excel_summary = true", "");
+        let overrides = RunOverrides { events_jsonl_rounds: Some(600), ..Default::default() };
+        let out = run_experiment_text(&text, &overrides, &mut |_, _, _| {}).unwrap();
+        let mut logs = Vec::new();
+        for p in &out.points {
+            let dir = p.output_dir.as_ref().unwrap();
+            let log = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+            let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+            let mut from_log = bj_sim::Player::open("events.jsonl", &log).unwrap();
+            let mut from_run = bj_sim::Player::open("manifest.json", &manifest).unwrap();
+            from_log.goto(1, 99).unwrap();
+            from_run.goto(1, 99).unwrap();
+            assert!(from_log.goto(1, 100).is_err());
+            let view = |p: &bj_sim::Player| serde_json::to_string(&p.frame().view).unwrap();
+            assert_eq!(view(&from_log), view(&from_run));
+            logs.push(log);
+        }
+        assert_eq!(logs.len(), 4);
+        assert_ne!(logs[0], logs[1]);
     }
 
     // [FR-RUN-010]

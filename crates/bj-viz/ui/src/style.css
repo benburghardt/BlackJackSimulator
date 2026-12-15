@@ -7,12 +7,14 @@
 body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
 
 .controls {
-  display: flex; gap: 12px; align-items: center;
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
   padding: 10px 16px; background: #082615;
 }
 .controls .name { flex: 1; opacity: 0.8; }
 .file input { display: none; }
-.file, button, select {
+.goto { display: flex; gap: 8px; align-items: center; }
+.goto input { width: 72px; cursor: text; }
+.file, button, select, .goto input {
   font: inherit; color: inherit; background: #1d5c38;
   border: 1px solid #3a8a5c; border-radius: 6px; padding: 4px 10px; cursor: pointer;
 }
@@ -44,7 +46,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .card.back { background: repeating-linear-gradient(45deg, #2a4d8f, #2a4d8f 4px, #1d3a6e 4px, #1d3a6e 8px); }
 
 .total { font-variant-numeric: tabular-nums; opacity: 0.85; }
-.actions, .side { font-size: 13px; opacity: 0.75; }
+.actions, .side, .strategy { font-size: 13px; opacity: 0.75; }
 .outcome { font-weight: 600; }
 .outcome.win { color: #8fe3a8; }
 .outcome.loss { color: #ff9c8f; }

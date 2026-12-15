@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M9 complete (Phase 2 visualizer: live table with step, play/pause, speed and the Hi-Lo count).
+**Status:** M10 complete (Phase 2 visualizer: live tables, and replay of finished runs and event logs).
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -31,7 +31,7 @@ cargo build --release
 
 ```bash
 cargo test --workspace --exclude bj-viz                # all unit + scenario + property tests
-cargo test --workspace --exclude bj-viz -- --ignored   # allocation test
+cargo test --release --workspace --exclude bj-viz -- --ignored   # allocation, throughput and slow cross-check tests
 cargo clippy --workspace --exclude bj-viz              # lint
 ```
 
@@ -107,9 +107,17 @@ For a sweep, point `--run` at the point's directory (`my_sweep/point-003`).
 cargo run --bin bjsim -- replay --run my_run --chunk 0 --round 5 --events
 ```
 
+To keep the first rounds' events in a file the visualizer can open:
+
+```bash
+cargo run --release --bin bjsim -- run experiments/example.toml --out my_run --events 1000   # my_run/events.jsonl
+```
+
 ### Visualizer
 
-Opens an experiment file and plays its table one event at a time.
+Plays a table one event at a time, forwards or backwards, or jumps to a round
+by chunk and round number. It opens an experiment (`.toml`), a finished run
+(its `manifest.json`) or an event log (`events.jsonl`).
 
 ```bash
 npm --prefix crates/bj-viz/ui install    # once

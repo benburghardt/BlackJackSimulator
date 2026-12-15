@@ -1,23 +1,26 @@
 # Viz Specification
 
 **Domain code:** `VIZ`
-**Owns:** The Phase 2 desktop visualizer: driving a live table and drawing it.
-**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md)
+**Owns:** The Phase 2 desktop visualizer: playing live tables, finished runs and event logs, and drawing them.
+**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md) · [ADR-0007](../decisions/0007-replay-by-regeneration.md)
 
 ## Context
 
 The visualizer is a Tauri desktop app that links the engine directly and
 drives `Table` through the same state machine the simulator uses
 (`FR-ENGINE-004`), so what it shows is what the simulator computes. M9 covers
-live stepping only; replaying event logs and strategy overlays are later
-milestones (see Out of scope).
+live stepping; M10 adds replaying finished runs and event logs, and moving
+backwards or straight to a round. Strategy overlays are a later milestone (see
+Out of scope).
 
 ## Vocabulary
 
 | Term | Means |
 |---|---|
 | Step | Advancing the display by exactly one `GameEvent` |
-| Live table | A table being played now from an experiment config, as opposed to a replayed log |
+| Live table | A table being played now from an experiment config, as opposed to a recording |
+| Recording | A finished run (its `manifest.json`) or an event log (`events.jsonl`): rounds that end |
+| Address | A round's chunk and its index in that chunk, both from 0: `chunk_id` and `round_in_chunk` in the output tables |
 
 ---
 
@@ -34,7 +37,8 @@ engine and strategy code the simulator uses.
 - Rounds are reproducible: the table is seeded the way chunk 0 of a run with
   the file's seed is, so round R matches `bjsim replay --chunk 0 --round R`
   for every R below the run's chunk size.
-- An invalid file is reported in the app, not by a crash.
+- An invalid file is reported in the app, not by a crash. That includes a
+  table the simulator would refuse to run (`FR-STRAT-016`).
 - A file with a `[sweep]` section is rejected with a message saying a sweep
   describes many tables and the viewer shows one. (A sweep has no single set
   of rules to draw; showing one of its points can come later.)
@@ -76,13 +80,13 @@ manually works from a paused state.
 **Status:** active
 **Behavior:** The view shows the dealer's cards, each seat's hands (split
 hands separately), each hand's total, the decisions taken, and each hand's
-outcome and net once settled. The dealer's hole card is face down until it is
-revealed.
+outcome and net once settled. Each seat is labelled with its strategy. The
+dealer's hole card is face down until it is revealed.
 
 **Constraints:**
 - The view's state is rebuilt only from `GameEvent`s, never by reading engine
-  internals, so a replayed event log can later be drawn by the same code
-  (SPEC §15).
+  internals, so an event log is drawn by the same code as a live table
+  (`FR-VIZ-007`).
 
 **Acceptance:**
 - Rebuilding state from a round's events gives the same hands, totals and
@@ -113,6 +117,53 @@ table would know them.
 
 ---
 
+### FR-VIZ-006 — Viewer steps back one event and jumps to any round
+
+**Status:** active
+**Behavior:** Step back undoes the last event, across round and chunk
+boundaries, until the start. Go to shows a round, given its address, from its
+first card. Both work on live tables and recordings, and play continues from
+wherever they land.
+
+**Constraints:**
+- The view after moving back or jumping, count and cards remaining included, is
+  the one that stepping forward to the same position shows.
+- Rounds are shown by the same address they are jumped to by, so a row in the
+  `hands` or `decisions` table can be looked up as it is written.
+- A round that does not exist is reported and the position is kept. On a live
+  table, go to reaches chunk 0 up to the run's chunk size; rounds past that are
+  in no run (`FR-VIZ-001`).
+
+**Depends on:** `FR-VIZ-002`, `FR-VIZ-004`
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+
+---
+
+### FR-VIZ-007 — Viewer replays a finished run or an event log
+
+**Status:** active
+**Behavior:** Opening a run's `manifest.json` plays that run's rounds, chunk by
+chunk, as they were simulated. Opening an `events.jsonl` (`FR-IO-016`) plays
+the rounds in it. Both stop at their last event and say so.
+
+**Constraints:**
+- A sweep is replayed one point at a time, from the manifest in the point's
+  directory.
+- Each chunk is a fresh table, so the view starts empty at a chunk's first
+  event, and shuffles are counted from there.
+- A damaged or unsupported file is reported on opening, with the line at fault
+  for a log, and whatever was open stays open.
+
+**Acceptance:**
+- A run's event log and its manifest show the same view after every event.
+- Every round replayed from a run, oracle seats included, has the nets its
+  `hands` rows recorded.
+
+**Depends on:** `FR-IO-005`, `FR-IO-016`, `FR-VIZ-004`
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+
+---
+
 ## Non-functional requirements
 
 ### NFR-VIZ-001 — The simulator builds and tests without Tauri
@@ -127,8 +178,6 @@ compile Tauri or need a webview runtime.
 
 ## Out of scope
 
-- Writing `events.jsonl` (`events_jsonl_rounds`) and replaying logs or
-  `bjsim replay` output: a later Phase 2 milestone
 - Per-seat strategy overlays highlighting the chart cell used: a later Phase 2
   milestone
 - Bets other than 1 unit, and bankroll display: Phase 3

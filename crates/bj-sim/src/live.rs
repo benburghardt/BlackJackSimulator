@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use bj_core::rules::HoleCardRule;
 use bj_core::card::NUM_RANKS;
@@ -21,13 +21,14 @@ use bj_strategy::{SeatRng, Strategy};
 use crate::chunk::wire_privileges;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
-use crate::resolve::resolve_strategy;
+use crate::resolve::resolve_seats;
 use crate::seed::{derive_chunk_seed, derive_point_seed, splitmix64};
 
-/// One event handed out by `LiveTable::next_event`.
-#[derive(Debug, Clone, Serialize)]
+/// One event and the round it belongs to. Also one line of an event log.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveEvent {
-    /// Index of the round the event belongs to, from 0. A shuffle between
+    pub chunk: u64,
+    /// Index of the round within its chunk, from 0. A shuffle between
     /// rounds belongs to the round that follows it.
     pub round: u64,
     pub event: GameEvent,
@@ -43,7 +44,9 @@ impl Observer for QueueObserver<'_> {
 }
 
 /// A table played by its configured strategies, one event at a time. [FR-VIZ-001]
+#[derive(Clone)]
 pub struct LiveTable {
+    chunk: u64,
     table: Table,
     shoe_rng: Xoshiro256PlusPlus,
     seat_rngs: Vec<SeatRng>,
@@ -57,30 +60,26 @@ pub struct LiveTable {
     last_result: Option<RoundResult>,
 }
 
-impl LiveTable {
-    /// Build from experiment TOML. A file with a `[sweep]` is rejected. [FR-VIZ-001]
-    pub fn from_toml(text: &str) -> Result<Self, SimError> {
-        let raw: toml::Value = toml::from_str(text)?;
-        if raw.get("sweep").is_some() {
-            return Err(SimError::Config(
-                "this file has a [sweep] section, so it describes many tables with different \
-                 rules; the viewer shows one table, so open a file without [sweep]"
-                    .into(),
-            ));
-        }
-        Self::new(&ExperimentConfig::from_toml(text)?)
+/// Parse experiment TOML for one table. A file with a `[sweep]` is rejected. [FR-VIZ-001]
+pub(crate) fn parse_single_table(text: &str) -> Result<ExperimentConfig, SimError> {
+    let raw: toml::Value = toml::from_str(text)?;
+    if raw.get("sweep").is_some() {
+        return Err(SimError::Config(
+            "this file has a [sweep] section, so it describes many tables with different \
+             rules; the viewer shows one table, so open a file without [sweep]"
+                .into(),
+        ));
     }
+    ExperimentConfig::from_toml(text)
+}
 
-    /// Seeded as chunk 0 of a run of `config`, so round R is the round
-    /// `bjsim replay --chunk 0 --round R` regenerates. [FR-VIZ-001]
-    pub fn new(config: &ExperimentConfig) -> Result<Self, SimError> {
-        let strats = config
-            .seats
-            .iter()
-            .map(|seat| resolve_strategy(seat, &config.rules))
-            .collect::<Result<Vec<_>, _>>()?;
+impl LiveTable {
+    /// Seeded as the given chunk of a run of `config`, so round R is the
+    /// round that chunk recorded. [FR-VIZ-001]
+    pub fn at_chunk(config: &ExperimentConfig, chunk: u64) -> Result<Self, SimError> {
+        let strats = resolve_seats(config)?;
 
-        let seed = derive_chunk_seed(derive_point_seed(config.seed, config.config_id), 0);
+        let seed = derive_chunk_seed(derive_point_seed(config.seed, config.config_id), chunk);
         let seat_rngs = (0..strats.len())
             .map(|i| Xoshiro256PlusPlus::seed_from_u64(splitmix64(seed.wrapping_add(i as u64 + 1))))
             .collect();
@@ -91,6 +90,7 @@ impl LiveTable {
         table.shuffle_and_burn(&mut shoe_rng, &mut QueueObserver(&mut queue));
 
         Ok(LiveTable {
+            chunk,
             table,
             shoe_rng,
             seat_rngs,
@@ -103,12 +103,13 @@ impl LiveTable {
         })
     }
 
-    pub fn num_seats(&self) -> usize {
-        self.strats.len()
+    pub fn chunk(&self) -> u64 {
+        self.chunk
     }
 
-    pub fn rules(&self) -> &Rules {
-        self.table.rules()
+    /// Index of the round the next event belongs to.
+    pub fn round(&self) -> u64 {
+        self.round
     }
 
     /// The result of the last round whose `RoundEnd` has been handed out.
@@ -122,7 +123,7 @@ impl LiveTable {
             self.advance();
         }
         let event = self.queue.pop_front().expect("queue is not empty");
-        let live = LiveEvent { round: self.round, event };
+        let live = LiveEvent { chunk: self.chunk, round: self.round, event };
         if matches!(live.event, GameEvent::RoundEnd) {
             self.last_result = self.pending_result.take();
             self.round += 1;
@@ -264,7 +265,10 @@ impl TableView {
         }
     }
 
-    pub fn apply(&mut self, event: &GameEvent) {
+    /// Fails, leaving the view unchanged, only on an event the engine would
+    /// not emit here, which a damaged event log can hold.
+    pub fn apply(&mut self, event: &GameEvent) -> Result<(), SimError> {
+        self.check(event)?;
         if self.round_over && matches!(event, GameEvent::Deal { .. }) {
             self.start_round();
         }
@@ -306,15 +310,11 @@ impl TableView {
                     self.pending_split = Some((s, h));
                 }
             }
-            GameEvent::Split { seat } => {
+            GameEvent::Split { .. } => {
                 // `Split` carries no hand index; the split decision just before it does.
-                let (s, h) = self
-                    .pending_split
-                    .take()
-                    .filter(|&(s, _)| s == seat as usize)
-                    .expect("Split follows a split decision for the same seat");
+                let (s, h) = self.pending_split.take().expect("checked: a split decision came first");
                 let split = &mut self.seats[s].hands[h];
-                let moved = split.cards.pop().expect("a split hand has two cards");
+                let moved = split.cards.pop().expect("checked: the split hand has cards");
                 split.recompute();
                 let mut new_hand = HandView::default();
                 new_hand.push(moved);
@@ -334,6 +334,42 @@ impl TableView {
         }
         self.running_count = self.counter.running_count();
         self.true_count = self.counter.true_count(self.cards_remaining);
+        Ok(())
+    }
+
+    /// Reject events that name a seat, card or split that cannot be drawn.
+    fn check(&self, event: &GameEvent) -> Result<(), SimError> {
+        let bad = |why: String| Err(SimError::Config(why));
+        if let GameEvent::Deal { to: DealTarget::Seat(seat) | DealTarget::SeatHand { seat, .. }, .. }
+        | GameEvent::InsuranceOffered { seat }
+        | GameEvent::InsuranceTaken { seat, .. }
+        | GameEvent::EvenMoneyOffered { seat }
+        | GameEvent::EvenMoneyTaken { seat, .. }
+        | GameEvent::PlayerDecision { seat, .. }
+        | GameEvent::Split { seat }
+        | GameEvent::Settle { seat, .. } = *event
+        {
+            if seat as usize >= self.seats.len() {
+                return bad(format!("no seat {seat} at a table of {}", self.seats.len()));
+            }
+        }
+        if let GameEvent::Deal { card, .. }
+        | GameEvent::HoleCardRevealed { card }
+        | GameEvent::DealerDraw { card } = *event
+        {
+            if card.rank() as usize >= NUM_RANKS {
+                return bad(format!("{} is not a card rank", card.rank()));
+            }
+        }
+        if let GameEvent::Split { seat } = *event {
+            let splittable = self
+                .pending_split
+                .is_some_and(|(s, h)| s == seat as usize && !self.seats[s].hands[h].cards.is_empty());
+            if !splittable {
+                return bad(format!("split at seat {seat} without a split decision on a hand"));
+            }
+        }
+        Ok(())
     }
 
     /// A shuffle between rounds opens a full shoe. One mid-round refills the
@@ -357,7 +393,7 @@ impl TableView {
             self.counter.observe(c);
         }
         let on_table = visible.len() + self.hole_hidden as usize;
-        self.cards_remaining = self.total_cards - on_table;
+        self.cards_remaining = self.total_cards.saturating_sub(on_table);
     }
 
     fn start_round(&mut self) {
@@ -437,13 +473,17 @@ mod tests {
         strategy = "random"
     "#;
 
+    fn live_table(text: &str) -> Result<LiveTable, SimError> {
+        LiveTable::at_chunk(&parse_single_table(text)?, 0)
+    }
+
     /// Play `rounds` rounds, calling `on_round` with the view and the engine's result.
     fn play(text: &str, rounds: u64, mut on_round: impl FnMut(&TableView, &RoundResult)) {
-        let mut live = LiveTable::from_toml(text).unwrap();
-        let mut view = TableView::new(live.num_seats(), live.rules());
+        let mut live = live_table(text).unwrap();
+        let mut view = TableView::new(live.strats.len(), live.table.rules());
         while live.round < rounds {
             let e = live.next_event();
-            view.apply(&e.event);
+            view.apply(&e.event).unwrap();
             // Between rounds the view still shows the finished round.
             if !view.round_over || matches!(e.event, GameEvent::RoundEnd) {
                 assert_eq!(view.round, e.round);
@@ -457,8 +497,8 @@ mod tests {
     #[test]
     fn live_table_is_deterministic() {
         // [FR-VIZ-001]
-        let mut a = LiveTable::from_toml(MIXED).unwrap();
-        let mut b = LiveTable::from_toml(MIXED).unwrap();
+        let mut a = live_table(MIXED).unwrap();
+        let mut b = live_table(MIXED).unwrap();
         for _ in 0..5000 {
             let (x, y) = (a.next_event(), b.next_event());
             assert_eq!(x.round, y.round);
@@ -470,11 +510,7 @@ mod tests {
     fn live_table_rounds_match_chunk_zero() {
         // [FR-VIZ-001] The same rounds as chunk 0 of a run (what `replay` regenerates).
         let config = ExperimentConfig::from_toml(MIXED).unwrap();
-        let strategies: Vec<_> = config
-            .seats
-            .iter()
-            .map(|s| resolve_strategy(s, &config.rules).unwrap())
-            .collect();
+        let strategies = resolve_seats(&config).unwrap();
         let chunk = run_chunk(&config.rules, &strategies, config.seed, 0, 2000, None, 1, None, None);
 
         let mut nets = vec![crate::aggregator::WelfordAccumulator::new(); config.seats.len()];
@@ -493,16 +529,16 @@ mod tests {
     #[test]
     fn live_table_reports_invalid_config() {
         // [FR-VIZ-001]
-        assert!(LiveTable::from_toml("not toml [").is_err());
+        assert!(live_table("not toml [").is_err());
         let sweep = format!("{MIXED}\n[sweep]\n\"rules.decks\" = [1, 2]\n");
-        let err = LiveTable::from_toml(&sweep).err().unwrap().to_string();
+        let err = live_table(&sweep).err().unwrap().to_string();
         assert!(err.contains("[sweep]") && err.contains("one table"), "{err}");
     }
 
     #[test]
     fn step_yields_engine_events_in_order() {
         // [FR-VIZ-002] Each round's events run from its deal to exactly one RoundEnd.
-        let mut live = LiveTable::from_toml(MIXED).unwrap();
+        let mut live = live_table(MIXED).unwrap();
         let mut round_ends = 0;
         let mut first_of_round = true;
         for _ in 0..20_000 {
@@ -590,15 +626,15 @@ mod tests {
                 strategy = "random"
                 "#
             );
-            let mut live = LiveTable::from_toml(&text).unwrap();
-            let mut view = TableView::new(live.num_seats(), live.rules());
+            let mut live = live_table(&text).unwrap();
+            let mut view = TableView::new(live.strats.len(), live.table.rules());
             let (mut checks, mut refills) = (0, 0);
             while live.round < 3000 {
                 let e = live.next_event();
                 if matches!(e.event, GameEvent::Shuffle) && !view.round_over {
                     refills += 1;
                 }
-                view.apply(&e.event);
+                view.apply(&e.event).unwrap();
                 // The engine is ahead of the view until its queued events are applied.
                 if live.queue.is_empty() {
                     let counter = live.table.counter();
@@ -617,11 +653,11 @@ mod tests {
     #[test]
     fn table_view_hides_hole_card_until_revealed() {
         // [FR-VIZ-004]
-        let mut live = LiveTable::from_toml(MIXED).unwrap();
-        let mut view = TableView::new(live.num_seats(), live.rules());
+        let mut live = live_table(MIXED).unwrap();
+        let mut view = TableView::new(live.strats.len(), live.table.rules());
         loop {
             let e = live.next_event();
-            view.apply(&e.event);
+            view.apply(&e.event).unwrap();
             if let GameEvent::Deal { to: DealTarget::DealerHole, .. } = e.event {
                 assert!(view.hole_hidden);
                 assert_eq!(view.dealer.len(), 1);

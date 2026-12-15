@@ -18,6 +18,8 @@ pub struct RunOverrides {
     pub seed: Option<u64>,
     pub threads: Option<usize>,
     pub out_dir: Option<String>,
+    /// Rounds to write to `events.jsonl` (`FR-IO-016`).
+    pub events_jsonl_rounds: Option<u64>,
 }
 
 /// One point of a sweep (or the single point of a run without one).
@@ -173,12 +175,19 @@ fn apply_overrides(root: &mut toml::Value, o: &RunOverrides) -> Result<(), SimEr
             exp.insert("threads".into(), to_int("threads", t as u64)?);
         }
     }
+    let mut output = toml::Table::new();
     if let Some(dir) = &o.out_dir {
-        let output = table
+        output.insert("dir".into(), toml::Value::String(dir.clone()));
+    }
+    if let Some(n) = o.events_jsonl_rounds {
+        output.insert("events_jsonl_rounds".into(), to_int("events", n)?);
+    }
+    if !output.is_empty() {
+        let section = table
             .entry("output")
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        if let Some(out) = output.as_table_mut() {
-            out.insert("dir".into(), toml::Value::String(dir.clone()));
+        if let Some(out) = section.as_table_mut() {
+            out.extend(output);
         }
     }
     Ok(())
@@ -360,7 +369,13 @@ error_rate = 0.0
 
     #[test]
     fn overrides_land_in_point_toml() {
-        let o = RunOverrides { rounds: Some(55), seed: Some(99), threads: Some(3), out_dir: Some("x/y".into()) };
+        let o = RunOverrides {
+            rounds: Some(55),
+            seed: Some(99),
+            threads: Some(3),
+            out_dir: Some("x/y".into()),
+            ..Default::default()
+        };
         let e = expand_sweep(BASE, &o).unwrap();
         let c = ExperimentConfig::from_toml(&e.points[0].config_toml).unwrap();
         assert_eq!((c.rounds, c.seed, c.threads), (55, 99, 3));

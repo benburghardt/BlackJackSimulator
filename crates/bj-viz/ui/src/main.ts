@@ -1,6 +1,6 @@
 // Draws the `TableView` that `bj_sim::live` rebuilds from game events.
 // All table state comes from Rust; this file only renders it and drives the
-// step/play controls. [FR-VIZ-003] [FR-VIZ-004] [FR-VIZ-005]
+// step/play/jump controls. [FR-VIZ-003] [FR-VIZ-004] [FR-VIZ-005]
 
 import { invoke } from "@tauri-apps/api/core";
 
@@ -31,7 +31,7 @@ type GameEvent =
   | { DealerDraw: { card: Card } }
   | { Settle: { seat: number; hand_idx: number; outcome: Outcome; net: number } };
 
-interface LiveEvent { round: number; event: GameEvent }
+interface LiveEvent { chunk: number; round: number; event: GameEvent }
 interface HandView {
   cards: Card[]; total: number; soft: boolean; actions: Action[];
   outcome: Outcome | null; net: number | null;
@@ -45,7 +45,9 @@ interface TableView {
   seats: SeatView[]; round_over: boolean; shuffles: number;
   running_count: number; true_count: number; cards_remaining: number;
 }
-interface StepOut { events: LiveEvent[]; view: TableView }
+interface Frame { chunk: number; view: TableView; at_start: boolean; at_end: boolean }
+interface Opened { seats: string[]; frame: Frame }
+interface Moved { events: LiveEvent[]; frame: Frame }
 
 // ---- Formatting ----
 
@@ -112,10 +114,16 @@ function totalText(total: number, soft: boolean, cards: number): string {
 }
 
 let view: TableView | null = null;
+let frame: Frame | null = null;
+let seatNames: string[] = [];
 
-function render(v: TableView) {
+function render(f: Frame) {
+  frame = f;
+  const v = (view = f.view);
+  // Numbered from 0, like `chunk_id` and `round_in_chunk` in the output tables.
   $("round").textContent =
-    `Round ${v.round + 1}${v.round_over ? " (over)" : ""} · shuffles ${v.shuffles}`;
+    `Chunk ${f.chunk} · Round ${v.round}${v.round_over ? " (over)" : ""} · shuffles ${v.shuffles}` +
+    (f.at_end ? " · end of recording" : "");
   $("shoe").textContent =
     `Running count ${signed(v.running_count)} · True count ${signed(Number(v.true_count.toFixed(1)))}` +
     ` · ${v.cards_remaining} cards left`;
@@ -134,6 +142,7 @@ function render(v: TableView) {
   v.seats.forEach((seat, s) => {
     const box = el("div", "seat", "");
     box.append(el("div", "label", `Seat ${s + 1}`));
+    box.append(el("div", "strategy", seatNames[s] ?? ""));
     for (const hand of seat.hands) {
       const h = el("div", "hand", "");
       const cards = el("div", "cards", "");
@@ -159,7 +168,7 @@ function log(events: LiveEvent[]) {
   const list = $("log");
   // At high speed only the tail of a batch can be seen anyway.
   for (const e of events.slice(-LOG_LINES)) {
-    list.prepend(el("li", "", `R${e.round + 1}  ${describe(e.event)}`));
+    list.prepend(el("li", "", `R${e.round}  ${describe(e.event)}`));
   }
   while (list.childElementCount > LOG_LINES) list.lastElementChild?.remove();
 }
@@ -172,31 +181,73 @@ function showError(message: string | null) {
 
 // ---- Controls ----
 
+const button = (id: string) => $(id) as HTMLButtonElement;
+const field = (id: string) => $(id) as HTMLInputElement;
+
 let playing = false;
 
-async function step(count: number) {
-  try {
-    const out = await invoke<StepOut>("step", { count });
-    view = out.view;
-    log(out.events);
-    render(out.view);
-  } catch (e) {
-    setPlaying(false);
-    showError(String(e));
-  }
+function updateControls() {
+  const open = frame !== null;
+  button("play").textContent = playing ? "Pause" : "Play";
+  button("play").disabled = !open || (frame!.at_end && !playing);
+  button("step").disabled = !open || playing || frame!.at_end;
+  button("back").disabled = !open || playing || frame!.at_start;
+  button("go").disabled = !open;
 }
+
+// Commands run one after another, so a reply never draws over a later one's.
+let pending: Promise<void> = Promise.resolve();
+
+function run(action: () => Promise<void>): Promise<void> {
+  pending = pending.then(async () => {
+    try {
+      await action();
+      showError(null);
+    } catch (e) {
+      playing = false;
+      showError(String(e));
+    }
+    updateControls();
+  });
+  return pending;
+}
+
+const step = (count: number) =>
+  run(async () => {
+    const out = await invoke<Moved>("step", { count });
+    render(out.frame);
+    log(out.events);
+    if (out.frame.at_end) playing = false;
+  });
+
+// [FR-VIZ-006]
+const back = () =>
+  run(async () => {
+    render(await invoke<Frame>("back"));
+    $("log").firstElementChild?.remove();
+  });
+
+// [FR-VIZ-006]
+const goto = (chunk: number, round: number) =>
+  run(async () => {
+    const out = await invoke<Moved>("goto", { chunk, round });
+    $("log").replaceChildren();
+    render(out.frame);
+    log(out.events);
+  });
 
 function setPlaying(on: boolean) {
   playing = on;
-  $("play").textContent = on ? "Pause" : "Play";
-  ($("step") as HTMLButtonElement).disabled = on;
+  updateControls();
   if (on) void tick();
 }
 
 // One step call per frame at most; faster speeds play several events per call.
 const MIN_TICK_MS = 16;
+let timer: number | undefined;
 
 async function tick() {
+  clearTimeout(timer);
   if (!playing) return;
   const speed = Number(($("speed") as HTMLSelectElement).value);
   const interval = Math.max(1000 / speed, MIN_TICK_MS);
@@ -204,25 +255,35 @@ async function tick() {
   const started = performance.now();
   await step(count);
   // Pause takes effect after the step in flight; speed changes apply on the next tick.
-  if (playing) setTimeout(tick, Math.max(0, interval - (performance.now() - started)));
+  clearTimeout(timer);
+  if (playing) timer = setTimeout(tick, Math.max(0, interval - (performance.now() - started)));
 }
 
-$("file").addEventListener("change", async (ev) => {
-  const file = (ev.target as HTMLInputElement).files?.[0];
+field("file").addEventListener("change", () => {
+  const file = field("file").files?.[0];
   if (!file) return;
   setPlaying(false);
-  try {
-    view = await invoke<TableView>("open_experiment", { text: await file.text() });
-    showError(null);
-    $("name").textContent = file.name;
-    $("log").replaceChildren();
-    ($("step") as HTMLButtonElement).disabled = false;
-    ($("play") as HTMLButtonElement).disabled = false;
-    render(view);
-  } catch (e) {
-    showError(`${file.name}: ${String(e)}`);
-  }
+  void run(async () => {
+    try {
+      const out = await invoke<Opened>("open", { name: file.name, text: await file.text() });
+      seatNames = out.seats;
+      $("name").textContent = file.name;
+      $("log").replaceChildren();
+      render(out.frame);
+    } catch (e) {
+      throw `${file.name}: ${String(e)}`;
+    } finally {
+      // Lets the same file be chosen again, for example after a new run.
+      field("file").value = "";
+    }
+  });
 });
 
-$("step").addEventListener("click", () => void step(1));
-$("play").addEventListener("click", () => setPlaying(!playing));
+button("step").addEventListener("click", () => void step(1));
+button("back").addEventListener("click", () => void back());
+button("play").addEventListener("click", () => setPlaying(!playing));
+$("goto").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  setPlaying(false);
+  void goto(field("chunk").valueAsNumber, field("to-round").valueAsNumber);
+});

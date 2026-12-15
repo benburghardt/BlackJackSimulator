@@ -61,7 +61,7 @@ pub struct OutputConfig {
     pub sample_every: u64,
     /// Write `summary.xlsx` (`FR-IO-008`, `FR-IO-015`).
     pub excel_summary: bool,
-    /// Parsed but not yet acted on (SPEC §8.1 `events_jsonl_rounds`).
+    /// Write the first N rounds' events to `events.jsonl`; 0 writes none (`FR-IO-016`).
     pub events_jsonl_rounds: u64,
 }
 
@@ -71,9 +71,9 @@ impl OutputConfig {
         !self.hands.is_none() || !self.decisions.is_none()
     }
 
-    /// Whether any output at all is requested (rows or excel summary).
+    /// Whether any output at all is requested (rows, excel summary or event log).
     pub fn wants_output(&self) -> bool {
-        self.wants_row_output() || self.excel_summary
+        self.wants_row_output() || self.excel_summary || self.events_jsonl_rounds > 0
     }
 }
 
@@ -244,6 +244,16 @@ impl ExperimentConfig {
             seats,
             output,
         })
+    }
+
+    /// How many chunks a run is divided into.
+    pub fn num_chunks(&self) -> u64 {
+        self.rounds.div_ceil(self.chunk_rounds)
+    }
+
+    /// Rounds in one chunk: the last may be short, and past it there are none.
+    pub fn rounds_in_chunk(&self, chunk: u64) -> u64 {
+        self.rounds.saturating_sub(chunk.saturating_mul(self.chunk_rounds)).min(self.chunk_rounds)
     }
 
     /// Parse from a TOML file path. [FR-RUN-001]

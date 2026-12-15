@@ -20,7 +20,7 @@ crates/
   bj-io/         Parquet/CSV writers, Excel summary workbook, run-with-output path shared by CLI and Python
   bj-cli/        `bjsim` binary (clap CLI)
   bj-py/         `bjsim` Python package (PyO3 + maturin); Python API in python/bjsim/
-  bj-viz/        Phase 2 visualizer: Tauri shell (src/) + vanilla TS frontend (ui/); table logic is bj-sim::live
+  bj-viz/        Phase 2 visualizer: Tauri shell (src/) + vanilla TS frontend (ui/); table logic is bj-sim::live and bj-sim::replay
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
 docs/            Documentation set
@@ -73,7 +73,7 @@ public API except on debug assertions for impossible states.
 
 ```bash
 cargo test --workspace --exclude bj-viz            # run all tests
-cargo test --workspace --exclude bj-viz -- --ignored  # run ignored tests (allocation test)
+cargo test --release --workspace --exclude bj-viz -- --ignored  # allocation, throughput and slow cross-check tests (throughput needs --release)
 cargo clippy --workspace --exclude bj-viz          # lint
 cargo build --release                              # release build (default members: no Tauri)
 
@@ -91,7 +91,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install maturin pandas
 
 `--workspace` builds every member, `bj-viz` included, so always pass
 `--exclude bj-viz` for simulator work (`NFR-VIZ-001`). The visualizer's table
-logic is tested in `bj-sim` (`live`); `bj-viz` itself has no Rust tests.
+logic is tested in `bj-sim` (`live`, `replay`, `event_log`); `bj-viz` itself has no Rust tests.
 Run its typecheck and `cargo clippy -p bj-viz` after changing it.
 
 `cargo test --workspace` does not exercise `bj-py` (a cdylib has no Rust test

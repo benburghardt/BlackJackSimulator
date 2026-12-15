@@ -10,7 +10,7 @@ aggregation. `bj-io` provides Parquet/CSV writers for per-hand and per-decision
 data, the Excel workbook, and the shared run-with-output path (`run`).
 `bj-cli` provides the `bjsim` binary and `bj-py` the `bjsim` Python package;
 both are thin layers over `bj_io::run` (and, for `Env`, `bj_sim::env`).
-`bj-viz` is the Phase 2 Tauri visualizer, a thin layer over `bj_sim::live`;
+`bj-viz` is the Phase 2 Tauri visualizer, a thin layer over `bj_sim::replay`;
 it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-placement.md)).
 
 ```
@@ -47,6 +47,8 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  manifest (JSON output)                      │
 │  rows (HandRow, DecisionRow)                 │
 │  collector (RoundCollector)                  │
+│  live, replay, event_log (one event at a     │
+│    time, for the viewer and bjsim replay)    │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -124,6 +126,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
+| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
+| `event_log` | The `events.jsonl` format: writing, parsing, checking | `live`, `replay`, `config` | know where the file is stored |
 
 ### bj-io modules
 
@@ -215,23 +219,31 @@ Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-01
 
 ### Visualizer step
 
-1. Opening a file builds a `LiveTable`, seeded as chunk 0 of a run of that
-   file, and an empty `TableView`
-2. `step(n)` pops `n` events. When the queue is empty, `LiveTable` moves the
-   engine one `Step` (shuffle if needed and begin a round, or ask a seat's
-   strategy and `apply`), which queues every event that step emitted
+1. Opening a file builds a `Player` with an empty `TableView` and a source of
+   events: a `RunReplay` for an experiment or a manifest, or a parsed log. A
+   `RunReplay` holds a `LiveTable` seeded as the current chunk of the run
+2. `step(n)` takes `n` events from the source. When a `LiveTable`'s queue is
+   empty, it moves the engine one `Step` (shuffle if needed and begin a round,
+   or ask a seat's strategy and `apply`), which queues every event that step
+   emitted
 3. Each event is applied to `TableView`; the view and the events go to the UI
+4. Stepping back or jumping restores a checkpoint of the source and the view,
+   taken every 100 rounds, and steps forward from there
+
+**Non-obvious:** An experiment opened in the viewer deals chunk 0 without end,
+while the same experiment's manifest moves on to chunk 1 when the chunk is
+over, as the run did.
 
 **Non-obvious:** `TableView` never reads the engine. It reconstructs hands
 from events alone (a `Split` is placed using the split decision just before
-it), so the same code can draw a replayed event log. Under US peek the hole
+it), so the same code draws an event log. Under US peek the hole
 card is face down until `HoleCardRevealed`; under ENHC the `DealerHole` deal
 comes after play and is face up. The view's count follows the engine's rules
 from events too: a face-down hole card leaves the shoe at once but is counted
 at reveal, and a mid-round `Shuffle` (shoe refill) restarts the count from the
 cards visible on the table.
 
-Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`, `FR-VIZ-005`
+Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016`
 
 ## Data model
 

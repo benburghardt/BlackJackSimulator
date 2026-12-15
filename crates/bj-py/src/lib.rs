@@ -27,7 +27,7 @@ fn run_json(
     threads: Option<usize>,
     out: Option<String>,
 ) -> PyResult<String> {
-    let overrides = RunOverrides { rounds, seed, threads, out_dir: out };
+    let overrides = RunOverrides { rounds, seed, threads, out_dir: out, ..Default::default() };
     let outcome = py
         .detach(|| bj_io::run::run_experiment_file(&path, &overrides, &mut |_, _, _| {}))
         .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", path.display())))?;

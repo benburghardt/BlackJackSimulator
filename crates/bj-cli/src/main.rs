@@ -33,6 +33,9 @@ enum Commands {
         /// Override output directory
         #[arg(long = "out")]
         out_dir: Option<String>,
+        /// Write the first N rounds' events to events.jsonl [FR-IO-016]
+        #[arg(long, value_name = "N")]
+        events: Option<u64>,
     },
     /// Replay a specific round from a completed run [FR-IO-005]
     Replay {
@@ -112,7 +115,12 @@ fn main() -> Result<()> {
             seed,
             threads,
             out_dir,
-        } => run_experiment(&config, rounds, seed, threads, out_dir),
+            events,
+        } => {
+            let overrides =
+                bj_sim::RunOverrides { rounds, seed, threads, out_dir, events_jsonl_rounds: events };
+            run_experiment(&config, &overrides)
+        }
         Commands::Replay {
             run,
             chunk,
@@ -123,16 +131,8 @@ fn main() -> Result<()> {
 }
 
 /// Run a simulation experiment (or sweep) from a TOML config file. [FR-RUN-008] [FR-RUN-011]
-fn run_experiment(
-    config_path: &Path,
-    rounds: Option<u64>,
-    seed: Option<u64>,
-    threads: Option<usize>,
-    out_dir: Option<String>,
-) -> Result<()> {
-    let overrides = bj_sim::RunOverrides { rounds, seed, threads, out_dir };
-
-    let outcome = bj_io::run::run_experiment_file(config_path, &overrides, &mut |id, total, desc| {
+fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Result<()> {
+    let outcome = bj_io::run::run_experiment_file(config_path, overrides, &mut |id, total, desc| {
         if total > 1 {
             eprintln!("Sweep point {}/{} (config_id {id}): {desc}", id + 1, total);
         }
@@ -185,30 +185,14 @@ fn replay(
     round_idx: u64,
     print_events: bool,
 ) -> Result<()> {
-    use bj_core::{Decision, Step, Table};
-    use bj_core::event::EventLog;
-    use bj_sim::seed::{derive_chunk_seed, derive_point_seed};
-    use bj_sim::seed::splitmix64;
-    use rand::SeedableRng;
-    use rand_xoshiro::Xoshiro256PlusPlus;
-
-    // Read manifest.
     let manifest_path = run_dir.join("manifest.json");
     let manifest_text = std::fs::read_to_string(&manifest_path)
         .with_context(|| format!("reading manifest from {}", manifest_path.display()))?;
-    let manifest: bj_sim::Manifest = serde_json::from_str(&manifest_text)
-        .with_context(|| "parsing manifest JSON")?;
+    let mut replay = bj_sim::RunReplay::from_manifest(&manifest_text)
+        .with_context(|| format!("replaying {}", manifest_path.display()))?
+        .at_chunk(chunk_idx)?;
 
-    // Parse config from stored TOML.
-    let config = bj_sim::ExperimentConfig::from_toml(&manifest.config_toml)
-        .with_context(|| "parsing stored config TOML from manifest")?;
-
-    // Validate chunk and round indices.
-    let chunk_rounds = if chunk_idx == config.rounds / config.chunk_rounds && config.rounds % config.chunk_rounds > 0 {
-        config.rounds % config.chunk_rounds
-    } else {
-        config.chunk_rounds
-    };
+    let chunk_rounds = replay.config().rounds_in_chunk(chunk_idx);
     if round_idx >= chunk_rounds {
         anyhow::bail!(
             "round index {} is out of range for chunk {} (max {})",
@@ -216,111 +200,60 @@ fn replay(
         );
     }
 
-    // Recreate table and RNGs from seed.
-    // The stored TOML already carries any CLI overrides; config_id selects
-    // the sweep point's stream. [FR-RUN-010]
-    let point_seed = derive_point_seed(config.seed, manifest.experiment.config_id);
-    let chunk_seed = derive_chunk_seed(point_seed, chunk_idx);
-    let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed);
-
-    let num_seats = config.seats.len();
-    let mut seat_rngs: Vec<bj_strategy::SeatRng> = (0..num_seats)
-        .map(|seat_idx| {
-            let seat_seed = splitmix64(chunk_seed.wrapping_add(seat_idx as u64 + 1));
-            Xoshiro256PlusPlus::seed_from_u64(seat_seed)
-        })
-        .collect();
-
-    let mut strats: Vec<Box<dyn bj_strategy::Strategy>> = config
-        .seats
-        .iter()
-        .map(|seat| bj_sim::resolve::resolve_strategy(seat, &config.rules).unwrap())
-        .collect();
-
-    let mut table = Table::new(config.rules.clone());
-    table.shuffle_and_burn(&mut shoe_rng, &mut ());
-
-    // Play rounds 0..=round_idx, using EventLog only on the target round.
-    for r in 0..=round_idx {
-        if table.needs_shuffle() {
-            table.shuffle_and_burn(&mut shoe_rng, &mut ());
-        }
-
-        let is_target = r == round_idx;
-        let mut log = EventLog::default();
-
-        let obs: &mut dyn bj_core::Observer = if is_target && print_events {
-            &mut log
-        } else {
-            &mut ()
-        };
-
-        let mut step = table.begin_round(obs);
-
-        loop {
-            match step {
-                Step::NeedDecision { seat, view, .. } => {
-                    let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
-                    step = table.apply(Decision::Play(action), obs);
-                }
-                Step::NeedInsurance { seat, view } => {
-                    let take = strats[seat].insurance(&view, &mut seat_rngs[seat]);
-                    step = table.apply(Decision::Insurance(take), obs);
-                }
-                Step::NeedEvenMoney { seat, view } => {
-                    let take = strats[seat].even_money(&view, &mut seat_rngs[seat]);
-                    step = table.apply(Decision::EvenMoney(take), obs);
-                }
-                Step::RoundComplete(result) => {
-                    if is_target {
-                        // Print the round result as JSON.
-                        if print_events {
-                            eprintln!("--- Events for chunk {} round {} ---", chunk_idx, round_idx);
-                            for event in &log.events {
-                                eprintln!("  {:?}", event);
-                            }
-                            eprintln!("---");
-                        }
-
-                        // Print result summary.
-                        println!("{{");
-                        println!("  \"chunk\": {},", chunk_idx);
-                        println!("  \"round\": {},", round_idx);
-                        println!("  \"dealer_total\": {},", result.dealer_total);
-                        println!("  \"dealer_blackjack\": {},", result.dealer_blackjack);
-                        println!("  \"dealer_cards\": {:?},", result.dealer_cards.iter().map(|c| c.value()).collect::<Vec<_>>());
-                        println!("  \"seats\": [");
-                        for (si, seat) in result.seats.iter().enumerate() {
-                            println!("    {{");
-                            println!("      \"total_net\": {},", seat.total_net);
-                            println!("      \"insurance_net\": {},", seat.insurance_net);
-                            println!("      \"insured\": {},", seat.insured);
-                            println!("      \"even_money_taken\": {},", seat.even_money_taken);
-                            println!("      \"hands\": [");
-                            for (hi, hand) in seat.hands.iter().enumerate() {
-                                println!("        {{");
-                                println!("          \"outcome\": \"{:?}\",", hand.outcome);
-                                println!("          \"net\": {},", hand.net);
-                                println!("          \"bet\": {},", hand.bet);
-                                println!("          \"cards\": {:?},", hand.cards.iter().map(|c| c.value()).collect::<Vec<_>>());
-                                println!("          \"doubled\": {},", hand.doubled);
-                                println!("          \"surrendered\": {},", hand.surrendered);
-                                println!("          \"is_blackjack\": {}", hand.is_blackjack);
-                                let comma = if hi + 1 < seat.hands.len() { "," } else { "" };
-                                println!("        }}{}", comma);
-                            }
-                            println!("      ]");
-                            let comma = if si + 1 < result.seats.len() { "," } else { "" };
-                            println!("    }}{}", comma);
-                        }
-                        println!("  ]");
-                        println!("}}");
-                    }
-                    break;
-                }
+    // Play rounds 0..=round_idx, keeping only the target round's events.
+    let mut events = Vec::new();
+    while let Some(e) = replay.next_event()? {
+        if e.round == round_idx {
+            let done = matches!(e.event, bj_core::GameEvent::RoundEnd);
+            events.push(e.event);
+            if done {
+                break;
             }
         }
     }
+    let result = replay.last_result().context("the round did not finish")?;
+
+    if print_events {
+        eprintln!("--- Events for chunk {} round {} ---", chunk_idx, round_idx);
+        for event in &events {
+            eprintln!("  {:?}", event);
+        }
+        eprintln!("---");
+    }
+
+    // Print result summary.
+    println!("{{");
+    println!("  \"chunk\": {},", chunk_idx);
+    println!("  \"round\": {},", round_idx);
+    println!("  \"dealer_total\": {},", result.dealer_total);
+    println!("  \"dealer_blackjack\": {},", result.dealer_blackjack);
+    println!("  \"dealer_cards\": {:?},", result.dealer_cards.iter().map(|c| c.value()).collect::<Vec<_>>());
+    println!("  \"seats\": [");
+    for (si, seat) in result.seats.iter().enumerate() {
+        println!("    {{");
+        println!("      \"total_net\": {},", seat.total_net);
+        println!("      \"insurance_net\": {},", seat.insurance_net);
+        println!("      \"insured\": {},", seat.insured);
+        println!("      \"even_money_taken\": {},", seat.even_money_taken);
+        println!("      \"hands\": [");
+        for (hi, hand) in seat.hands.iter().enumerate() {
+            println!("        {{");
+            println!("          \"outcome\": \"{:?}\",", hand.outcome);
+            println!("          \"net\": {},", hand.net);
+            println!("          \"bet\": {},", hand.bet);
+            println!("          \"cards\": {:?},", hand.cards.iter().map(|c| c.value()).collect::<Vec<_>>());
+            println!("          \"doubled\": {},", hand.doubled);
+            println!("          \"surrendered\": {},", hand.surrendered);
+            println!("          \"is_blackjack\": {}", hand.is_blackjack);
+            let comma = if hi + 1 < seat.hands.len() { "," } else { "" };
+            println!("        }}{}", comma);
+        }
+        println!("      ]");
+        let comma = if si + 1 < result.seats.len() { "," } else { "" };
+        println!("    }}{}", comma);
+    }
+    println!("  ]");
+    println!("}}");
 
     Ok(())
 }

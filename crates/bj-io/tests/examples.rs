@@ -33,6 +33,7 @@ fn every_example_experiment_runs_end_to_end() {
             seed: None,
             threads: Some(2),
             out_dir: Some(tmp.path().display().to_string().replace('\\', "/")),
+            ..Default::default()
         };
         let outcome = bj_io::run::run_experiment_file(&file, &overrides, &mut |_, _, _| {})
             .unwrap_or_else(|e| panic!("{}: {e}", file.display()));

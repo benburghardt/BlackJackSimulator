@@ -7,7 +7,7 @@ use bj_strategy::{
     Strategy,
 };
 
-use crate::config::SeatConfig;
+use crate::config::{ExperimentConfig, SeatConfig};
 use crate::error::SimError;
 
 /// Process-level cache for computed basic strategy charts, keyed by rules hash.
@@ -32,6 +32,23 @@ fn rules_hash(rules: &Rules) -> u64 {
     rules.double_after_split.hash(&mut h);
     rules.hit_split_aces.hash(&mut h);
     h.finish()
+}
+
+/// Resolve every seat of an experiment, rejecting tables that cannot be played.
+pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>, SimError> {
+    let strategies = config
+        .seats
+        .iter()
+        .map(|seat| resolve_strategy(seat, &config.rules))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // At most one oracle_shoe per table. [FR-STRAT-016]
+    if strategies.iter().filter(|s| s.id() == "oracle_shoe").count() > 1 {
+        return Err(SimError::Config(
+            "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
+        ));
+    }
+    Ok(strategies)
 }
 
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]

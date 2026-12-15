@@ -458,7 +458,7 @@ Charts in Excel are optional. The tables come first.
 
 ## 10. CLI (`bjsim`)
 ```
-bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR]
+bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR] [--events N]
 bjsim replay --run DIR --chunk K --round R [--events]
 bjsim strategy show <id|path>                 # print the chart grid
 bjsim strategy compute --rules <rules.toml> -o chart.toml
@@ -524,6 +524,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M7 | `oracle_hole`, `oracle_shoe` | Benchmarks recorded; oracle constraints enforced |
 | M8 | Sweeps, `bj-py` (`run` + minimal `Env`), example experiments (Section 14) | Each example runs end to end |
 | M9 | Phase 2 visualizer, live stepping: `bj-viz` Tauri app driving a `Table` from an experiment config (Section 15) | The app steps, plays and pauses a live table; `docs/spec/viz.md` requirements are active |
+| M10 | Phase 2 replay: `events.jsonl`, and the visualizer replaying a run's manifest or an event log, stepping back and jumping to a round (Section 15) | A run and its event log replay identically in the app, and every replayed round matches the run's recorded rows |
 
 ---
 

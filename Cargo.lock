@@ -406,8 +406,6 @@ dependencies = [
  "bj-strategy",
  "chrono",
  "clap",
- "rand 0.8.8",
- "rand_xoshiro",
  "rayon",
  "serde",
  "serde_json",

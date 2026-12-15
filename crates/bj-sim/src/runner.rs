@@ -11,7 +11,7 @@ use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::excel_aggregator::ExcelAccumulator;
-use crate::resolve::resolve_strategy;
+use crate::resolve::{resolve_seats, resolve_strategy};
 use crate::rows::{HandRow, DecisionRow};
 
 /// Final result of an experiment run. [FR-RUN-006]
@@ -45,22 +45,8 @@ pub fn run_experiment(
 
     // Resolve strategies once to validate and get IDs, then resolve per-chunk
     // since Box<dyn Strategy> is Send+Clone but not Sync.
-    let strategy_ids: Vec<String> = config
-        .seats
-        .iter()
-        .map(|seat| {
-            let s = resolve_strategy(seat, &config.rules)?;
-            Ok(s.id().to_string())
-        })
-        .collect::<Result<Vec<_>, SimError>>()?;
-
-    // Validate: at most one oracle_shoe per table. [FR-STRAT-016]
-    let oracle_shoe_count = strategy_ids.iter().filter(|id| *id == "oracle_shoe").count();
-    if oracle_shoe_count > 1 {
-        return Err(SimError::Config(
-            "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
-        ));
-    }
+    let strategy_ids: Vec<String> =
+        resolve_seats(config)?.iter().map(|s| s.id().to_string()).collect();
 
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
     let is_explore: Vec<bool> = config
