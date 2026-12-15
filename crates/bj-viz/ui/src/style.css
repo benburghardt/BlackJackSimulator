@@ -1,0 +1,56 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #e9efe9;
+  background: #0d3b22;
+}
+
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+
+.controls {
+  display: flex; gap: 12px; align-items: center;
+  padding: 10px 16px; background: #082615;
+}
+.controls .name { flex: 1; opacity: 0.8; }
+.file input { display: none; }
+.file, button, select {
+  font: inherit; color: inherit; background: #1d5c38;
+  border: 1px solid #3a8a5c; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:disabled { opacity: 0.4; cursor: default; }
+
+.error { margin: 0; padding: 8px 16px; background: #7a1f1f; white-space: pre-wrap; }
+
+main { flex: 1; display: flex; min-height: 0; }
+.table { flex: 1; padding: 16px 24px; display: flex; flex-direction: column; gap: 28px; overflow: auto; }
+.status { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.round { opacity: 0.7; }
+.shoe { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.dealer { align-self: center; text-align: center; }
+.seats { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.seat {
+  min-width: 150px; padding: 10px; border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; gap: 6px;
+}
+.hand { padding: 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
+.label { font-weight: 600; margin-bottom: 4px; }
+
+.cards { display: flex; gap: 4px; min-height: 54px; }
+.card {
+  width: 36px; height: 52px; border-radius: 5px;
+  display: grid; place-items: center;
+  background: #fafafa; color: #111; font-weight: 700; font-size: 18px;
+}
+.card.back { background: repeating-linear-gradient(45deg, #2a4d8f, #2a4d8f 4px, #1d3a6e 4px, #1d3a6e 8px); }
+
+.total { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.actions, .side { font-size: 13px; opacity: 0.75; }
+.outcome { font-weight: 600; }
+.outcome.win { color: #8fe3a8; }
+.outcome.loss { color: #ff9c8f; }
+.net { font-weight: 600; border-top: 1px solid rgba(255, 255, 255, 0.15); padding-top: 4px; }
+
+.log { width: 300px; padding: 12px; background: #082615; overflow: auto; font-size: 13px; }
+.log h2 { font-size: 14px; margin: 0 0 8px; }
+.log ol { margin: 0; padding-left: 0; list-style: none; font-family: ui-monospace, monospace; }
+.log li { padding: 1px 0; }

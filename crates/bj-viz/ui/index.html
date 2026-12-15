@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bjsim viz</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="controls">
+      <label class="file">
+        Open experiment…
+        <input id="file" type="file" accept=".toml" />
+      </label>
+      <span id="name" class="name">No experiment open</span>
+      <button id="step" disabled>Step</button>
+      <button id="play" disabled>Play</button>
+      <label>
+        Speed
+        <select id="speed">
+          <option value="1">1 event/s</option>
+          <option value="2">2 events/s</option>
+          <option value="5" selected>5 events/s</option>
+          <option value="10">10 events/s</option>
+          <option value="25">25 events/s</option>
+          <option value="100">100 events/s</option>
+          <option value="1000">1000 events/s</option>
+        </select>
+      </label>
+    </header>
+    <p id="error" class="error" hidden></p>
+    <main>
+      <section class="table">
+        <div class="status">
+          <div class="round" id="round"></div>
+          <div class="shoe" id="shoe"></div>
+        </div>
+        <div class="dealer" id="dealer"></div>
+        <div class="seats" id="seats"></div>
+      </section>
+      <aside class="log">
+        <h2>Events</h2>
+        <ol id="log" reversed></ol>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

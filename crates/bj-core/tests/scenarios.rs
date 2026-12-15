@@ -1086,3 +1086,77 @@ fn exhausted_shoe_reshuffles_discards_mid_round() {
     }
     assert!(mid_round_refills > 0, "test never exhausted the shoe; make it harsher");
 }
+
+// ---------------------------------------------------------------------------
+// Event stream completeness [FR-ENGINE-006]
+// ---------------------------------------------------------------------------
+
+/// Like `play_round`, but also returns every event the round emitted.
+fn play_round_logged<F>(
+    shoe_order: Vec<bj_core::Card>,
+    rules: Rules,
+    mut decide: F,
+) -> (RoundResult, Vec<bj_core::GameEvent>)
+where
+    F: FnMut(&Step) -> Decision,
+{
+    let mut table = Table::with_shoe(rules, Shoe::from_order(shoe_order));
+    let mut log = EventLog::default();
+    let mut step = table.begin_round(&mut log);
+    loop {
+        match step {
+            Step::RoundComplete(result) => return (result, log.events),
+            ref s => {
+                let d = decide(s);
+                step = table.apply(d, &mut log);
+            }
+        }
+    }
+}
+
+#[test]
+fn events_late_surrender_emits_one_decision() {
+    // P: T+6=16, surrenders. D: 9+T=19.
+    let shoe = vec![c(TEN), c(NINE), c(SIX), c(TEN)];
+    let mut rules = one_seat();
+    rules.surrender = SurrenderRule::Late;
+    let (_, events) = play_round_logged(shoe, rules, |step| match step {
+        Step::NeedDecision { view, .. } if view.allowed.is_allowed(Action::Surrender) => {
+            Decision::Play(Action::Surrender)
+        }
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    let surrenders = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                bj_core::GameEvent::PlayerDecision { action: Action::Surrender, .. }
+            )
+        })
+        .count();
+    assert_eq!(surrenders, 1);
+}
+
+#[test]
+fn events_even_money_seat_is_settled() {
+    // P: A+T=BJ, D shows A. Player takes even money.
+    let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
+    let (result, events) = play_round_logged(shoe, one_seat(), |step| match step {
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(true),
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedDecision { .. } => Decision::Play(Action::Stand),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    let settles: Vec<f64> = events
+        .iter()
+        .filter_map(|e| match e {
+            bj_core::GameEvent::Settle { seat: 0, hand_idx: 0, net, .. } => Some(*net),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settles, vec![result.seats[0].total_net]);
+}

@@ -369,11 +369,9 @@ impl Table {
             SurrenderRule::EarlyAll => {
                 return self.enter_early_surrender(0, obs);
             }
-            SurrenderRule::EarlyExceptAce => {
-                if dealer_up.value() != 1 {
-                    return self.enter_early_surrender(0, obs);
-                }
-                // Dealer shows ace → skip early surrender, go to insurance
+            // Dealer shows ace → skip early surrender, go to insurance.
+            SurrenderRule::EarlyExceptAce if dealer_up.value() != 1 => {
+                return self.enter_early_surrender(0, obs);
             }
             _ => {}
         }
@@ -706,14 +704,9 @@ impl Table {
                 self.do_split(seat, hand_idx, obs)
             }
             Action::Surrender => {
-                // Late surrender.
+                // Late surrender. The decision event was emitted above.
                 self.seats[seat].hands[hand_idx].surrendered = true;
                 self.seats[seat].hands[hand_idx].stood = true;
-                obs.observe(&GameEvent::PlayerDecision {
-                    seat: seat as u8,
-                    hand_idx: hand_idx as u8,
-                    action: Action::Surrender,
-                });
                 self.enter_play(seat, hand_idx + 1, false, obs)
             }
         }
@@ -855,6 +848,13 @@ impl Table {
             if seat.even_money_taken {
                 let net = settle::even_money_net();
                 total_net += net;
+                // Every settled hand gets a Settle event. [FR-ENGINE-006]
+                obs.observe(&GameEvent::Settle {
+                    seat: s as u8,
+                    hand_idx: 0,
+                    outcome: Outcome::Win,
+                    net,
+                });
                 let h0 = &seat.hands[0];
                 hand_results.push(HandResult {
                     outcome: Outcome::Win,
@@ -869,6 +869,12 @@ impl Table {
                 });
             } else if seat.settled_early {
                 // Settled early for some other reason (shouldn't happen without even money).
+                obs.observe(&GameEvent::Settle {
+                    seat: s as u8,
+                    hand_idx: 0,
+                    outcome: Outcome::Push,
+                    net: 0.0,
+                });
                 let h0 = &seat.hands[0];
                 hand_results.push(HandResult {
                     outcome: Outcome::Push,

@@ -8,15 +8,16 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M8 complete (sweeps, Python bindings, SPEC §14 example experiments).
+**Status:** M9 complete (Phase 2 visualizer: live table with step, play/pause, speed and the Hi-Lo count).
 **Owner:** Ben Burghardt
 
 ## Quickstart
 
 ### Prerequisites
 
-- Rust stable (2021 edition or later)
+- Rust stable (2021 edition or later; 1.92+ for the visualizer, which Tauri 2 requires)
 - Python 3.9+ (only for the `bjsim` Python package)
+- Node 18+ and the Tauri CLI (`cargo install tauri-cli --version "^2"`), only for the visualizer
 
 ### Build
 
@@ -29,10 +30,13 @@ cargo build --release
 ### Verify
 
 ```bash
-cargo test --workspace                # all unit + scenario + property tests
-cargo test --workspace -- --ignored   # allocation test
-cargo clippy --workspace              # lint
+cargo test --workspace --exclude bj-viz                # all unit + scenario + property tests
+cargo test --workspace --exclude bj-viz -- --ignored   # allocation test
+cargo clippy --workspace --exclude bj-viz              # lint
 ```
+
+`bj-viz` (the Tauri visualizer) is left out so the simulator builds without
+Tauri; see [ADR-0005](docs/decisions/0005-tauri-visualizer-placement.md).
 
 ## Project layout
 
@@ -44,6 +48,7 @@ crates/
   bj-io/         Parquet/CSV writers, Excel summary workbook
   bj-cli/        `bjsim` binary
   bj-py/         `bjsim` Python package (PyO3 + maturin)
+  bj-viz/        Visualizer desktop app (Tauri 2; frontend in ui/)
 strategies/      Chart files (TOML)
 experiments/     Experiment config files (TOML)
 docs/            Documentation set
@@ -102,6 +107,15 @@ For a sweep, point `--run` at the point's directory (`my_sweep/point-003`).
 cargo run --bin bjsim -- replay --run my_run --chunk 0 --round 5 --events
 ```
 
+### Visualizer
+
+Opens an experiment file and plays its table one event at a time.
+
+```bash
+npm --prefix crates/bj-viz/ui install    # once
+cd crates/bj-viz && cargo tauri dev
+```
+
 ### Strategy chart
 
 ```bash
@@ -138,5 +152,5 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 
 - No variable betting — every seat bets 1 unit every round
 - No count-based play changes — counts are recorded, not acted on
-- No GUI — the engine emits events that Phase 2 will consume
+- No GUI — the engine emits events that Phase 2 consumes (`bj-viz`, M9)
 - No continuous shuffling machine

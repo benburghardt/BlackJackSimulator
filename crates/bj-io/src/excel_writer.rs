@@ -10,7 +10,7 @@ use rust_xlsxwriter::{
 
 use bj_sim::aggregator::{SeatAccumulator, WelfordAccumulator};
 use bj_sim::excel_aggregator::{
-    dealer_up_label, index_to_class, ExcelAccumulator, NUM_ACTIONS, NUM_CLASSES,
+    dealer_up_label, index_to_class, ExcelAccumulator, NUM_CLASSES,
     NUM_DEALER_UP,
 };
 use bj_sim::manifest::Manifest;
@@ -308,8 +308,7 @@ fn write_ev_by_situation_sheet(
 
         let mut overall = WelfordAccumulator::new();
 
-        for d_col in 0..NUM_DEALER_UP {
-            let acc = &ea.situation_net[class_idx][d_col];
+        for (d_col, acc) in ea.situation_net[class_idx].iter().enumerate() {
             if acc.count > 0 {
                 sheet.write_number_with_format(row, (d_col + 1) as u16, acc.mean, &d6)?;
                 overall.merge(acc);
@@ -401,9 +400,9 @@ fn write_action_ev_sheet(
 
     let mut row = 1u32;
     for class_idx in 0..NUM_CLASSES {
-        for d_col in 0..NUM_DEALER_UP {
+        for (d_col, cell) in aev[class_idx].iter().enumerate() {
             // Only write rows that have data
-            let has_data = (0..NUM_ACTIONS).any(|a| aev[class_idx][d_col][a].count > 0);
+            let has_data = cell.iter().any(|acc| acc.count > 0);
             if !has_data {
                 continue;
             }
@@ -411,8 +410,7 @@ fn write_action_ev_sheet(
             sheet.write_string(row, 0, index_to_class(class_idx))?;
             sheet.write_string(row, 1, dealer_up_label(d_col))?;
 
-            for a in 0..NUM_ACTIONS {
-                let acc = &aev[class_idx][d_col][a];
+            for (a, acc) in cell.iter().enumerate() {
                 let ev_col = (2 + a * 2) as u16;
                 let n_col = (3 + a * 2) as u16;
                 if acc.count > 0 {

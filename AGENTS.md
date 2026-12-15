@@ -20,6 +20,7 @@ crates/
   bj-io/         Parquet/CSV writers, Excel summary workbook, run-with-output path shared by CLI and Python
   bj-cli/        `bjsim` binary (clap CLI)
   bj-py/         `bjsim` Python package (PyO3 + maturin); Python API in python/bjsim/
+  bj-viz/        Phase 2 visualizer: Tauri shell (src/) + vanilla TS frontend (ui/); table logic is bj-sim::live
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
 docs/            Documentation set
@@ -62,7 +63,7 @@ Example: `feat(engine): add settlement logic [FR-ENGINE-005]`
 Constants: `UPPER_SNAKE_CASE`.
 
 **Dependency direction.** `bj-strategy → bj-core`. `bj-sim → bj-strategy`.
-`bj-io → bj-sim`. `bj-cli → bj-io`. `bj-py → bj-io`. Core has no upstream dependencies
+`bj-io → bj-sim`. `bj-cli → bj-io`. `bj-py → bj-io`. `bj-viz → bj-sim`. Core has no upstream dependencies
 beyond std and the listed Cargo deps.
 
 **Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
@@ -71,16 +72,27 @@ public API except on debug assertions for impossible states.
 ## Commands
 
 ```bash
-cargo test --workspace            # run all tests
-cargo test --workspace -- --ignored  # run ignored tests (allocation test)
-cargo clippy --workspace          # lint
-cargo build --release             # release build
+cargo test --workspace --exclude bj-viz            # run all tests
+cargo test --workspace --exclude bj-viz -- --ignored  # run ignored tests (allocation test)
+cargo clippy --workspace --exclude bj-viz          # lint
+cargo build --release                              # release build (default members: no Tauri)
+
+# Visualizer (needs Node and the Tauri CLI; ADR-0005)
+npm --prefix crates/bj-viz/ui install
+npm --prefix crates/bj-viz/ui run typecheck
+cargo clippy -p bj-viz
+cd crates/bj-viz && cargo tauri dev
 
 # Python bindings (from the repo root; .venv is git-ignored)
 python -m venv .venv && .venv/Scripts/python -m pip install maturin pandas
 .venv/Scripts/python -m pip install -e crates/bj-py
 .venv/Scripts/python -m unittest discover -s crates/bj-py/tests
 ```
+
+`--workspace` builds every member, `bj-viz` included, so always pass
+`--exclude bj-viz` for simulator work (`NFR-VIZ-001`). The visualizer's table
+logic is tested in `bj-sim` (`live`); `bj-viz` itself has no Rust tests.
+Run its typecheck and `cargo clippy -p bj-viz` after changing it.
 
 `cargo test --workspace` does not exercise `bj-py` (a cdylib has no Rust test
 harness here); run the Python tests after changing it or `bj_io::run`.
@@ -102,4 +114,5 @@ A change is not complete until:
 1. New or changed behavior is reflected in `docs/spec/<domain>.md`
 2. Implementation and tests carry their requirement tags
 3. Any decision made along the way is recorded as an ADR
-4. `cargo clippy --workspace` passes with no warnings
+4. `cargo clippy --workspace --exclude bj-viz` passes with no warnings
+   (and `cargo clippy -p bj-viz` when the visualizer changed)

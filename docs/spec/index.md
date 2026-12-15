@@ -9,6 +9,7 @@
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-017`  |
 | `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-015`    |
 | `IO`     | Parquet/CSV/Excel writers, per-round data output, replay, summary workbook        | [io.md](io.md)         | `FR-IO-016`     |
+| `VIZ`    | Phase 2 desktop visualizer: live table stepping and drawing                       | [viz.md](viz.md)       | `FR-VIZ-006`     |
 
 ## Status legend
 
@@ -86,6 +87,12 @@
 | `FR-IO-015`        | Sweep sheet: one row per sweep point and seat | active |
 | `NFR-IO-001`     | Zero overhead when output is "none"                                                | active |
 | `NFR-IO-002`     | Zero overhead when excel_summary is false                                          | active |
+| `FR-VIZ-001`       | Visualizer plays a live table from an experiment config | active |
+| `FR-VIZ-002`       | Step advances the table by one game event | active |
+| `FR-VIZ-003`       | Play runs steps continuously at an adjustable speed | active |
+| `FR-VIZ-004`       | Table view is drawn from the event stream alone | active |
+| `FR-VIZ-005`       | View shows the Hi-Lo running count, true count and cards remaining | active |
+| `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
 
 ## Command map
 
@@ -100,3 +107,4 @@
 | `bjsim bench`                                 | Benchmark rounds per second           | `NFR-ENGINE-*` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
+| `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: step, play and pause a live table | `FR-VIZ-001`..`005` |

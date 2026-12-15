@@ -129,6 +129,8 @@ as observers.
 **Constraints:**
 - No allocation in the hot path for event emission.
 - Events must contain enough information to replay any round visually (Phase 2).
+- Each decision emits exactly one decision event, and every settled hand,
+  including one settled by even money, emits exactly one `Settle`.
 
 ---
 

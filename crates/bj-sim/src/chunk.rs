@@ -1,7 +1,7 @@
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
-use bj_core::{Decision, Rules, Step, Table};
+use bj_core::{Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
 use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
 use bj_strategy::chart::CompiledChart;
@@ -18,6 +18,31 @@ pub struct ChunkResult {
     pub seat_accumulators: Vec<SeatAccumulator>,
     /// Per-seat Excel accumulators, present when `excel_summary` was true. [FR-IO-008]
     pub excel_accumulators: Option<Vec<ExcelAccumulator>>,
+}
+
+/// Give a seat what its privileges allow before it decides: the dealer's hole
+/// card, and for an oracle the table and every seat to look ahead with.
+/// [NFR-STRAT-003]
+pub(crate) fn wire_privileges(
+    table: &Table,
+    strats: &mut [Box<dyn Strategy>],
+    seat_rngs: &[SeatRng],
+    seat: usize,
+    hole_card: &mut Option<Card>,
+) {
+    let privs = strats[seat].privileges();
+    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
+        *hole_card = table.dealer_hole_card();
+    }
+    if privs.contains(Privileges::SHOE_ORDER) {
+        let ctx = OracleContext {
+            table: table.clone(),
+            strategies: strats.to_vec(),
+            seat_rngs: seat_rngs.to_vec(),
+            my_seat: seat,
+        };
+        strats[seat].set_oracle_context(ctx);
+    }
 }
 
 /// Run a single chunk of simulation rounds. [FR-RUN-004]
@@ -131,22 +156,7 @@ pub fn run_chunk(
         loop {
             match step {
                 Step::NeedDecision { seat, hand_idx, mut view } => {
-                    // Wire privileged fields. [NFR-STRAT-003]
-                    let privs = strats[seat].privileges();
-                    if privs.contains(Privileges::HOLE_CARD)
-                        || privs.contains(Privileges::SHOE_ORDER)
-                    {
-                        view.hole_card = table.dealer_hole_card();
-                    }
-                    if privs.contains(Privileges::SHOE_ORDER) {
-                        let ctx = OracleContext {
-                            table: table.clone(),
-                            strategies: strats.clone(),
-                            seat_rngs: seat_rngs.clone(),
-                            my_seat: seat,
-                        };
-                        strats[seat].set_oracle_context(ctx);
-                    }
+                    wire_privileges(&table, &mut strats, &seat_rngs, seat, &mut view.hole_card);
 
                     let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
 
@@ -194,22 +204,7 @@ pub fn run_chunk(
                     step = table.apply(Decision::Play(action), &mut ());
                 }
                 Step::NeedInsurance { seat, mut view } => {
-                    // Wire privileged fields. [NFR-STRAT-003]
-                    let privs = strats[seat].privileges();
-                    if privs.contains(Privileges::HOLE_CARD)
-                        || privs.contains(Privileges::SHOE_ORDER)
-                    {
-                        view.hole_card = table.dealer_hole_card();
-                    }
-                    if privs.contains(Privileges::SHOE_ORDER) {
-                        let ctx = OracleContext {
-                            table: table.clone(),
-                            strategies: strats.clone(),
-                            seat_rngs: seat_rngs.clone(),
-                            my_seat: seat,
-                        };
-                        strats[seat].set_oracle_context(ctx);
-                    }
+                    wire_privileges(&table, &mut strats, &seat_rngs, seat, &mut view.hole_card);
 
                     let take = strats[seat].insurance(&view, &mut seat_rngs[seat]);
 
@@ -234,22 +229,7 @@ pub fn run_chunk(
                     step = table.apply(Decision::Insurance(take), &mut ());
                 }
                 Step::NeedEvenMoney { seat, mut view } => {
-                    // Wire privileged fields. [NFR-STRAT-003]
-                    let privs = strats[seat].privileges();
-                    if privs.contains(Privileges::HOLE_CARD)
-                        || privs.contains(Privileges::SHOE_ORDER)
-                    {
-                        view.hole_card = table.dealer_hole_card();
-                    }
-                    if privs.contains(Privileges::SHOE_ORDER) {
-                        let ctx = OracleContext {
-                            table: table.clone(),
-                            strategies: strats.clone(),
-                            seat_rngs: seat_rngs.clone(),
-                            my_seat: seat,
-                        };
-                        strats[seat].set_oracle_context(ctx);
-                    }
+                    wire_privileges(&table, &mut strats, &seat_rngs, seat, &mut view.hole_card);
 
                     let take = strats[seat].even_money(&view, &mut seat_rngs[seat]);
 

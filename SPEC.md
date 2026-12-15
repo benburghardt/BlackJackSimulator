@@ -523,6 +523,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M6 | EV calculator, `basic_computed`, `strategy compute/diff` | Validation in Section 7 passes |
 | M7 | `oracle_hole`, `oracle_shoe` | Benchmarks recorded; oracle constraints enforced |
 | M8 | Sweeps, `bj-py` (`run` + minimal `Env`), example experiments (Section 14) | Each example runs end to end |
+| M9 | Phase 2 visualizer, live stepping: `bj-viz` Tauri app driving a `Table` from an experiment config (Section 15) | The app steps, plays and pauses a live table; `docs/spec/viz.md` requirements are active |
 
 ---
 

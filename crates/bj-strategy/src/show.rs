@@ -22,8 +22,8 @@ pub fn format_chart(chart: &CompiledChart) -> String {
     for total in 4u8..=21 {
         let idx = (total - 4) as usize;
         write!(out, "{total:>4}  ").unwrap();
-        for col in 0..10 {
-            write!(out, " {:<4}", chart.hard[idx][col]).unwrap();
+        for cell in &chart.hard[idx] {
+            write!(out, " {cell:<4}").unwrap();
         }
         writeln!(out).unwrap();
     }
@@ -40,8 +40,8 @@ pub fn format_chart(chart: &CompiledChart) -> String {
             format!("A,{}", total - 11)
         };
         write!(out, "{label:>4}  ").unwrap();
-        for col in 0..10 {
-            write!(out, " {:<4}", chart.soft[idx][col]).unwrap();
+        for cell in &chart.soft[idx] {
+            write!(out, " {cell:<4}").unwrap();
         }
         writeln!(out).unwrap();
     }
@@ -59,8 +59,8 @@ pub fn format_chart(chart: &CompiledChart) -> String {
             v => format!("{v},{v}"),
         };
         write!(out, "{label:>4}  ").unwrap();
-        for col in 0..10 {
-            write!(out, " {:<4}", chart.pairs[idx][col]).unwrap();
+        for cell in &chart.pairs[idx] {
+            write!(out, " {cell:<4}").unwrap();
         }
         writeln!(out).unwrap();
     }

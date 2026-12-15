@@ -10,6 +10,8 @@ aggregation. `bj-io` provides Parquet/CSV writers for per-hand and per-decision
 data, the Excel workbook, and the shared run-with-output path (`run`).
 `bj-cli` provides the `bjsim` binary and `bj-py` the `bjsim` Python package;
 both are thin layers over `bj_io::run` (and, for `Env`, `bj_sim::env`).
+`bj-viz` is the Phase 2 Tauri visualizer, a thin layer over `bj_sim::live`;
+it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-placement.md)).
 
 ```
 ┌──────────────────────┐  ┌────────────────────┐
@@ -121,6 +123,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `bj-core::table`, `bj-strategy::chart` | know about Parquet or file I/O |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
+| `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
 
 ### bj-io modules
 
@@ -140,7 +143,14 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
 crate is needed.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md)
+### bj-viz
+
+`src/main.rs` holds one `LiveTable` + `TableView` session behind two Tauri
+commands (`open_experiment`, `step`). The frontend in `ui/` (vanilla
+TypeScript + Vite) renders the serialized `TableView` and owns only the
+play timer.
+
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md)
 
 ## Key flows
 
@@ -202,6 +212,26 @@ applied, `[sweep]` removed), not the original file. That is what makes every
 point replayable; comments from the original file are not kept.
 
 Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-011`
+
+### Visualizer step
+
+1. Opening a file builds a `LiveTable`, seeded as chunk 0 of a run of that
+   file, and an empty `TableView`
+2. `step(n)` pops `n` events. When the queue is empty, `LiveTable` moves the
+   engine one `Step` (shuffle if needed and begin a round, or ask a seat's
+   strategy and `apply`), which queues every event that step emitted
+3. Each event is applied to `TableView`; the view and the events go to the UI
+
+**Non-obvious:** `TableView` never reads the engine. It reconstructs hands
+from events alone (a `Split` is placed using the split decision just before
+it), so the same code can draw a replayed event log. Under US peek the hole
+card is face down until `HoleCardRevealed`; under ENHC the `DealerHole` deal
+comes after play and is face up. The view's count follows the engine's rules
+from events too: a face-down hole card leaves the shoe at once but is counted
+at reveal, and a mid-round `Shuffle` (shoe refill) restarts the count from the
+cards visible on the table.
+
+Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`, `FR-VIZ-005`
 
 ## Data model
 

@@ -11,6 +11,7 @@ pub mod rows;
 pub mod collector;
 pub mod sweep;
 pub mod env;
+pub mod live;
 
 pub use config::{ExperimentConfig, OutputConfig, OutputFormat};
 pub use error::SimError;
@@ -21,3 +22,4 @@ pub use collector::RoundCollector;
 pub use excel_aggregator::ExcelAccumulator;
 pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
 pub use env::{AgentEnv, AgentObs, EnvStep};
+pub use live::{LiveEvent, LiveTable, TableView};
