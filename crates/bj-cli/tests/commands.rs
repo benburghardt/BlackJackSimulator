@@ -92,6 +92,27 @@ fn bench_prints_rounds_per_second() {
     assert!(text.starts_with("dealer_mimic: ") && text.contains(" rounds/sec"), "{text}");
 }
 
+// [FR-STRAT-029]
+#[test]
+fn a_trained_model_is_validated_timed_and_described() {
+    const MODEL: &str = "strategies/trained_6d_s17.json";
+    let out = bjsim(&["validate", "experiments/trained_player.toml"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let text = String::from_utf8_lossy(&bjsim(&["bench", "--strategy", MODEL]).stdout).into_owned();
+    assert!(text.contains(" rounds/sec") && text.contains("the model's own rules"), "{text}");
+
+    let out = bjsim(&["strategy", "show", MODEL]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    for part in ["trained_6d_s17", "no chart", "sha256: ", "decks = 6", "surrender = \"late\"", "held_out"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let out = bjsim(&["strategy", "diff", "book_card", MODEL]);
+    assert!(!out.status.success() && stderr(&out).contains("no chart"), "{}", stderr(&out));
+    let missing = bjsim(&["strategy", "show", "missing.json"]);
+    assert!(stderr(&missing).contains("missing.json"), "{}", stderr(&missing));
+}
+
 /// The dollar value adds dollars to what is shown and changes nothing else.
 /// [FR-BET-009] [FR-BET-010]
 #[test]

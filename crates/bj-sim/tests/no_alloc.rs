@@ -32,8 +32,13 @@ static ALLOC: CountingAlloc = CountingAlloc;
 
 #[test]
 fn rounds_with_output_off_allocate_nothing() {
-    for (surrender, bankroll) in [("late", ""), ("early_all", ""), ("late", "[bankroll]\nunits = 20")] {
-        let config = config(surrender, bankroll);
+    let tables = [
+        ("late surrender", config("late", "")),
+        ("early surrender", config("early_all", "")),
+        ("a bankroll", config("late", "[bankroll]\nunits = 20")),
+        ("a trained model", trained_player()),
+    ];
+    for (table, config) in tables {
         let strategies = resolve_seats(&config).unwrap();
         let betting = Betting::from_config(&config).unwrap();
         let allocs = |rounds| {
@@ -42,8 +47,18 @@ fn rounds_with_output_off_allocate_nothing() {
             ALLOCS.get() - before
         };
         let setup = allocs(0);
-        assert_eq!(allocs(20_000) - setup, 0, "{surrender} {bankroll}: beyond the {setup} that set up a chunk");
+        assert_eq!(allocs(20_000) - setup, 0, "{table}: beyond the {setup} that set up a chunk");
     }
+}
+
+/// Its rules leave it no place at the table below. [FR-STRAT-029]
+fn trained_player() -> ExperimentConfig {
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../../strategies/trained_6d_s17.json");
+    ExperimentConfig::from_toml(&format!(
+        "[experiment]\nname = 'no_alloc'\nrounds = 500\nseed = 1\n[rules]\nsurrender = 'late'\n\
+         [[seats]]\nstrategy = '{model}'\n[[seats]]\nstrategy = 'noisy'\nbase = '{model}'\nerror_rate = 0.1\n"
+    ))
+    .unwrap()
 }
 
 fn config(surrender: &str, bankroll: &str) -> ExperimentConfig {
