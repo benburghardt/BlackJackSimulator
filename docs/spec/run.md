@@ -295,10 +295,10 @@ the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
 
 **Constraints:**
 - With a fresh shoe every round, the simulated edge is within 3 standard errors
-  of the published continuous-shuffler figure, plus the source's own correction
-  between its total-dependent and continuous-shuffle figures. The source applies
-  one correction per deck count whatever the other rules, so its figure is not
-  known more closely than that.
+  of the published "continuous shuffler" figure, plus the correction the source
+  itself makes from its exact figure, for composition-dependent play, to
+  total-dependent basic strategy. It applies one correction per deck count
+  whatever the other rules, so its figure is not known more closely than that.
 - Dealing a normal shoe to a cut card, the comparison is with the published
   cut-card figure, and the tolerance adds half the published cut-card effect,
   because the source does not say where its cut card is.
