@@ -118,6 +118,9 @@ pays +1 unit and ends the hand.
 - ENHC with `enhc_lose = original_bet_only`: only the original 1 unit is lost
   to dealer blackjack, not doubled/split bets.
 - Player bust loses even if the dealer also busts.
+- ENHC: a player blackjack against an ace or ten is settled only after the
+  dealer's second card, even when no other hand is live, because a dealer
+  blackjack turns it into a push.
 
 **Acceptance:**
 - One scenario test per row of SPEC.md §5.3.

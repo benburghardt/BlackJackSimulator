@@ -1436,3 +1436,24 @@ fn player_blackjack_is_still_offered_even_money_or_insurance() {
         assert_net(&result, 0, 1.5);
     }
 }
+
+/// ENHC: the dealer's second card is drawn even if only blackjacks are left,
+/// because it decides between a win and a push. No further card is drawn.
+#[test]
+fn enhc_player_blackjack_waits_for_the_dealers_second_card() {
+    let rules = Rules { hole_card: HoleCardRule::Enhc, ..one_seat() };
+    for (up, second, net) in
+        [(ACE, KING, 0.0), (TEN, ACE, 0.0), (ACE, FIVE, 1.5), (TEN, FIVE, 1.5)]
+    {
+        let shoe = vec![c(ACE), c(up), c(KING), c(second)];
+        let (result, asked, _) = play_recording_seats(shoe, rules.clone(), Action::Hit);
+        assert!(asked.is_empty());
+        assert_eq!(result.dealer_cards.len(), 2);
+        assert_net(&result, 0, net);
+    }
+    // A seven cannot make a dealer blackjack, so nothing is drawn.
+    let shoe = vec![c(ACE), c(SEVEN), c(KING), c(TEN)];
+    let (result, _, _) = play_recording_seats(shoe, rules, Action::Hit);
+    assert_eq!(result.dealer_cards.len(), 1);
+    assert_net(&result, 0, 1.5);
+}

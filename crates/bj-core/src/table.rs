@@ -760,17 +760,17 @@ impl Table {
     // -----------------------------------------------------------------------
 
     fn do_dealer_play(&mut self, obs: &mut dyn Observer) -> Step {
-        // Check if dealer needs to play.
-        if !self.rules.dealer_plays_if_all_resolved && self.all_hands_resolved() {
-            self.reveal_hole_card(obs);
-            return self.settle_round(obs);
-        }
+        // With no live hand left the dealer takes no more cards than it must.
+        let skip_draw = !self.rules.dealer_plays_if_all_resolved && self.all_hands_resolved();
 
-        // Reveal hole card (US peek — if BJ was checked and no BJ, it was kept aside).
+        // US peek: turn up the hole card, which the peek showed is no blackjack.
         self.reveal_hole_card(obs);
 
         // ENHC: draw the second card now.
-        if self.rules.hole_card == HoleCardRule::Enhc && self.dealer_hand.cards.len() == 1 {
+        if self.rules.hole_card == HoleCardRule::Enhc
+            && self.dealer_hand.cards.len() == 1
+            && (!skip_draw || self.dealer_blackjack_would_matter())
+        {
             let hole = self.deal_card(obs);
             self.dealer_hand.push(hole);
             obs.observe(&GameEvent::Deal {
@@ -783,6 +783,10 @@ impl Table {
                 self.dealer_blackjack = true;
                 return self.settle_round(obs);
             }
+        }
+
+        if skip_draw {
+            return self.settle_round(obs);
         }
 
         // Dealer draws per S17/H17 rules.
@@ -803,6 +807,14 @@ impl Table {
         }
 
         self.settle_round(obs)
+    }
+
+    /// ENHC with no live hand left: whether a dealer blackjack, still possible
+    /// with this up-card, would change a result. It turns a player blackjack
+    /// from a win into a push. [FR-ENGINE-005]
+    fn dealer_blackjack_would_matter(&self) -> bool {
+        matches!(self.dealer_hand.cards[0].value(), 1 | 10)
+            && self.seats.iter().any(|s| s.hands[0].is_blackjack())
     }
 
     /// Whether all player hands are resolved (bust, surrendered, BJ, stood after split aces).
