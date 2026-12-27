@@ -125,10 +125,7 @@ impl RoundCollector {
         }
 
         // Compute book action via chart lookup. [FR-IO-007]
-        let splitting_allowed = view.allowed.is_allowed(Action::Split)
-            || (view.is_pair && view.num_cards == 2);
-        let code = self.book_chart.lookup(view, splitting_allowed);
-        let book_action = code.resolve(view.allowed, self.das);
+        let book_action = self.book_chart.action(view, self.das);
 
         let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
 

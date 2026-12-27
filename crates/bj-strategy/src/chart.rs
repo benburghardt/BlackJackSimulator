@@ -40,8 +40,7 @@ impl CompiledChart {
     /// The one place charts are read: playing a seat and scoring other seats
     /// against a reference chart must not differ.
     pub fn action(&self, view: &DecisionView, das: bool) -> Action {
-        let can_split = view.allowed.is_allowed(Action::Split);
-        self.lookup(view, can_split).resolve(view.allowed, das)
+        self.lookup(view).resolve(view.allowed, das)
     }
 
     /// Look up the cell code for a given hand state.
@@ -51,14 +50,9 @@ impl CompiledChart {
     /// 2. Else soft hand → soft table
     /// 3. Else → hard table
     ///
-    /// `splitting_allowed` can only rule a split out. A pair the table will not
-    /// let split (`view.allowed`) is always looked up by its total, except that
-    /// `Rp` still surrenders if it can.
-    pub fn lookup(
-        &self,
-        view: &DecisionView,
-        splitting_allowed: bool,
-    ) -> CellCode {
+    /// A pair the table will not let split (`view.allowed`) is looked up by its
+    /// total, except that `Rp` still surrenders if it can.
+    pub fn lookup(&self, view: &DecisionView) -> CellCode {
         let col = dealer_col(view.dealer_up.value());
 
         // Check pair table first.
@@ -66,7 +60,7 @@ impl CompiledChart {
             let pair_value = view.cards[0].value();
             let pair_idx = (pair_value - 1) as usize; // value 1(A)→0, 2→1, ..., 10→9
             let cell = self.pairs[pair_idx][col];
-            let can_split = splitting_allowed && view.allowed.is_allowed(Action::Split);
+            let can_split = view.allowed.is_allowed(Action::Split);
             let surrenders = cell == CellCode::Rp && view.allowed.is_allowed(Action::Surrender);
             if (can_split && cell.is_split()) || surrenders {
                 return cell;
@@ -193,7 +187,7 @@ mod tests {
             bj_core::card::TWO,
             AllowedActions::HIT | AllowedActions::STAND,
         );
-        assert_eq!(chart.lookup(&view, false), CellCode::S);
+        assert_eq!(chart.lookup(&view), CellCode::S);
     }
 
     #[test]
@@ -205,7 +199,7 @@ mod tests {
             bj_core::card::TWO,
             AllowedActions::HIT | AllowedActions::STAND,
         );
-        assert_eq!(chart.lookup(&view, false), CellCode::H);
+        assert_eq!(chart.lookup(&view), CellCode::H);
     }
 
     #[test]
@@ -217,7 +211,7 @@ mod tests {
             bj_core::card::TWO,
             AllowedActions::HIT | AllowedActions::STAND,
         );
-        assert_eq!(chart.lookup(&view, false), CellCode::S);
+        assert_eq!(chart.lookup(&view), CellCode::S);
     }
 
     #[test]
@@ -229,7 +223,7 @@ mod tests {
             bj_core::card::TWO,
             AllowedActions::HIT | AllowedActions::STAND,
         );
-        assert_eq!(chart.lookup(&view, false), CellCode::H);
+        assert_eq!(chart.lookup(&view), CellCode::H);
     }
 
     #[test]
@@ -249,7 +243,7 @@ mod tests {
             bj_core::card::TWO,
             AllowedActions::HIT | AllowedActions::STAND | AllowedActions::SPLIT,
         );
-        assert_eq!(chart.lookup(&view, true), CellCode::P);
+        assert_eq!(chart.lookup(&view), CellCode::P);
     }
 
     #[test]
@@ -264,7 +258,7 @@ mod tests {
             AllowedActions::HIT | AllowedActions::STAND | AllowedActions::DOUBLE,
         );
         // Hard 10 is index 6, default is H
-        assert_eq!(chart.lookup(&view, true), CellCode::H);
+        assert_eq!(chart.lookup(&view), CellCode::H);
     }
 
     /// A pair that cannot be split is played by its total. [FR-STRAT-003]
