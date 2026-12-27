@@ -287,11 +287,10 @@ The three validations of SPEC §7 run as statistical tests, at least as large
 and as strict as given there. They are slow, so they are ignored by default.
 
 **Constraints:**
-- The `explore` comparison (SPEC §7, validation 3) leaves out the pairs the
-  chart splits, and the split action everywhere. `explore` also randomizes the
-  first decision of each split hand, so its runs hold no value for "split, then
-  play well". A second test covers those cells: it plays every action of every
-  cell on the same shoes.
+- The `explore` comparison (SPEC §7, validation 3) covers every cell and every
+  action, splits included: only the play on the original two cards is random,
+  and the chart plays the hands after a split (`FR-STRAT-018`). A second,
+  sharper test plays every action of every cell on the same shoes.
 - With one or two decks, a few computed cells are not the best play or differ
   from the published chart, because drawn cards are not removed from the shoe
   ([ADR-0010](../decisions/0010-limits-of-the-ev-approximation.md)). The tests
@@ -425,6 +424,9 @@ training data.
 - `shoe` is the ceiling per shoe, not strictly per round, so results report
   both net per round and net per shoe. A shoe cut short by the end of a chunk
   is left out of the per-shoe figure.
+- For `shoe`, quote the confidence interval per shoe. The one per round treats
+  rounds as independent, but the plan trades the rounds of a shoe against each
+  other.
 - A round that ends at or past the cut ends the plan: the next shoe is unknown.
   So does one that runs out of cards and reshuffles (`FR-ENGINE-009`), though
   the oracle foresees the refilled cards for the rest of that round.
