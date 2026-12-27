@@ -12,6 +12,8 @@ pub struct DecisionView {
     pub num_cards: usize,
     pub is_split_hand: bool,
     pub split_depth: u8,
+    /// Hands the seat holds now, this one included. [FR-STRAT-026]
+    pub num_hands: u8,
     pub dealer_up: Card,
     pub allowed: AllowedActions,
     pub cards_remaining: usize,

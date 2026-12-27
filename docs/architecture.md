@@ -108,6 +108,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `ev` | EV calculator: composition, dealer dist, player EVs | `cell`, `bj-core::rules` | know about charts or file I/O |
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
+| `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
+| `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
 ### bj-sim modules
 

@@ -987,6 +987,7 @@ impl Table {
             num_cards: hand.num_cards(),
             is_split_hand: hand.is_split_hand,
             split_depth: hand.split_depth,
+            num_hands: self.seats[seat].num_hands(),
             dealer_up: self.dealer_hand.cards[0],
             allowed,
             cards_remaining: self.shoe.cards_remaining(),

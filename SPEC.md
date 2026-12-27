@@ -230,7 +230,7 @@ pub trait Strategy: Send + CloneBox {
 }
 ```
 
-`DecisionView` includes the player's cards and totals, `is_soft`, `is_pair`, `num_cards`, `is_split_hand`, `split_depth`, the dealer up-card, `allowed_actions`, cards remaining, the per-rank remaining counts, and the running and true counts.
+`DecisionView` includes the player's cards and totals, `is_soft`, `is_pair`, `num_cards`, `is_split_hand`, `split_depth`, the seat's number of hands, the dealer up-card, `allowed_actions`, cards remaining, the per-rank remaining counts, and the running and true counts.
 
 **Privileged fields** are `hole_card: Option<u8>` and a `table_snapshot` used for oracle look-ahead. They are populated **only** when `privileges()` asks for them. This makes it structurally impossible for a normal strategy to cheat.
 
@@ -302,8 +302,9 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 | `explore` | At a seat's **first** decision on its original two cards, takes a uniformly random legal action, then follows `base`, on split hands too. Scope `all` randomizes every play. Produces unbiased per-situation, per-action EV estimates, so basic strategy can be checked empirically. | `base`, `base_params`, `scope` = `first_decision` (default) \| `all` |
 | `oracle_hole` | Sees the dealer's hole card. Picks the action with the highest EV given the dealer's full two-card hand (Section 7). Takes insurance exactly when the dealer has blackjack (with US peek this affects only the insurance decision). | `mode` = `approx` \| `exact` |
 | `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`). | `objective` = `round` (default) \| `shoe`, `round_cost` (default 0, `shoe` only) |
+| `perfect_counter` | Knows the exact composition of the unseen cards, but no future card and not the hole card. Picks the action with the highest EV, and insures exactly when more than a third of the unseen cards are tens (`FR-STRAT-026`). | |
 
-Insurance defaults to never for every strategy except the oracles, and every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
+Insurance defaults to never for every strategy except the oracles and `perfect_counter`, and every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
 
 ### 6.6 `oracle_shoe` details
 - The seat receives a `table_snapshot` (a clone of the `Table`, including other seats' strategies and RNG states).

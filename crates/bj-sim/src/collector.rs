@@ -407,6 +407,7 @@ mod tests {
             num_cards: hand.num_cards(),
             is_split_hand: false,
             split_depth: 0,
+            num_hands: 1,
             dealer_up: Card::new(dealer_up),
             allowed: AllowedActions::new(AllowedActions::HIT | AllowedActions::STAND),
             cards_remaining: 300,

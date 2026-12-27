@@ -4,7 +4,8 @@ use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
-    OracleObjective, OracleShoeStrategy, Privileges, RandomStrategy, Strategy, WithInsurance,
+    OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
+    Strategy, WithInsurance,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
@@ -193,6 +194,8 @@ fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strateg
         "oracle_shoe" => {
             Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
         }
+        // [FR-STRAT-026]
+        "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::new(rules))),
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {
