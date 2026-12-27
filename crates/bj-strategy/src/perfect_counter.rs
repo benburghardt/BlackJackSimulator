@@ -5,6 +5,7 @@ use bj_core::rules::Rules;
 use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::counter_ev::{even_money_pays, insurance_pays, ActionValues, CounterEv};
+use crate::insurance::InsuranceSetting;
 use crate::strategy::{SeatRng, Strategy};
 
 /// Plays each decision for the highest EV given exactly which cards are unseen.
@@ -17,7 +18,17 @@ pub struct PerfectCounterStrategy {
 
 impl PerfectCounterStrategy {
     pub fn new(rules: &Rules) -> Self {
-        Self { ev: CounterEv::new(rules), blackjack_payout: rules.blackjack_payout }
+        Self::with_insurance(rules, None)
+    }
+
+    /// For a seat with an insurance setting. The setting is applied by
+    /// `WithInsurance`; here it only counts toward the value of declining early
+    /// surrender. [FR-STRAT-017]
+    pub fn with_insurance(rules: &Rules, setting: Option<InsuranceSetting>) -> Self {
+        Self {
+            ev: CounterEv::with_insurance(rules, setting),
+            blackjack_payout: rules.blackjack_payout,
+        }
     }
 
     /// EV of each legal action, as `decide` compares them.

@@ -130,15 +130,21 @@ pub fn resolve_strategy(
     seat: &SeatConfig,
     rules: &Rules,
 ) -> Result<Box<dyn Strategy>, SimError> {
-    let strategy = resolve_unwrapped(seat, rules)?;
-    Ok(match insurance_setting(seat)? {
+    let insurance = insurance_setting(seat)?;
+    let strategy = resolve_unwrapped(seat, rules, insurance)?;
+    Ok(match insurance {
         Some(setting) => Box::new(WithInsurance::new(strategy, setting)),
         None => strategy,
     })
 }
 
-/// The seat's strategy, before its `insurance` setting is applied.
-fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strategy>, SimError> {
+/// The seat's strategy, before its `insurance` setting is applied. The setting
+/// is still given to a strategy whose plays depend on it, a base included.
+fn resolve_unwrapped(
+    seat: &SeatConfig,
+    rules: &Rules,
+    insurance: Option<InsuranceSetting>,
+) -> Result<Box<dyn Strategy>, SimError> {
     let das = rules.double_after_split;
 
     match seat.strategy.as_str() {
@@ -159,11 +165,11 @@ fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strateg
         }
         "noisy" => {
             let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
-            let base = resolve_strategy(&base_seat(seat)?, rules)?;
+            let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
         "explore" => {
-            let base = resolve_strategy(&base_seat(seat)?, rules)?;
+            let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             // [FR-STRAT-018]
             let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
                 None | Some("first_decision") => ExploreScope::FirstDecision,
@@ -195,7 +201,7 @@ fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strateg
             Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
         }
         // [FR-STRAT-026]
-        "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::new(rules))),
+        "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::with_insurance(rules, insurance))),
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {

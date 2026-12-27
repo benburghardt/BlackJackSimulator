@@ -5,11 +5,11 @@
 //! small enough to search exhaustively and some of them run out mid-round.
 
 use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
-use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::{Action, Card, Decision, Shoe, Step, Table};
 use bj_strategy::{
-    book_card, ChartStrategy, DealerMimic, OracleContext, OracleHoleMode, OracleHoleStrategy,
-    OracleObjective, OracleShoeStrategy, Privileges, SeatRng, Strategy,
+    book_card, ChartStrategy, DealerMimic, InsuranceSetting, OracleContext, OracleHoleMode,
+    OracleHoleStrategy, OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges,
+    SeatRng, Strategy, WithInsurance,
 };
 use rand::{Rng, SeedableRng};
 
@@ -353,30 +353,8 @@ fn plan_is_solved_again_when_play_is_elsewhere() {
     }
 }
 
-/// A seat whose insurance answer is fixed, whatever its oracle would say.
-#[derive(Clone)]
-struct FixedInsurance(OracleShoeStrategy, bool);
-
-impl Strategy for FixedInsurance {
-    fn id(&self) -> &str {
-        self.0.id()
-    }
-    fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action {
-        self.0.decide(view, rng)
-    }
-    fn insurance(&mut self, _: &InsuranceView, _: &mut SeatRng) -> bool {
-        self.1
-    }
-    fn privileges(&self) -> Privileges {
-        self.0.privileges()
-    }
-    fn set_oracle_context(&mut self, ctx: OracleContext) {
-        self.0.set_oracle_context(ctx)
-    }
-}
-
 /// Early surrender is weighed against the insurance the seat will really
-/// take, not the insurance the oracle would like. [FR-STRAT-025]
+/// take, not the insurance the oracle would like. [FR-STRAT-025] [FR-STRAT-017]
 #[test]
 fn look_ahead_uses_the_seats_own_insurance_answer() {
     let early_surrender = |rules: &mut Rules| {
@@ -391,7 +369,9 @@ fn look_ahead_uses_the_seats_own_insurance_answer() {
     {
         for take in [false, true] {
             for seed in 0..500 {
-                let seat = FixedInsurance(OracleShoeStrategy::with_objective(objective), take);
+                let setting = if take { InsuranceSetting::Always } else { InsuranceSetting::Never };
+                let oracle = Box::new(OracleShoeStrategy::with_objective(objective));
+                let seat = WithInsurance::new(oracle, setting);
                 let mut s = small_shoe(seed, seat, early_surrender);
                 if s.table.needs_shuffle() {
                     continue;
@@ -412,4 +392,26 @@ fn look_ahead_uses_the_seats_own_insurance_answer() {
             }
         }
     }
+}
+
+/// A perfect counter beside the oracle plays by the cards the oracle's choices
+/// reveal, so the plan holds only if the look-ahead shows it the same
+/// composition as play does. [FR-STRAT-025] [FR-STRAT-026]
+#[test]
+fn shoe_objective_equals_brute_force_beside_a_perfect_counter() {
+    let mut multi_round = 0;
+    for seed in 0..400 {
+        let mut s = small_shoe(seed, shoe_oracle(0.0), |rules| rules.seats = 2);
+        if s.table.needs_shuffle() {
+            continue;
+        }
+        s.strategies[1 - s.seat] = Box::new(PerfectCounterStrategy::new(s.table.rules()));
+        let mut t = s.table.clone();
+        let step = t.begin_round(&mut ());
+        let best = brute_force(t, step, &mut s.strategies, &mut s.rngs, s.seat, Some(0.0));
+        let (net, rounds, _) = play_shoe(&mut s.table, &mut s.strategies, &mut s.rngs, s.seat);
+        assert!((net - best).abs() < 1e-9, "seed {seed}: played {net}, best {best}");
+        multi_round += (rounds > 1) as u32;
+    }
+    assert!(multi_round > 100, "{multi_round}");
 }

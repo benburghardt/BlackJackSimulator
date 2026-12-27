@@ -10,6 +10,8 @@ use bj_core::card::NUM_VALUES;
 use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
 use bj_core::view::DecisionView;
 
+use crate::insurance::InsuranceSetting;
+
 /// Unseen cards by value, as in `DecisionView::remaining_by_value`.
 type Counts = [u16; NUM_VALUES];
 
@@ -743,6 +745,8 @@ const MAX_CACHED_ODDS: usize = 20_000;
 /// Computes the EV of every legal action from the unseen composition. [FR-STRAT-026]
 pub struct CounterEv {
     rules: Rules,
+    /// The seat's own insurance answer; `None` insures when it pays.
+    insurance: Option<InsuranceSetting>,
     dealer: Arc<DealerTable>,
     cache: OddsCache,
 }
@@ -752,6 +756,7 @@ impl Clone for CounterEv {
     fn clone(&self) -> Self {
         CounterEv {
             rules: self.rules.clone(),
+            insurance: self.insurance,
             dealer: Arc::clone(&self.dealer),
             cache: OddsCache::default(),
         }
@@ -760,11 +765,15 @@ impl Clone for CounterEv {
 
 impl CounterEv {
     pub fn new(rules: &Rules) -> Self {
+        Self::with_insurance(rules, None)
+    }
+
+    pub fn with_insurance(rules: &Rules, insurance: Option<InsuranceSetting>) -> Self {
         // Under ENHC with every bet lost to a blackjack, doubling and splitting
         // risk more, so blackjack stays among the dealer's outcomes. Otherwise
         // the play is valued given no blackjack.
         let dealer = DealerTable::shared(rules.dealer_hits_soft_17, loses_all_bets(rules));
-        CounterEv { rules: rules.clone(), dealer, cache: OddsCache::default() }
+        CounterEv { rules: rules.clone(), insurance, dealer, cache: OddsCache::default() }
     }
 
     /// Whether this decision is the early-surrender offer, made before the peek.
@@ -778,8 +787,8 @@ impl CounterEv {
     ///
     /// After a peek the values are given no dealer blackjack. At an
     /// early-surrender offer they are taken before the peek, and those of the
-    /// other actions, which all decline, include the insurance bet when it will
-    /// be worth taking. Under ENHC with `original_bet_only`, the one bet the
+    /// other actions, which all decline, include the insurance bet the seat will
+    /// be offered next, as far as it takes it. Under ENHC with `original_bet_only`, the one bet the
     /// seat loses to a blackjack is counted in full for each of its hands.
     pub fn action_values(&mut self, view: &DecisionView) -> ActionValues {
         let up = view.dealer_up.value();
@@ -824,15 +833,14 @@ impl CounterEv {
         let one_bet_lost = !us_peek && self.rules.enhc_lose == EnhcLose::OriginalBetOnly;
         if (before_peek || one_bet_lost) && partner != 0 && total > 0 {
             let p = counts[partner as usize] as f64 / total as f64;
-            let insurance = if before_peek
-                && up == 1
-                && self.rules.insurance_offered
-                && insurance_pays(&counts)
-            {
-                1.5 * p - 0.5
-            } else {
-                0.0
+            let taken = match self.insurance {
+                _ if !(before_peek && up == 1 && self.rules.insurance_offered) => 0.0,
+                Some(InsuranceSetting::Never) => 0.0,
+                Some(InsuranceSetting::Always) => 1.0,
+                Some(InsuranceSetting::Probability(chance)) => chance,
+                None => f64::from(insurance_pays(&counts)),
             };
+            let insurance = taken * (1.5 * p - 0.5);
             for ev in values.iter_mut().flatten() {
                 *ev = (1.0 - p) * *ev - p + insurance;
             }

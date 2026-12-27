@@ -1,11 +1,14 @@
 //! What each `[[seats]]` option of SPEC §6.5 changes at the table.
 
+use bj_core::{Action, AllowedActions, Card, DecisionView};
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, start_class_index};
 use bj_sim::resolve::resolve_seats;
 use bj_sim::{
     run_experiment, AgentEnv, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError,
 };
+use bj_strategy::SeatRng;
+use rand::SeedableRng;
 
 const HIT: u8 = 0;
 const STAND: u8 = 1;
@@ -89,6 +92,130 @@ fn insurance_setting_works_on_the_shoe_oracle() {
         rows.iter().filter(|r| r.allowed_mask != 0).map(|r| (r.round_in_chunk, r.action)).collect()
     };
     assert_eq!(plays(&with), plays(&without));
+}
+
+// [FR-STRAT-017] [FR-STRAT-025] Against a dealer ace with a ten under it, an
+// insured seat comes out even by declining early surrender, and one that never
+// insures does best to give up half its bet. Neither costs a card, so both
+// objectives choose alike.
+#[test]
+fn oracle_shoe_weighs_early_surrender_by_its_seats_insurance() {
+    for objective in ["round", "shoe"] {
+        for (setting, with_blackjack, without) in [("\"never\"", 0.0, -0.5), ("\"always\"", 1.0, 0.0)] {
+            let seat = format!("strategy = \"oracle_shoe\"\nobjective = \"{objective}\"\ninsurance = {setting}");
+            let config = config("surrender = \"early_all\"", &seat);
+            let strategies = resolve_seats(&config).unwrap();
+            let refs = ReferenceCharts::for_rules(&config.rules);
+            let mut collector = RoundCollector::new(0, refs, config.rules.shoe_size());
+            run_chunk(&config.rules, &strategies, config.seed, 0, 4_000, Some(&mut collector), 1, None, None);
+            let blackjacks: Vec<_> =
+                collector.hand_rows.iter().filter(|h| h.dealer_bj && h.dealer_up == 1).collect();
+            // The shoe plan steers clear of rounds it would lose this way.
+            assert!(blackjacks.len() > 20, "{}", blackjacks.len());
+            for h in blackjacks {
+                let want = if h.is_bj { with_blackjack } else { without };
+                assert_eq!(h.net + h.insurance_net, want, "{objective} {setting} {h:?}");
+            }
+        }
+    }
+}
+
+// [FR-STRAT-017] [FR-STRAT-026]
+#[test]
+fn insurance_setting_overrides_the_perfect_counter() {
+    let seat = "strategy = \"perfect_counter\"";
+    let own = share_taken(&decisions(800, "", seat), 6);
+    assert!(own > 0.0 && own < 0.5, "{own}");
+    for (setting, low, high) in [("\"never\"", 0.0, 0.0), ("\"always\"", 1.0, 1.0), ("{ p = 0.5 }", 0.3, 0.7)] {
+        let share = share_taken(&decisions(800, "", &format!("{seat}\ninsurance = {setting}")), 6);
+        assert!((low..=high).contains(&share), "{setting} took {share}");
+    }
+}
+
+// [FR-STRAT-017] [FR-STRAT-026] The setting reaches the counter's early-surrender
+// choice, through a wrapper too. With almost no tens left, 9-9 is worth playing
+// against an ace unless the seat then has to pay for insurance.
+#[test]
+fn perfect_counter_weighs_early_surrender_by_its_seats_insurance() {
+    let mut remaining_by_value = [24; 11];
+    remaining_by_value[0] = 0;
+    remaining_by_value[10] = 5;
+    let nine = Card::new(8);
+    let view = DecisionView {
+        cards: [nine, nine].into_iter().collect(),
+        hard_total: 18,
+        best_total: 18,
+        is_soft: false,
+        is_pair: true,
+        num_cards: 2,
+        is_split_hand: false,
+        split_depth: 0,
+        num_hands: 1,
+        dealer_up: Card::new(0),
+        allowed: AllowedActions::new(AllowedActions::STAND | AllowedActions::HIT | AllowedActions::SURRENDER),
+        cards_remaining: 219,
+        remaining_by_value,
+        running_count: 0,
+        true_count: 0.0,
+        hole_card: None,
+    };
+    let wrapped = "strategy = \"noisy\"\nerror_rate = 0.0\nbase = \"perfect_counter\"";
+    for seat in ["strategy = \"perfect_counter\"", wrapped] {
+        for (insurance, want) in [
+            ("", Action::Stand),
+            ("insurance = \"never\"", Action::Stand),
+            ("insurance = \"always\"", Action::Surrender),
+        ] {
+            let config = config("surrender = \"early_all\"", &format!("{seat}\n{insurance}"));
+            let mut strategy = resolve_seats(&config).unwrap().remove(0);
+            let action = strategy.decide(&view, &mut SeatRng::seed_from_u64(0));
+            assert_eq!(action, want, "{seat} {insurance}");
+        }
+    }
+}
+
+// [FR-STRAT-017] [FR-STRAT-025] A setting drawn at random cannot be planned
+// around, at either seat; the fixed ones can. Only the planning oracle minds.
+#[test]
+fn whole_shoe_oracle_rejects_insurance_by_chance() {
+    let load = |objective: &str, own: &str, neighbor: &str| {
+        let seats = format!(
+            "strategy = \"oracle_shoe\"\nobjective = \"{objective}\"\n{own}\n[[seats]]\n{neighbor}"
+        );
+        resolve_seats(&config("", &seats)).map(|_| ()).map_err(|e| e.to_string())
+    };
+    let book = "strategy = \"book_card\"";
+    for setting in ["\"never\"", "\"always\""] {
+        let insured = format!("insurance = {setting}");
+        assert_eq!(load("shoe", &insured, &format!("{book}\n{insured}")), Ok(()));
+        // A fixed answer does not make random play predictable.
+        let e = load("shoe", "", &format!("strategy = \"random\"\n{insured}")).unwrap_err();
+        assert!(e.contains("seat 1") && e.contains("cannot be predicted"), "{e}");
+    }
+    let chance = "insurance = { p = 0.5 }";
+    for (seat, own, neighbor) in [("seat 0", chance, book.to_string()), ("seat 1", "", format!("{book}\n{chance}"))] {
+        let e = load("shoe", own, &neighbor).unwrap_err();
+        assert!(e.contains(seat) && e.contains("cannot be predicted"), "{e}");
+        assert_eq!(load("round", own, &neighbor), Ok(()));
+    }
+    for counter in ["strategy = \"perfect_counter\"", "strategy = \"perfect_counter\"\ninsurance = \"always\""] {
+        assert_eq!(load("shoe", "", counter), Ok(()));
+    }
+}
+
+// [FR-STRAT-021] [FR-STRAT-025]
+#[test]
+fn whole_shoe_oracle_cannot_be_the_base_of_random_play() {
+    for wrapper in ["strategy = \"noisy\"\nerror_rate = 0.1", "strategy = \"explore\""] {
+        for insurance in ["", "insurance = \"never\""] {
+            let seat = |objective: &str| {
+                format!("{wrapper}\nbase = \"oracle_shoe\"\nbase_params = {{ objective = \"{objective}\" }}\n{insurance}")
+            };
+            let e = resolve_seats(&config("", &seat("shoe"))).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains("cannot be predicted"), "{e}");
+            assert!(resolve_seats(&config("", &seat("round"))).is_ok());
+        }
+    }
 }
 
 // [FR-STRAT-017]

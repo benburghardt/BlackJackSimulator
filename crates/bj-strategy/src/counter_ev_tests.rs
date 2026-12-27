@@ -460,6 +460,22 @@ fn fr_strat_026_early_surrender_counts_later_insurance() {
     let gain = 1.5 * 14.0 / 30.0 - 0.5;
     let diff = with.get(Action::Stand).unwrap() - without.get(Action::Stand).unwrap();
     assert!((diff - gain).abs() < 1e-12);
+
+    // What counts is what the seat's setting will do. [FR-STRAT-017]
+    let stand = |setting, v: &DecisionView| {
+        CounterEv::with_insurance(&offered, Some(setting)).action_values(v).get(Action::Stand).unwrap()
+    };
+    let declined = without.get(Action::Stand).unwrap();
+    let chance = InsuranceSetting::Probability(0.25);
+    assert_eq!(stand(InsuranceSetting::Never, &v), declined);
+    assert!((stand(InsuranceSetting::Always, &v) - declined - gain).abs() < 1e-12);
+    assert!((stand(chance, &v) - declined - 0.25 * gain).abs() < 1e-12);
+
+    // A seat that always insures pays for it when tens are scarce.
+    let counts = six_decks_without(&[10, 10, 6, 1]);
+    let v = view(&[10, 6], 1, counts, 1, PLAY | AllowedActions::SURRENDER);
+    assert!(!insurance_pays(&counts));
+    assert!(stand(InsuranceSetting::Always, &v) < stand(InsuranceSetting::Never, &v));
 }
 
 /// Insurance on either side of a third, and even money by payout. [FR-STRAT-026]
