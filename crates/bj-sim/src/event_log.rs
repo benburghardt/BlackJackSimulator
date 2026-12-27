@@ -13,8 +13,21 @@ use crate::error::SimError;
 use crate::live::{LiveEvent, TableView};
 use crate::replay::RunReplay;
 
-/// Raised when a change to the header or to `GameEvent` breaks old logs.
-const FORMAT_VERSION: u32 = 1;
+/// Raised when a change to the header or to `GameEvent` breaks old logs, or
+/// makes logs that older readers cannot play.
+const FORMAT_VERSION: u32 = 2;
+
+/// Version 2 added `BetPlaced`. Without betting options every bet is one unit,
+/// which has no event, so the log is still version 1. [FR-BET-001]
+fn version_for(config: &ExperimentConfig) -> u32 {
+    let one_unit = config.betting.limits.min == 1
+        && config.betting.bankroll.is_none()
+        && config.seats.iter().all(|s| {
+            let chooses = s.params.get("choose_bets").and_then(|v| v.as_bool());
+            !s.params.contains_key("bettor") && chooses != Some(true)
+        });
+    if one_unit { 1 } else { FORMAT_VERSION }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Header {
@@ -41,7 +54,7 @@ pub fn write_event_log(
 ) -> Result<(), SimError> {
     let mut replay = RunReplay::new(config.clone())?;
     let header = Header {
-        bjsim_events: FORMAT_VERSION,
+        bjsim_events: version_for(config),
         name: config.name.clone(),
         config_id: config.config_id,
         seats: config.seats.iter().map(|s| s.strategy.clone()).collect(),
@@ -85,9 +98,9 @@ impl RecordedLog {
         let raw: serde_json::Value =
             serde_json::from_str(first).map_err(|e| bad(1, format!("not an event log header: {e}")))?;
         match raw.get("bjsim_events").and_then(|v| v.as_u64()) {
-            Some(v) if v == FORMAT_VERSION as u64 => {}
+            Some(v) if (1..=FORMAT_VERSION as u64).contains(&v) => {}
             Some(v) => {
-                return Err(bad(1, format!("format version {v} is not supported (expected {FORMAT_VERSION})")))
+                return Err(bad(1, format!("format version {v} is not supported (expected 1 to {FORMAT_VERSION})")))
             }
             None => return Err(bad(1, "not an event log header".into())),
         }
@@ -170,6 +183,26 @@ mod tests {
             assert_eq!(format!("{e:?}"), format!("{:?}", replay.next_event().unwrap().unwrap()));
         }
         assert!(replay.next_event().unwrap().is_none());
+    }
+
+    /// A log is version 1 only if older readers can play it. [FR-BET-001]
+    /// [FR-BET-011]
+    #[test]
+    fn logs_with_bets_are_version_2() {
+        let log = |seat: &str| {
+            let text = format!(
+                "[experiment]\nname = \"v\"\nrounds = 100\nseed = 1\nchunk_rounds = 100\n\
+                 [[seats]]\nstrategy = \"oracle_shoe\"\n{seat}\n"
+            );
+            let mut out = Vec::new();
+            write_event_log(&ExperimentConfig::from_toml(&text).unwrap(), 100, &mut out).unwrap();
+            let log = String::from_utf8(out).unwrap();
+            (log.contains("\"bjsim_events\":2"), log.contains("BetPlaced"))
+        };
+        assert_eq!(log("objective = \"shoe\"\nchoose_bets = true"), (true, true));
+        assert_eq!(log("params = { objective = \"shoe\", choose_bets = true }"), (true, true));
+        assert_eq!(log("objective = \"shoe\"\nchoose_bets = false"), (false, false));
+        assert_eq!(log("bettor = { type = \"flat\", units = 2 }"), (true, true));
     }
 
     #[test]

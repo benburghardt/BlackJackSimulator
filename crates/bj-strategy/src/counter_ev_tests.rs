@@ -27,6 +27,7 @@ fn view(cards: &[u8], up: u8, counts: Counts, num_hands: u8, allowed: u8) -> Dec
         is_split_hand: num_hands > 1,
         split_depth: num_hands - 1,
         num_hands,
+        extra_bets: f64::INFINITY,
         dealer_up: Card::new(up - 1),
         allowed: AllowedActions::new(allowed),
         cards_remaining: counts.iter().sum::<u16>() as usize,
@@ -330,7 +331,7 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
                         not_hole: if loses_all_bets(&rules) { 0 } else { partner },
                     };
                     let start = shoe.key;
-                    let policy = split_policy(&mut shoe, pair, &rules);
+                    let policy = split_policy(&mut shoe, pair, &rules, true);
                     let mut best = f64::NEG_INFINITY;
                     let most = if pair == 1 && !rules.resplit_aces { hands + 1 } else { max_split_hands };
                     for limit in [hands + 1, most] {
@@ -410,7 +411,7 @@ fn fr_strat_026_split_aces_double_only_if_any_two_cards_may() {
             up: 6,
             not_hole: 0,
         };
-        split_policy(&mut shoe, 1, &rules).first.iter().filter(|&&p| p == FirstPlay::Double).count()
+        split_policy(&mut shoe, 1, &rules, true).first.iter().filter(|&&p| p == FirstPlay::Double).count()
     };
     assert!(doubles(DoubleOn::AnyTwo) > 0);
     assert_eq!(doubles(DoubleOn::NineToEleven), 0);
@@ -590,4 +591,50 @@ fn fr_strat_026_batched_odds_are_identical() {
             }
         }
     }
+}
+
+/// A seat short of money is valued as under rules that forbid what it cannot
+/// pay for, and more money is never worth less. [FR-BET-007] [FR-STRAT-026]
+#[test]
+fn fr_bet_007_split_value_follows_the_seats_funds() {
+    let ev = |rules: &Rules, pair: u8, up: u8, hands: u8, extra_bets: f64| {
+        let left = six_decks_without(&[pair, pair, up]);
+        let view = DecisionView { extra_bets, ..view(&[pair, pair], up, left, hands, AllowedActions::SPLIT) };
+        CounterEv::new(rules).action_values(&view).get(Action::Split).unwrap()
+    };
+    let rules = Rules { resplit_aces: true, ..Rules::default() };
+    let single = |double_after_split, max_split_hands| Rules { double_after_split, max_split_hands, ..rules.clone() };
+    for (pair, up) in [(1, 6), (2, 5), (4, 6), (8, 10), (9, 3)] {
+        for hands in [1, 2] {
+            let at = |extra| ev(&rules, pair, up, hands, extra);
+            // One bet pays for the split and nothing more.
+            assert_eq!(at(1.0), ev(&single(false, hands + 1), pair, up, hands, f64::INFINITY));
+            // Two bets more pay for a double on both hands.
+            assert!(at(3.0) >= ev(&single(true, hands + 1), pair, up, hands, f64::INFINITY));
+            assert!(at(1.0) <= at(2.0) && at(2.0) <= at(3.0) && at(3.0) <= at(6.0));
+            assert!((at(7.0) - at(f64::INFINITY)).abs() < 1e-12);
+        }
+    }
+    // Splitting fours against a six is only worth it for the doubles after it.
+    let four = |extra| ev(&rules, 4, 6, 1, extra);
+    assert!(four(f64::INFINITY) - four(1.0) > 0.05, "{} {}", four(f64::INFINITY), four(1.0));
+}
+
+/// Declining early surrender is worth no insurance to a seat that cannot buy it.
+/// [FR-BET-007] [FR-STRAT-026]
+#[test]
+fn fr_bet_007_early_surrender_counts_only_affordable_insurance() {
+    let rules = Rules { surrender: SurrenderRule::EarlyAll, ..Rules::default() };
+    let mut left = six_decks_without(&[10, 6, 1]);
+    for n in &mut left[2..=9] {
+        *n /= 2; // tens rich, so insurance pays
+    }
+    let stand = |extra_bets, insurance| {
+        let allowed = AllowedActions::STAND | AllowedActions::SURRENDER;
+        let view = DecisionView { extra_bets, ..view(&[10, 6], 1, left, 1, allowed) };
+        CounterEv::with_insurance(&rules, insurance).action_values(&view).get(Action::Stand).unwrap()
+    };
+    assert_eq!(stand(0.0, None), stand(f64::INFINITY, Some(InsuranceSetting::Never)));
+    assert_eq!(stand(0.5, None), stand(f64::INFINITY, None));
+    assert!(stand(0.0, None) < stand(0.5, None));
 }

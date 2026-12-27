@@ -24,13 +24,18 @@ fn validate_accepts_a_shipped_experiment() {
 #[test]
 fn validate_fails_with_the_message_of_run() {
     let bad = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bad.toml");
-    std::fs::write(&bad, "[experiment]\nname = \"bad\"\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = \"nobody\"\n")
-        .unwrap();
-    let bad = bad.to_str().unwrap();
-    let (validate, run) = (bjsim(&["validate", bad]), bjsim(&["run", bad]));
-    assert!(!validate.status.success() && !run.status.success());
-    assert!(stderr(&validate).contains("unknown strategy"), "{}", stderr(&validate));
-    assert_eq!(stderr(&validate), stderr(&run));
+    for (seat, why) in [
+        ("strategy = \"nobody\"", "unknown strategy"),
+        ("strategy = \"book_card\"\nbettor = \"nobody\"", "bettor: unknown type"),
+    ] {
+        let text = format!("[experiment]\nname = \"bad\"\nrounds = 10\nseed = 1\n[[seats]]\n{seat}\n");
+        std::fs::write(&bad, text).unwrap();
+        let path = bad.to_str().unwrap();
+        let (validate, run) = (bjsim(&["validate", path]), bjsim(&["run", path]));
+        assert!(!validate.status.success() && !run.status.success());
+        assert!(stderr(&validate).contains(why), "{}", stderr(&validate));
+        assert_eq!(stderr(&validate), stderr(&run));
+    }
 }
 
 // [FR-RUN-015] [FR-RUN-001] [FR-RUN-002] [FR-RUN-009]
@@ -52,6 +57,32 @@ fn validate_rejects_keys_that_nothing_reads() {
     assert!(error.contains("sweep point 0") && error.contains("error_rate"), "{error}");
 }
 
+/// Whether an oracle's bets can be planned is checked for every sweep point.
+/// [FR-RUN-015] [FR-RUN-009] [FR-BET-011]
+#[test]
+fn validate_checks_an_oracles_bets_at_every_sweep_point() {
+    let validate = |name: &str, seat: &str, sweep: &str| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let text = format!(
+            "[experiment]\nname = 'o'\nrounds = 500\nseed = 1\nchunk_rounds = 500\n[bankroll]\n\
+             [[seats]]\nstrategy = 'oracle_shoe'\nobjective = 'shoe'\n{seat}\n[sweep]\n{sweep}\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let out = bjsim(&["validate", path.to_str().unwrap()]);
+        (out.status.success(), stderr(&out))
+    };
+    let sweep = "'seats[0].params.choose_bets' = [false, true]\n'betting.max_bet' = [4, 12]\n'bankroll.units' = [5, 200]";
+    let (valid, error) = validate("oracle.toml", "", sweep);
+    assert!(valid, "{error}");
+    for (name, seat, sweep, why) in [
+        ("oracle_kelly.toml", "", "'seats[0].params.bettor' = ['flat', 'kelly']", "every later bet"),
+        ("oracle_both.toml", "bettor = 'flat'", "'seats[0].params.choose_bets' = [false, true]", "only one"),
+    ] {
+        let (valid, error) = validate(name, seat, sweep);
+        assert!(!valid && error.contains(why) && error.contains("point 1"), "{error}");
+    }
+}
+
 // [FR-RUN-016]
 #[test]
 fn bench_prints_rounds_per_second() {
@@ -59,4 +90,38 @@ fn bench_prints_rounds_per_second() {
     assert!(out.status.success(), "{}", stderr(&out));
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(text.starts_with("dealer_mimic: ") && text.contains(" rounds/sec"), "{text}");
+}
+
+/// The dollar value adds dollars to what is shown and changes nothing else.
+/// [FR-BET-009] [FR-BET-010]
+#[test]
+fn run_reports_betting_results_and_dollars() {
+    let run = |name: &str, betting: &str| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let text = format!(
+            "[experiment]\nname = \"m\"\nrounds = 5000\nseed = 1\nchunk_rounds = 1000\n{betting}\n\
+             [bankroll]\nunits = 30\nsession_rounds = 100\n[[seats]]\nstrategy = \"book_card\"\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let out = bjsim(&["run", path.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let manifest = bj_sim::Manifest::from_json(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        (stderr(&out), manifest)
+    };
+    let (units, plain) = run("units.toml", "");
+    let (dollars, priced) = run("dollars.toml", "[betting]\ndollars_per_unit = 25");
+    for text in [&units, &dollars] {
+        assert!(text.contains("per initial bet (mean 1.000") && text.contains("50 sessions of"), "{text}");
+        assert!(text.contains("risk of ruin: ") && text.contains("mean drawdown: "), "{text}");
+    }
+    assert!(!units.contains('$'), "{units}");
+    let drawdown = plain.seats[0].sessions.as_ref().unwrap().mean_drawdown.value;
+    assert!(dollars.contains(&format!("mean drawdown: {drawdown:.2} (${:.2})", 25.0 * drawdown)), "{dollars}");
+    assert_eq!(priced.experiment.dollars_per_unit, Some(25.0));
+    let seats = |m: &bj_sim::Manifest| serde_json::to_string(&m.seats).unwrap();
+    assert_eq!(seats(&plain), seats(&priced));
+
+    let bad = Path::new(env!("CARGO_TARGET_TMPDIR")).join("free.toml");
+    std::fs::write(&bad, "[experiment]\nname = \"m\"\nrounds = 10\nseed = 1\n[betting]\ndollars_per_unit = 0\n[[seats]]\nstrategy = \"book_card\"\n").unwrap();
+    assert!(stderr(&bjsim(&["validate", bad.to_str().unwrap()])).contains("dollars_per_unit"));
 }

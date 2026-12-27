@@ -4,6 +4,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use bj_core::Rules;
+use bj_strategy::BetLimits;
 
 use crate::error::SimError;
 
@@ -19,7 +20,101 @@ pub struct ExperimentConfig {
     pub config_id: u32,
     pub rules: Rules,
     pub seats: Vec<SeatConfig>,
+    pub betting: BettingConfig,
     pub output: OutputConfig,
+}
+
+/// The table's money rules; each seat's bettor is one of its params.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BettingConfig {
+    /// `[betting]`. [FR-BET-001]
+    pub limits: BetLimits,
+    /// `[bankroll]`; without it funds are unlimited and there are no sessions.
+    /// [FR-BET-006]
+    pub bankroll: Option<BankrollConfig>,
+    /// Shows amounts in dollars as well; no result depends on it. [FR-BET-010]
+    pub dollars_per_unit: Option<f64>,
+}
+
+/// What every seat starts a session with, and how long a session lasts. [FR-BET-006]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BankrollConfig {
+    pub units: u32,
+    pub session_rounds: u64,
+}
+
+impl Default for BankrollConfig {
+    fn default() -> Self {
+        BankrollConfig { units: 200, session_rounds: 500 }
+    }
+}
+
+impl BettingConfig {
+    fn from_raw(betting: Option<RawBetting>, bankroll: Option<BankrollConfig>) -> Result<Self, SimError> {
+        let default = BetLimits::default();
+        let betting = betting.unwrap_or_default();
+        let config = BettingConfig {
+            limits: BetLimits {
+                min: betting.min_bet.unwrap_or(default.min),
+                max: betting.max_bet.unwrap_or(default.max),
+            },
+            bankroll,
+            dollars_per_unit: betting.dollars_per_unit,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// From an object holding the `betting` and `bankroll` tables. [FR-RUN-013]
+    pub fn from_json(text: &str) -> Result<Self, SimError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            betting: Option<RawBetting>,
+            bankroll: Option<BankrollConfig>,
+        }
+        let raw: Raw = serde_json::from_str(text).map_err(|e| SimError::Config(format!("betting: {e}")))?;
+        Self::from_raw(raw.betting, raw.bankroll)
+    }
+
+    pub fn validate(&self) -> Result<(), SimError> {
+        let BetLimits { min, max } = self.limits;
+        if min < 1 || max < min {
+            return Err(SimError::Config(format!(
+                "betting: min_bet must be at least 1 and no more than max_bet, got {min} and {max}"
+            )));
+        }
+        if let Some(d) = self.dollars_per_unit.filter(|d| !(d.is_finite() && *d > 0.0)) {
+            return Err(SimError::Config(format!("betting: dollars_per_unit must be above 0, got {d}")));
+        }
+        if let Some(b) = self.bankroll {
+            if b.units < min {
+                return Err(SimError::Config(format!(
+                    "bankroll: {} units do not cover the minimum bet of {min}",
+                    b.units
+                )));
+            }
+            if b.session_rounds == 0 {
+                return Err(SimError::Config("bankroll: session_rounds must be > 0".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Sessions are never cut short, so round counts are whole sessions. [FR-BET-006]
+fn check_whole_sessions(name: &str, rounds: u64, session_rounds: u64) -> Result<(), SimError> {
+    let over = rounds % session_rounds;
+    if over == 0 {
+        return Ok(());
+    }
+    let below = rounds - over;
+    let nearest = if below == 0 || 2 * over >= session_rounds { below + session_rounds } else { below };
+    Err(SimError::Config(format!(
+        "{name} = {rounds} is not a multiple of bankroll.session_rounds = {session_rounds}; \
+         the nearest valid value is {nearest}"
+    )))
 }
 
 /// Per-seat configuration.
@@ -91,6 +186,10 @@ struct RawConfig {
     #[serde(default)]
     seats: Option<Vec<RawSeat>>,
     #[serde(default)]
+    betting: Option<RawBetting>,
+    #[serde(default)]
+    bankroll: Option<BankrollConfig>,
+    #[serde(default)]
     output: Option<RawOutput>,
     #[serde(default)]
     sweep: Option<toml::Value>,
@@ -117,6 +216,14 @@ struct RawSeat {
     strategy: String,
     #[serde(flatten)]
     params: HashMap<String, toml::Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawBetting {
+    min_bet: Option<u32>,
+    max_bet: Option<u32>,
+    dollars_per_unit: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +351,12 @@ impl ExperimentConfig {
             return Err(SimError::Config("chunk_rounds must be > 0".into()));
         }
 
+        let betting = BettingConfig::from_raw(raw.betting, raw.bankroll)?;
+        if let Some(b) = betting.bankroll {
+            check_whole_sessions("chunk_rounds", exp.chunk_rounds, b.session_rounds)?;
+            check_whole_sessions("rounds", exp.rounds, b.session_rounds)?;
+        }
+
         Ok(ExperimentConfig {
             name: exp.name,
             rounds: exp.rounds,
@@ -253,6 +366,7 @@ impl ExperimentConfig {
             config_id: 0,
             rules,
             seats,
+            betting,
             output,
         })
     }
@@ -263,6 +377,8 @@ impl ExperimentConfig {
     }
 
     /// Rounds in one chunk: the last may be short, and past it there are none.
+    /// With a bankroll this is the most it can play; sessions in which every
+    /// seat is ruined end early. [FR-BET-006]
     pub fn rounds_in_chunk(&self, chunk: u64) -> u64 {
         self.rounds.saturating_sub(chunk.saturating_mul(self.chunk_rounds)).min(self.chunk_rounds)
     }

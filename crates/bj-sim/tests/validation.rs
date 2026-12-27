@@ -553,7 +553,7 @@ fn fresh_shoe_returns_match_published_house_edges() {
 /// earlier round can have disturbed. [FR-ENGINE-002] [FR-ENGINE-009]
 #[test]
 fn chunks_shuffle_as_often_as_the_penetration_asks() {
-    use bj_sim::{chunk::run_chunk, ReferenceCharts, RoundCollector};
+    use bj_sim::{chunk::run_chunk, Betting, ReferenceCharts, RoundCollector};
     const CHUNKS: u64 = 40;
     const ROUNDS: u64 = 1_000;
     for (decks, seats, penetration) in [(1, 3, 0.75), (1, 7, 0.75), (1, 7, 0.5), (2, 7, 0.9)] {
@@ -570,7 +570,10 @@ fn chunks_shuffle_as_often_as_the_penetration_asks() {
         let mut simulated = WelfordAccumulator::new();
         for chunk in 0..CHUNKS {
             let mut rows = RoundCollector::new(0, refs.clone(), rules.shoe_size());
-            run_chunk(&rules, &strategies, SEED, chunk, ROUNDS, Some(&mut rows), 1, None, None);
+            run_chunk(
+                &rules, &strategies, &Betting::one_unit(seats as usize), SEED, chunk, ROUNDS, Some(&mut rows), 1,
+                None, None,
+            );
             let shoes = rows.hand_rows.last().unwrap().shoe_id + 1;
             simulated.push(shoes as f64 / ROUNDS as f64);
         }

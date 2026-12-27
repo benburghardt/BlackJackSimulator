@@ -3,6 +3,7 @@
     python -m unittest discover -s crates/bj-py/tests -v
 """
 
+import math
 import tempfile
 import unittest
 import zipfile
@@ -140,6 +141,64 @@ class EnvTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 env.step("P")
         env.step(1)  # stand by code
+
+    def test_bettor_and_bankroll(self):
+        """[FR-BET-001] [FR-BET-006] [FR-BET-007]"""
+        flat = {"strategy": "agent", "bettor": {"type": "flat", "units": 5}}
+        env = bjsim.Env(seats=[flat], seed=2, bankroll={"units": 20, "session_rounds": 50})
+        short = 0
+        for _ in range(2000):
+            obs, done = env.reset(), False
+            short += "D" not in obs["allowed"] and len(obs["cards"]) == 2
+            while not done:
+                action = "D" if "D" in obs["allowed"] else ("H" if obs["total"] < 17 else "S")
+                obs, reward, done, info = env.step(action)
+            self.assertLessEqual(info["hands"][0]["bet"], 10.0)
+            self.assertEqual(reward, sum(h["net"] for h in info["hands"]))
+        self.assertGreater(short, 50)
+
+        with self.assertRaisesRegex(ValueError, "minimum bet"):
+            bjsim.Env(bankroll={"units": 0})
+        with self.assertRaisesRegex(ValueError, "max_bet"):
+            bjsim.Env(betting={"max_bet": 0})
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            bjsim.Env(betting={"maximum": 5})
+        with self.assertRaisesRegex(ValueError, "bettor"):
+            bjsim.Env(seats=[{"strategy": "agent", "bettor": "lucky"}])
+
+    def test_betting_results(self):
+        """[FR-BET-009] [FR-BET-010]"""
+        text = """
+[experiment]
+name = "money"
+rounds = 2000
+seed = 4
+chunk_rounds = 1000
+%s
+[[seats]]
+strategy = "book_card"
+bettor = "martingale"
+[sweep]
+"bankroll.units" = [20, 400]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "money.toml"
+            path.write_text(text % "[bankroll]\nsession_rounds = 100\n[betting]\ndollars_per_unit = 25")
+            res = bjsim.run(path)
+            path.write_text(text.split("[sweep]")[0] % "")
+            free = bjsim.run(path).summary.iloc[0]
+        s = res.summary
+        self.assertEqual(list(s["bankroll.units"]), [20, 400])
+        self.assertEqual(list(s["sessions"]), [20, 20])
+        self.assertGreater(s["risk_of_ruin"][0], s["risk_of_ruin"][1])
+        for name in ("return_per_initial_bet", "risk_of_ruin", "mean_drawdown"):
+            self.assertTrue((s[f"{name}_ci_95_lower"] <= s[name]).all(), name)
+            self.assertTrue((s[f"{name}_ci_95_upper"] >= s[name]).all(), name)
+        self.assertEqual(s["mean_drawdown_dollars"][0], 25 * s["mean_drawdown"][0])
+        self.assertTrue((s["n0"].isna() == (s["mean_net"] <= 0)).all())
+        self.assertEqual(free["sessions"], 0)
+        self.assertTrue(math.isnan(free["risk_of_ruin"]) and math.isnan(free["mean_drawdown"]))
+        self.assertNotIn("mean_net_dollars", free)
 
     def test_config_errors(self):
         with self.assertRaises(ValueError):

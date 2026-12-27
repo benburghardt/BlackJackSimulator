@@ -92,7 +92,9 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
     let mut warnings = Vec::new();
     for point in &expansion.points {
         // Say which point failed, as `expand_sweep` does. [FR-RUN-009]
-        bj_sim::resolve::resolve_seats(&point.config).map_err(|e| match expansion.is_sweep {
+        let resolved = bj_sim::resolve::resolve_seats(&point.config)
+            .and_then(|_| bj_sim::Betting::from_config(&point.config));
+        resolved.map_err(|e| match expansion.is_sweep {
             true => bj_sim::SimError::Config(format!(
                 "sweep point {} ({}): {e}",
                 point.config_id,

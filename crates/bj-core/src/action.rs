@@ -60,6 +60,12 @@ impl AllowedActions {
         self.0 & flag != 0
     }
 
+    /// These actions less the flagged ones.
+    #[inline]
+    pub fn without(self, flags: u8) -> Self {
+        AllowedActions(self.0 & !flags)
+    }
+
     #[inline]
     pub fn is_allowed(self, action: Action) -> bool {
         self.contains(Self::flag_for(action))

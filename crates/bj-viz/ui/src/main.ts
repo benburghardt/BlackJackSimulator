@@ -19,6 +19,7 @@ type GameEvent =
   | "Shuffle"
   | "RoundEnd"
   | { Burn: { card_count: number } }
+  | { BetPlaced: { seat: number; amount: number } }
   | { Deal: { to: DealTarget; card: Card } }
   | { HoleCardRevealed: { card: Card } }
   | { InsuranceOffered: { seat: number } }
@@ -80,6 +81,10 @@ function describe(e: GameEvent): string {
   if (e === "Shuffle") return "Shuffle";
   if (e === "RoundEnd") return "Round ends";
   if ("Burn" in e) return `Burn ${e.Burn.card_count}`;
+  if ("BetPlaced" in e) {
+    const b = e.BetPlaced;
+    return b.amount > 0 ? `Seat ${b.seat + 1} bets ${b.amount}` : `Seat ${b.seat + 1} sits out`;
+  }
   if ("Deal" in e) {
     // The log must not give away a face-down card; the reveal has its own line.
     const card = e.Deal.to === "DealerHole" && holeCardFaceDown ? "▮" : rank(e.Deal.card);

@@ -15,6 +15,10 @@ pub struct DecisionView {
     pub split_depth: u8,
     /// Hands the seat holds now, this one included. [FR-STRAT-026]
     pub num_hands: u8,
+    /// What the seat has left beside its bets on the table, in initial bets:
+    /// each double or split takes one, insurance a half. Infinite without a
+    /// bankroll. [FR-BET-007]
+    pub extra_bets: f64,
     pub dealer_up: Card,
     pub allowed: AllowedActions,
     pub cards_remaining: usize,

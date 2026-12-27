@@ -30,6 +30,9 @@ pub enum Outcome {
 pub enum GameEvent {
     Shuffle,
     Burn { card_count: u8 },
+    /// A seat's initial bet, before the deal. Only bets other than one unit are
+    /// reported; 0 means the seat sits the round out. [FR-BET-001]
+    BetPlaced { seat: u8, amount: f64 },
     Deal { to: DealTarget, card: Card },
     HoleCardRevealed { card: Card },
     InsuranceOffered { seat: u8 },

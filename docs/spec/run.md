@@ -25,9 +25,9 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 (`FR-RUN-009`); parsing it directly is an error.
 
 **Constraints:**
-- An unknown section, or an unknown key in `[experiment]`, `[rules]` or
-  `[output]`, is rejected by name: ignoring it would run another experiment
-  than the one written down. Seat options follow `FR-RUN-002`.
+- An unknown section, or an unknown key in `[experiment]`, `[rules]`,
+  `[output]`, `[betting]` or `[bankroll]`, is rejected by name: ignoring it
+  would run another experiment than the one written down. Seat options follow `FR-RUN-002`.
 - `seats` in `[rules]` can be left out, and otherwise must equal the number of
   `[[seats]]` entries (SPEC §4).
 
@@ -107,7 +107,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 used, start/end time (ISO 8601), wall_clock_secs, throughput
 (seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
 ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
-with the mean and 95% CI of a shoe's net, `FR-STRAT-025`), software version.
+with the mean and 95% CI of a shoe's net, `FR-STRAT-025`, and the betting
+results of `FR-BET-009`), software version.
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 
@@ -128,7 +129,8 @@ point's stored config, so `replay` sees them.
 **Status:** active
 
 A `[sweep]` table maps keys to non-empty arrays of values. Each key is
-`rules.<field>` or `seats[<i>].params.<name>`; anything else (including
+`rules.<field>`, `betting.<field>`, `bankroll.<field>` or
+`seats[<i>].params.<name>`; anything else (including
 `rules.seats`, an out-of-range seat, or an unknown rules field) is rejected
 before any simulation. The run covers the full cartesian product. Keys are
 enumerated in lexicographic order with the last key varying fastest, and a
@@ -193,7 +195,7 @@ experiment; paths exist when rows were written and are `None` otherwise.
 
 **Status:** active
 
-`bjsim.Env(rules=, seats=, seed=)` seats exactly one `"agent"` among
+`bjsim.Env(rules=, seats=, seed=, betting=, bankroll=)` seats exactly one `"agent"` among
 ordinary strategies. `reset()` deals until the agent has a decision and
 returns its observation (cards, total, soft/pair flags, dealer up-card, legal
 actions, counts, shoe composition). `step(action)` takes a letter or code and
@@ -208,6 +210,9 @@ when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`
   another, cannot share a table with the agent: how many cards it draws would
   tell the agent about the hole card.
 - Same seed, same actions → same trajectory.
+- `betting` and `bankroll` are the tables of `bet.md`. Rounds the agent sits
+  out, ruined, are played without it and not counted as skipped. A `reset()`
+  in mid-round returns that round's bets.
 
 **Acceptance:** Illegal actions and malformed configs raise `ValueError`;
 episodes always terminate.
@@ -218,7 +223,10 @@ episodes always terminate.
 
 `experiments/` holds the seven first experiments of SPEC §14. Value of
 information (§14.5) is four files in `experiments/value_of_information/`,
-because seat strategies are not sweepable.
+because seat strategies are not sweepable. `experiments/betting/` compares the
+bettors of `bet.md`: three files for the count spread, one per playing strategy,
+one for half Kelly, one for Martingale and one for the oracle that chooses its
+bets (`FR-BET-011`).
 
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.

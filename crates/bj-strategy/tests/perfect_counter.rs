@@ -108,15 +108,15 @@ fn fr_strat_026_plays_every_rule_set_in_small_shoes() {
     let mut rng = SeatRng::seed_from_u64(7);
     for hole_card in [HoleCardRule::UsPeek, HoleCardRule::Enhc] {
         for surrender in [SurrenderRule::None, SurrenderRule::EarlyExceptAce, SurrenderRule::Late] {
-            for split_aces in [false, true] {
+            for (resplit_aces, hit_split_aces) in [(false, false), (true, false), (true, true)] {
                 let rules = Rules {
                     decks: 1,
                     penetration: 0.95,
                     seats: 7,
                     hole_card,
                     surrender,
-                    resplit_aces: split_aces,
-                    hit_split_aces: split_aces,
+                    resplit_aces,
+                    hit_split_aces,
                     ..Rules::default()
                 };
                 let mut strategy = PerfectCounterStrategy::new(&rules);

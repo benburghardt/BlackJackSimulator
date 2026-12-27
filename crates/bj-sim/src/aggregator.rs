@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 /// Online Welford accumulator for streaming mean/variance. [FR-RUN-005]
 #[derive(Debug, Clone)]
 pub struct WelfordAccumulator {
@@ -82,13 +84,129 @@ impl Default for WelfordAccumulator {
     }
 }
 
+/// A result with its 95% confidence interval. A side is `None` when the interval
+/// has no end there, or there is too little data to give one. [FR-BET-009]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Estimate {
+    pub value: f64,
+    pub ci_95_lower: Option<f64>,
+    pub ci_95_upper: Option<f64>,
+}
+
+impl Estimate {
+    fn new(value: f64, half: Option<f64>) -> Self {
+        Estimate { value, ci_95_lower: half.map(|h| value - h), ci_95_upper: half.map(|h| value + h) }
+    }
+
+    /// A share of independent trials, with the Wilson interval, which also holds
+    /// up for shares near 0.
+    fn share(hits: u64, trials: u64) -> Self {
+        let (n, p) = (trials as f64, hits as f64 / trials as f64);
+        let z2 = 1.96f64 * 1.96;
+        let center = (p + z2 / (2.0 * n)) / (1.0 + z2 / n);
+        let half = 1.96 * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt() / (1.0 + z2 / n);
+        Estimate {
+            value: p,
+            ci_95_lower: Some((center - half).max(0.0)),
+            ci_95_upper: Some((center + half).min(1.0)),
+        }
+    }
+}
+
+/// Estimates total y over total x from independent samples of (y, x).
+/// [FR-BET-009]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RatioAccumulator {
+    pub count: u64,
+    pub y: f64,
+    pub x: f64,
+    yy: f64,
+    xx: f64,
+    xy: f64,
+}
+
+impl RatioAccumulator {
+    #[inline]
+    pub fn push(&mut self, y: f64, x: f64) {
+        self.count += 1;
+        self.y += y;
+        self.x += x;
+        self.yy += y * y;
+        self.xx += x * x;
+        self.xy += x * y;
+    }
+
+    pub fn merge(&mut self, other: &RatioAccumulator) {
+        self.count += other.count;
+        self.y += other.y;
+        self.x += other.x;
+        self.yy += other.yy;
+        self.xx += other.xx;
+        self.xy += other.xy;
+    }
+
+    /// 95% half-width around the ratio, from the spread of y - ratio * x (the
+    /// delta method). `None` below two samples.
+    pub fn ci_95_half(&self) -> Option<f64> {
+        if self.count < 2 || self.x <= 0.0 {
+            return None;
+        }
+        let (n, ratio) = (self.count as f64, self.y / self.x);
+        let squares = (self.yy - 2.0 * ratio * self.xy + ratio * ratio * self.xx).max(0.0);
+        Some(1.96 * (squares * n / (n - 1.0)).sqrt() / self.x)
+    }
+}
+
+/// A seat's bankroll sessions, one sample each. All zero without a bankroll.
+/// [FR-BET-006] [FR-BET-009]
+#[derive(Debug, Clone, Default)]
+pub struct SessionAccumulator {
+    /// Net over initial bets.
+    pub per_bet: RatioAccumulator,
+    /// Net over rounds played.
+    pub per_round: RatioAccumulator,
+    /// Sessions that ended with less than the table minimum.
+    pub ruined: u64,
+    /// Each session's largest fall from an earlier peak.
+    pub drawdown: WelfordAccumulator,
+}
+
+impl SessionAccumulator {
+    pub fn count(&self) -> u64 {
+        self.per_round.count
+    }
+
+    pub fn merge(&mut self, other: &SessionAccumulator) {
+        self.per_bet.merge(&other.per_bet);
+        self.per_round.merge(&other.per_round);
+        self.ruined += other.ruined;
+        self.drawdown.merge(&other.drawdown);
+    }
+
+    /// Share of sessions that ended in ruin. [FR-BET-009]
+    pub fn risk_of_ruin(&self) -> Option<Estimate> {
+        (self.count() > 0).then(|| Estimate::share(self.ruined, self.count()))
+    }
+
+    /// Mean over sessions of the largest fall from an earlier peak. [FR-BET-009]
+    pub fn mean_drawdown(&self) -> Option<Estimate> {
+        let half = (self.count() > 1).then(|| self.drawdown.ci_95_half());
+        (self.count() > 0).then(|| Estimate::new(self.drawdown.mean, half))
+    }
+}
+
 /// Per-seat accumulator tracking net, hands, and wagered amounts. [FR-RUN-005]
 #[derive(Debug, Clone)]
 pub struct SeatAccumulator {
     pub net: WelfordAccumulator,
     /// Total net of each shoe played to its cut card. A chunk's last shoe is
-    /// left out when the chunk stops short of the cut. [FR-STRAT-025]
+    /// left out when the chunk stops short of the cut. Empty with a bankroll.
+    /// [FR-STRAT-025]
     pub shoe_net: WelfordAccumulator,
+    /// Net over initial bets, one sample per round played. [FR-BET-009]
+    pub per_bet: RatioAccumulator,
+    pub sessions: SessionAccumulator,
+    /// Rounds the seat played, not counting those it sat out.
     pub total_rounds: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
@@ -124,6 +242,8 @@ impl SeatAccumulator {
         Self {
             net: WelfordAccumulator::new(),
             shoe_net: WelfordAccumulator::new(),
+            per_bet: RatioAccumulator::default(),
+            sessions: SessionAccumulator::default(),
             total_rounds: 0,
             total_hands: 0,
             total_wagered: 0.0,
@@ -145,10 +265,70 @@ impl SeatAccumulator {
         }
     }
 
+    /// Mean initial bet per round played: exactly 1 when every bet was one unit.
+    /// [FR-BET-008]
+    pub fn mean_initial_bet(&self) -> f64 {
+        if self.per_bet.count == 0 {
+            return 1.0;
+        }
+        self.per_bet.x / self.per_bet.count as f64
+    }
+
+    /// 95% half-width around the mean net per round. Rounds of one bankroll
+    /// session depend on each other, so then the session is the sample.
+    /// [FR-BET-009]
+    pub fn mean_net_ci_half(&self) -> f64 {
+        if self.sessions.count() > 0 {
+            self.sessions.per_round.ci_95_half().unwrap_or(0.0)
+        } else {
+            self.net.ci_95_half()
+        }
+    }
+
+    /// Total net over total initial bets. [FR-BET-009]
+    pub fn return_per_initial_bet(&self) -> Option<Estimate> {
+        let sample = if self.sessions.count() > 0 { &self.sessions.per_bet } else { &self.per_bet };
+        (self.per_bet.count > 0)
+            .then(|| Estimate::new(self.net.mean / self.mean_initial_bet(), sample.ci_95_half()))
+    }
+
+    /// Rounds until the expected win equals one standard deviation: variance over
+    /// squared mean of the net per round. `None` unless the seat wins on average.
+    /// [FR-BET-009]
+    ///
+    /// The interval follows from the one of the mean, by far the larger source of
+    /// error. It has no upper end when the mean may be 0.
+    pub fn n0(&self) -> Option<Estimate> {
+        let (mean, variance) = (self.net.mean, self.net.sample_variance());
+        // Nets that cancel out leave a mean of rounding error, about 1e-16 of
+        // their deviation. A real gain is far above this margin.
+        if self.net.count < 2 || mean <= 1e-12 * variance.sqrt() {
+            return None;
+        }
+        let half = self.mean_net_ci_half();
+        Some(Estimate {
+            value: variance / (mean * mean),
+            ci_95_lower: Some(variance / (mean + half).powi(2)),
+            ci_95_upper: (mean > half).then(|| variance / (mean - half).powi(2)),
+        })
+    }
+
+    /// 1,000,000 over [`n0`](Self::n0). [FR-BET-009]
+    pub fn score(&self) -> Option<Estimate> {
+        let n0 = self.n0()?;
+        Some(Estimate {
+            value: 1e6 / n0.value,
+            ci_95_lower: Some(n0.ci_95_upper.map_or(0.0, |n| 1e6 / n)),
+            ci_95_upper: n0.ci_95_lower.map(|n| 1e6 / n),
+        })
+    }
+
     /// Merge another seat accumulator.
     pub fn merge(&mut self, other: &SeatAccumulator) {
         self.net.merge(&other.net);
         self.shoe_net.merge(&other.shoe_net);
+        self.per_bet.merge(&other.per_bet);
+        self.sessions.merge(&other.sessions);
         self.total_rounds += other.total_rounds;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;

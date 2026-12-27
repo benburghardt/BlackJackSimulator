@@ -5,7 +5,8 @@ use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, start_class_index};
 use bj_sim::resolve::resolve_seats;
 use bj_sim::{
-    run_experiment, AgentEnv, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError,
+    run_experiment, AgentEnv, Betting, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector,
+    SimError,
 };
 use bj_strategy::SeatRng;
 use rand::SeedableRng;
@@ -26,7 +27,10 @@ fn decisions(rounds: u64, rules: &str, seat: &str) -> Vec<DecisionRow> {
     let strategies = resolve_seats(&config).unwrap();
     let refs = ReferenceCharts::for_rules(&config.rules);
     let mut collector = RoundCollector::new(0, refs, config.rules.shoe_size());
-    run_chunk(&config.rules, &strategies, config.seed, 0, rounds, Some(&mut collector), 1, None, None);
+    let betting = Betting::from_config(&config).unwrap();
+    run_chunk(
+        &config.rules, &strategies, &betting, config.seed, 0, rounds, Some(&mut collector), 1, None, None,
+    );
     collector.decision_rows
 }
 
@@ -107,7 +111,11 @@ fn oracle_shoe_weighs_early_surrender_by_its_seats_insurance() {
             let strategies = resolve_seats(&config).unwrap();
             let refs = ReferenceCharts::for_rules(&config.rules);
             let mut collector = RoundCollector::new(0, refs, config.rules.shoe_size());
-            run_chunk(&config.rules, &strategies, config.seed, 0, 4_000, Some(&mut collector), 1, None, None);
+            let betting = Betting::from_config(&config).unwrap();
+            run_chunk(
+                &config.rules, &strategies, &betting, config.seed, 0, 4_000, Some(&mut collector), 1, None,
+                None,
+            );
             let blackjacks: Vec<_> =
                 collector.hand_rows.iter().filter(|h| h.dealer_bj && h.dealer_up == 1).collect();
             // The shoe plan steers clear of rounds it would lose this way.
@@ -151,6 +159,7 @@ fn perfect_counter_weighs_early_surrender_by_its_seats_insurance() {
         is_split_hand: false,
         split_depth: 0,
         num_hands: 1,
+        extra_bets: f64::INFINITY,
         dealer_up: Card::new(0),
         allowed: AllowedActions::new(AllowedActions::STAND | AllowedActions::HIT | AllowedActions::SURRENDER),
         cards_remaining: 219,

@@ -18,6 +18,9 @@ fn experiment_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// One session of the bankroll experiments. [FR-BET-006]
+const ROUNDS: u64 = 500;
+
 #[test]
 fn every_example_experiment_runs_end_to_end() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments");
@@ -29,7 +32,7 @@ fn every_example_experiment_runs_end_to_end() {
     for file in files {
         let tmp = tempfile::tempdir().unwrap();
         let overrides = RunOverrides {
-            rounds: Some(400),
+            rounds: Some(ROUNDS),
             seed: None,
             threads: Some(2),
             out_dir: Some(tmp.path().display().to_string().replace('\\', "/")),
@@ -39,9 +42,11 @@ fn every_example_experiment_runs_end_to_end() {
             .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
 
         for p in &outcome.points {
-            assert_eq!(p.manifest.experiment.rounds, 400, "{}", file.display());
+            assert_eq!(p.manifest.experiment.rounds, ROUNDS, "{}", file.display());
             for seat in &p.manifest.seats {
-                assert_eq!(seat.total_rounds, 400, "{}", file.display());
+                // A seat that goes broke stops early. [FR-BET-006]
+                let ruined = seat.sessions.as_ref().is_some_and(|s| s.risk_of_ruin.value > 0.0);
+                assert!(seat.total_rounds == ROUNDS || ruined, "{}", file.display());
             }
         }
         if outcome.is_sweep {

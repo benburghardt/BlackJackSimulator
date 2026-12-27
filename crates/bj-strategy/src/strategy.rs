@@ -5,6 +5,7 @@ use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
+use crate::bettor::BetLimits;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 use crate::chart::CompiledChart;
@@ -70,6 +71,19 @@ pub struct OracleContext {
     pub my_seat: usize,
 }
 
+/// The money side of the round about to be dealt, for a strategy that plans
+/// rounds ahead. [FR-BET-011]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoundMoney {
+    pub limits: BetLimits,
+    /// What the seat has, in units; infinite without a bankroll.
+    pub bankroll: f64,
+    /// What the seat's bettor asks for, before the bankroll limits it.
+    pub bettor_units: u32,
+    /// Rounds left in the session, this one included; `u64::MAX` without one.
+    pub rounds_left: u64,
+}
+
 /// A playing strategy. Implementations must be `Send + Clone`.
 pub trait Strategy: Send + CloneStrategy {
     fn id(&self) -> &str;
@@ -106,6 +120,22 @@ pub trait Strategy: Send + CloneStrategy {
     /// The chart it plays from, if it has one. It may depart from it. Wrappers
     /// must forward this. [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
+        None
+    }
+
+    /// Whether the seat insures as this strategy answers, so that an oracle can
+    /// plan the answer. A wrapper that answers for it must return false.
+    /// [FR-BET-011]
+    fn chooses_insurance(&self) -> bool {
+        true
+    }
+
+    /// Called between rounds, before every deal, for strategies that need a
+    /// predictable table. Returns the seat's bet if the strategy chooses it, and
+    /// `None` to leave it to the seat's bettor. The context gives away the card
+    /// order, which a `Bettor` never sees. Wrappers must forward this.
+    /// [FR-BET-011]
+    fn plan_round(&mut self, _ctx: OracleContext, _money: &RoundMoney) -> Option<u32> {
         None
     }
 

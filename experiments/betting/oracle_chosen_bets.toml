@@ -1,0 +1,37 @@
+# The whole-shoe oracle choosing its own bets, by how much it may bet. [FR-BET-011]
+# At a maximum of 1 it bets flat, which is the figure to compare playing skill
+# with; the others show what knowing the cards is worth to the bets.
+# With a bankroll there is no net per shoe: remove [bankroll] to get one.
+# Slow (solves every shoe).
+
+[experiment]
+name = "oracle_chosen_bets"
+rounds = 1_000_000
+seed = 20261230
+threads = 0
+chunk_rounds = 50_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[bankroll]
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "oracle_shoe"
+params = { objective = "shoe", choose_bets = true }
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"betting.max_bet" = [1, 4, 12]

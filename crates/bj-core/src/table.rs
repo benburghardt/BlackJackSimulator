@@ -53,14 +53,31 @@ pub struct HandResult {
     pub is_blackjack: bool,
 }
 
-/// Per-seat result.
+/// Per-seat result. A seat that sat out has no hands and a bet of 0.
 #[derive(Debug, Clone)]
 pub struct SeatResult {
+    /// The initial bet, without doubles, splits or insurance.
+    pub bet: f64,
     pub hands: SmallVec<[HandResult; 4]>,
     pub insurance_net: f64,
     pub even_money_taken: bool,
     pub insured: bool,
     pub total_net: f64,
+}
+
+/// What a seat brings to a round. [FR-BET-001] [FR-BET-007]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stake {
+    /// The initial bet, in units; 0 sits the round out.
+    pub bet: f64,
+    /// All the money the seat has, the initial bet included.
+    pub bankroll: f64,
+}
+
+impl Stake {
+    /// One unit, from unlimited funds.
+    pub const UNIT: Self = Stake { bet: 1.0, bankroll: f64::INFINITY };
+    pub const SIT_OUT: Self = Stake { bet: 0.0, bankroll: 0.0 };
 }
 
 /// Result of a completed round.
@@ -80,7 +97,12 @@ pub struct RoundResult {
 /// Per-seat state tracked during a round.
 #[derive(Debug, Clone)]
 struct SeatState {
+    /// Empty when the seat sits the round out.
     hands: SmallVec<[Hand; 4]>,
+    /// The seat's initial bet.
+    bet: f64,
+    /// What is left of the bankroll beside the bets on the table. [FR-BET-007]
+    funds: f64,
 
     insured: bool,
     insurance_decided: bool,
@@ -91,9 +113,15 @@ struct SeatState {
 }
 
 impl SeatState {
-    fn new() -> Self {
+    fn new(stake: Stake) -> Self {
+        let mut hands = SmallVec::new();
+        if stake.bet > 0.0 {
+            hands.push(Hand { bet: stake.bet, ..Hand::new() });
+        }
         Self {
-            hands: SmallVec::new(),
+            hands,
+            bet: stake.bet,
+            funds: stake.bankroll - stake.bet,
             insured: false,
             insurance_decided: false,
             even_money_taken: false,
@@ -153,7 +181,7 @@ impl Table {
             rules,
             shoe,
             counter: HiLoCounter::new(),
-            seats: vec![SeatState::new(); num_seats],
+            seats: vec![SeatState::new(Stake::SIT_OUT); num_seats],
             dealer_hand: Hand::new(),
             dealer_hole_card: None,
             phase: RoundPhase::Idle,
@@ -170,7 +198,7 @@ impl Table {
             rules,
             shoe,
             counter: HiLoCounter::new(),
-            seats: vec![SeatState::new(); num_seats],
+            seats: vec![SeatState::new(Stake::SIT_OUT); num_seats],
             dealer_hand: Hand::new(),
             dealer_hole_card: None,
             phase: RoundPhase::Idle,
@@ -198,6 +226,11 @@ impl Table {
     /// The hands a seat holds this round, in play order. For oracle look-ahead.
     pub fn seat_hands(&self, seat: usize) -> &[Hand] {
         &self.seats[seat].hands
+    }
+
+    /// Whether a seat has taken insurance this round. For oracle look-ahead.
+    pub fn is_insured(&self, seat: usize) -> bool {
+        self.seats[seat].insured
     }
 
     /// Access the counter.
@@ -228,19 +261,39 @@ impl Table {
     // State machine entry point
     // -----------------------------------------------------------------------
 
-    /// Begin a new round. Returns the first Step the caller must handle.
+    /// Begin a round in which every seat bets one unit from unlimited funds.
+    /// See `begin_round_with`.
+    pub fn begin_round(&mut self, obs: &mut dyn Observer) -> Step {
+        let num_seats = self.rules.seats as usize;
+        self.begin_round_with(&[Stake::UNIT; MAX_SEATS][..num_seats], obs)
+    }
+
+    /// Begin a new round with one stake per seat. Returns the first Step the
+    /// caller must handle. [FR-BET-001]
     ///
     /// If the cut card has been reached, the caller must shuffle before calling
     /// this. The table itself does NOT auto-shuffle; the caller is responsible
     /// (this keeps the RNG ownership clear).
-    pub fn begin_round(&mut self, obs: &mut dyn Observer) -> Step {
-        self.reset_round_state();
+    pub fn begin_round_with(&mut self, stakes: &[Stake], obs: &mut dyn Observer) -> Step {
+        debug_assert_eq!(stakes.len(), self.rules.seats as usize);
+        self.reset_round_state(stakes);
+
+        // A bet of one unit goes unmentioned, so a log without betting is what
+        // it was before there were bets. [FR-BET-001] [FR-ENGINE-006]
+        for (s, stake) in stakes.iter().enumerate() {
+            if stake.bet != 1.0 {
+                obs.observe(&GameEvent::BetPlaced { seat: s as u8, amount: stake.bet });
+            }
+        }
 
         // Deal initial cards: one to each seat, dealer up, one to each seat, dealer hole.
         let num_seats = self.rules.seats as usize;
 
         // First card to each seat.
         for s in 0..num_seats {
+            if self.seats[s].hands.is_empty() {
+                continue;
+            }
             let card = self.deal_card(obs);
             self.seats[s].hands[0].push(card);
             obs.observe(&GameEvent::Deal {
@@ -259,6 +312,9 @@ impl Table {
 
         // Second card to each seat.
         for s in 0..num_seats {
+            if self.seats[s].hands.is_empty() {
+                continue;
+            }
             let card = self.deal_card(obs);
             self.seats[s].hands[0].push(card);
             obs.observe(&GameEvent::Deal {
@@ -312,15 +368,9 @@ impl Table {
     // Internal: round lifecycle
     // -----------------------------------------------------------------------
 
-    fn reset_round_state(&mut self) {
-        let num_seats = self.rules.seats as usize;
+    fn reset_round_state(&mut self, stakes: &[Stake]) {
         self.seats.clear();
-        self.seats.resize_with(num_seats, SeatState::new);
-        for s in &mut self.seats {
-            let mut h = Hand::new();
-            h.bet = 1.0;
-            s.hands.push(h);
-        }
+        self.seats.extend(stakes.iter().map(|&stake| SeatState::new(stake)));
         self.dealer_hand = Hand::new();
         self.dealer_hole_card = None;
         self.phase = RoundPhase::Idle;
@@ -419,7 +469,9 @@ impl Table {
         // Find first seat that can early-surrender.
         let num_seats = self.rules.seats as usize;
         for s in seat..num_seats {
-            let hand = &self.seats[s].hands[0];
+            let Some(hand) = self.seats[s].hands.first() else {
+                continue; // sitting out
+            };
             // Early surrender: 2-card non-split hand, but not a blackjack,
             // which is never asked to act. [FR-ENGINE-010]
             if hand.cards.len() == 2 && !hand.is_split_hand && !hand.is_blackjack() {
@@ -482,8 +534,8 @@ impl Table {
     fn enter_insurance(&mut self, seat: usize, obs: &mut dyn Observer) -> Step {
         let num_seats = self.rules.seats as usize;
         for s in seat..num_seats {
-            if self.seats[s].hands[0].surrendered {
-                // Already surrendered (early), skip.
+            if self.seats[s].hands.first().is_none_or(|h| h.surrendered) {
+                // Already surrendered (early), or sitting out: skip.
                 self.seats[s].insurance_decided = true;
                 self.seats[s].even_money_decided = true;
                 continue;
@@ -502,8 +554,9 @@ impl Table {
                 };
             }
 
-            // Insurance
-            if self.rules.insurance_offered && !self.seats[s].insurance_decided {
+            // Insurance, for a seat that can fund it. [FR-BET-007]
+            let affordable = self.seats[s].funds >= settle::insurance_stake(self.seats[s].bet);
+            if self.rules.insurance_offered && affordable && !self.seats[s].insurance_decided {
                 self.phase = RoundPhase::Insurance { seat: s };
                 obs.observe(&GameEvent::InsuranceOffered { seat: s as u8 });
                 return Step::NeedInsurance {
@@ -531,7 +584,7 @@ impl Table {
                     taken,
                 });
                 if taken {
-                    // Hand settled immediately at +1.0.
+                    // Hand settled immediately for the bet.
                     self.seats[seat].settled_early = true;
                     self.seats[seat].hands[0].stood = true;
                 }
@@ -542,6 +595,9 @@ impl Table {
             Decision::Insurance(taken) => {
                 self.seats[seat].insurance_decided = true;
                 self.seats[seat].insured = taken;
+                if taken {
+                    self.seats[seat].funds -= settle::insurance_stake(self.seats[seat].bet);
+                }
                 obs.observe(&GameEvent::InsuranceTaken {
                     seat: seat as u8,
                     taken,
@@ -714,6 +770,7 @@ impl Table {
                 }
             }
             Action::Double => {
+                self.seats[seat].funds -= self.seats[seat].hands[hand_idx].bet;
                 self.seats[seat].hands[hand_idx].bet *= 2.0;
                 self.seats[seat].hands[hand_idx].doubled = true;
                 let card = self.deal_card(obs);
@@ -759,7 +816,8 @@ impl Table {
 
         // Create the new hand with the second card.
         let mut new_hand = Hand::new();
-        new_hand.bet = 1.0;
+        new_hand.bet = self.seats[seat].bet; // [FR-BET-008]
+        self.seats[seat].funds -= new_hand.bet;
         new_hand.push(second_card);
         new_hand.is_split_hand = true;
         new_hand.split_depth = new_depth;
@@ -838,8 +896,8 @@ impl Table {
         let capped = self.rules.enhc_lose == EnhcLose::OriginalBetOnly;
         matches!(self.dealer_hand.cards[0].value(), 1 | 10)
             && self.seats.iter().any(|s| {
-                s.hands[0].is_blackjack()
-                    || (capped && s.hands.iter().map(|h| h.bet).sum::<f64>() > 1.0)
+                s.hands.first().is_some_and(|h| h.is_blackjack())
+                    || (capped && s.hands.iter().map(|h| h.bet).sum::<f64>() > s.bet)
             })
     }
 
@@ -883,7 +941,7 @@ impl Table {
 
             // Even money.
             if seat.even_money_taken {
-                let net = settle::even_money_net();
+                let net = settle::even_money_net(seat.bet);
                 total_net += net;
                 // Every settled hand gets a Settle event. [FR-ENGINE-006]
                 obs.observe(&GameEvent::Settle {
@@ -927,7 +985,7 @@ impl Table {
             } else {
                 for (h, hand) in seat.hands.iter().enumerate() {
                     let (outcome, net) =
-                        settle::settle_hand(hand, h, dealer_total, dealer_bj, &self.rules);
+                        settle::settle_hand(hand, h, seat.bet, dealer_total, dealer_bj, &self.rules);
                     total_net += net;
                     obs.observe(&GameEvent::Settle {
                         seat: s as u8,
@@ -951,7 +1009,7 @@ impl Table {
 
             // Insurance settlement.
             let insurance_net = if seat.insured {
-                let ins_net = settle::settle_insurance(dealer_bj);
+                let ins_net = settle::settle_insurance(seat.bet, dealer_bj);
                 total_net += ins_net;
                 ins_net
             } else {
@@ -959,6 +1017,7 @@ impl Table {
             };
 
             seat_results.push(SeatResult {
+                bet: seat.bet,
                 hands: hand_results,
                 insurance_net,
                 even_money_taken: seat.even_money_taken,
@@ -997,6 +1056,7 @@ impl Table {
             is_split_hand: hand.is_split_hand,
             split_depth: hand.split_depth,
             num_hands: self.seats[seat].num_hands(),
+            extra_bets: self.seats[seat].funds / self.seats[seat].bet,
             dealer_up: self.dealer_hand.cards[0],
             allowed,
             cards_remaining: self.shoe.cards_remaining(),
@@ -1051,7 +1111,13 @@ impl Table {
             }
         };
 
-        AllowedActions::compute(hand, &self.rules, can_surrender, num_hands)
+        let allowed = AllowedActions::compute(hand, &self.rules, can_surrender, num_hands);
+        // Doubling and splitting each add one more bet of the hand's size. [FR-BET-007]
+        if self.seats[seat].funds >= hand.bet {
+            allowed
+        } else {
+            allowed.without(AllowedActions::DOUBLE | AllowedActions::SPLIT)
+        }
     }
 }
 

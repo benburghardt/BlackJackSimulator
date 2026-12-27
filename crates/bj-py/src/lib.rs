@@ -11,7 +11,7 @@ use pyo3::types::{PyDict, PyList};
 
 use bj_core::{Action, Rules};
 use bj_sim::config::{flatten_seat_params, SeatConfig};
-use bj_sim::{AgentEnv, AgentObs, EnvStep, RunOverrides};
+use bj_sim::{AgentEnv, AgentObs, BettingConfig, EnvStep, RunOverrides};
 
 /// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
 const ACTION_LETTERS: [char; 5] = ['H', 'S', 'D', 'P', 'R'];
@@ -77,13 +77,16 @@ impl NativeEnv {
     /// `rules_json`: object of `Rules` fields (missing ones default).
     /// `seats_json`: array of `{"strategy": ..., "params": {...}}`, params
     /// may also be given flat beside `strategy`.
+    /// `betting_json`: object with the `[betting]` and `[bankroll]` tables of an
+    /// experiment file, both optional. [FR-BET-001] [FR-BET-006]
     #[new]
-    fn new(rules_json: &str, seats_json: &str, seed: u64) -> PyResult<Self> {
+    fn new(rules_json: &str, seats_json: &str, betting_json: &str, seed: u64) -> PyResult<Self> {
         let rules = parse_rules(rules_json)?;
         let seats = parse_seats(seats_json)?;
         let value_error = |e: bj_sim::SimError| PyValueError::new_err(e.to_string());
         let warnings = bj_sim::resolve::chart_warnings(&seats, &rules).map_err(value_error)?;
-        let inner = AgentEnv::new(rules, seats, seed).map_err(value_error)?;
+        let betting = BettingConfig::from_json(betting_json).map_err(value_error)?;
+        let inner = AgentEnv::with_betting(rules, seats, betting, seed).map_err(value_error)?;
         Ok(NativeEnv { inner, warnings })
     }
 

@@ -1,0 +1,35 @@
+# Doubling after a loss against flat bets, from two bankrolls. [FR-BET-005]
+# Both lose about the same share of what they bet; the bets and the risk differ.
+
+[experiment]
+name = "martingale"
+rounds = 1_000_000_000
+seed = 20261229
+threads = 0
+chunk_rounds = 500_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[bankroll]
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "basic_computed"
+bettor = "flat"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"bankroll.units" = [200, 1000]
+"seats[0].params.bettor" = ["flat", "martingale"]

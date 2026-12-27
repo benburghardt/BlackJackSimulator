@@ -493,8 +493,8 @@ struct SplitHands<'s, 'a> {
 }
 
 impl<'s, 'a> SplitHands<'s, 'a> {
-    fn new(shoe: &'s mut Shoe<'a>, pair_value: u8, rules: &Rules) -> Self {
-        let policy = split_policy(shoe, pair_value, rules);
+    fn new(shoe: &'s mut Shoe<'a>, pair_value: u8, rules: &Rules, may_double: bool) -> Self {
+        let policy = split_policy(shoe, pair_value, rules, may_double);
         let p = pair_value as usize;
         let mut pair_prob = [0.0; MAX_SECOND_CARDS + 1];
         let available = (shoe.counts[p] as usize).min(MAX_SECOND_CARDS);
@@ -644,7 +644,7 @@ fn hit_by_policy(
 }
 
 /// The best way to play a single hand after the split, resplitting aside.
-fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules) -> SplitPolicy {
+fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules, may_double: bool) -> SplitPolicy {
     let mut first = [FirstPlay::Stand; NUM_VALUES];
     let mut later = KeyMap::default();
     let one_card_only = pair_value == 1 && !rules.hit_split_aces;
@@ -661,7 +661,7 @@ fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules) -> SplitPolicy {
             first[v as usize] = FirstPlay::Hit;
         }
         let can_double = rules.double_after_split && rules.double_on.allows(hand.hard, hand.ace);
-        if can_double && shoe.double(hand) > best {
+        if may_double && can_double && shoe.double(hand) > best {
             first[v as usize] = FirstPlay::Double;
         }
         shoe.put_back(v as usize);
@@ -680,9 +680,15 @@ fn split_limit(pair_value: u8, hands: u8, rules: &Rules) -> u8 {
 }
 
 /// EV of splitting, for the better of resplitting whenever possible and never.
-fn split_value(shoe: &mut Shoe, pair_value: u8, hands: u8, rules: &Rules) -> f64 {
+/// `extra_bets` is what the seat can still pay for, in bets.
+fn split_value(shoe: &mut Shoe, pair_value: u8, hands: u8, extra_bets: f64, rules: &Rules) -> f64 {
     let limit = split_limit(pair_value, hands, rules);
-    let mut split = SplitHands::new(shoe, pair_value, rules);
+    // Each hand of the tree but the first costs a bet, and so may a double on each.
+    let most_bets = 2 * (limit - hands) + 1;
+    if extra_bets < most_bets as f64 {
+        return split_value_on_a_budget(shoe, pair_value, hands, limit, extra_bets as u8, rules);
+    }
+    let mut split = SplitHands::new(shoe, pair_value, rules, true);
     let once = split.tree_value(hands, hands + 1);
     if limit > hands + 1 {
         once.max(split.tree_value(hands, limit))
@@ -691,11 +697,37 @@ fn split_value(shoe: &mut Shoe, pair_value: u8, hands: u8, rules: &Rules) -> f64
     }
 }
 
+/// `split_value` for a seat that cannot pay for every split and double: the best
+/// of splitting into at most so many hands, each time doubling only if there is
+/// a bet left for every hand of the tree. The real seat can do slightly better,
+/// by doubling the first hands that ask for it. [FR-BET-007]
+fn split_value_on_a_budget(
+    shoe: &mut Shoe,
+    pair_value: u8,
+    hands: u8,
+    limit: u8,
+    bets: u8,
+    rules: &Rules,
+) -> f64 {
+    let mut best = f64::NEG_INFINITY;
+    for may_double in [false, true] {
+        let mut split = SplitHands::new(shoe, pair_value, rules, may_double);
+        for most_hands in hands + 1..=limit {
+            let splits = most_hands - hands;
+            let doubles = if may_double { splits + 1 } else { 0 };
+            if splits + doubles <= bets {
+                best = best.max(split.tree_value(hands, most_hands));
+            }
+        }
+    }
+    best
+}
+
 // ---------------------------------------------------------------------------
 // Public interface
 // ---------------------------------------------------------------------------
 
-/// Expected net, in units of the base bet, of each legal action.
+/// Expected net, in initial bets, of each legal action.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ActionValues([Option<f64>; Action::ALL.len()]);
 
@@ -814,7 +846,7 @@ impl CounterEv {
         }
         if allowed(AllowedActions::SPLIT) {
             let pair_value = view.cards[0].value();
-            set(Action::Split, split_value(&mut shoe, pair_value, view.num_hands, &self.rules));
+            set(Action::Split, split_value(&mut shoe, pair_value, view.num_hands, view.extra_bets, &self.rules));
         }
 
         // Put back the chance of a blackjack where it is still open.
@@ -825,6 +857,7 @@ impl CounterEv {
             let p = counts[partner as usize] as f64 / total as f64;
             let taken = match self.insurance {
                 _ if !(before_peek && up == 1 && self.rules.insurance_offered) => 0.0,
+                _ if view.extra_bets < 0.5 => 0.0, // cannot fund it [FR-BET-007]
                 Some(InsuranceSetting::Never) => 0.0,
                 Some(InsuranceSetting::Always) => 1.0,
                 Some(InsuranceSetting::Probability(chance)) => chance,

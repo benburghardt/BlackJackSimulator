@@ -6,7 +6,7 @@ use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
 use crate::chart::CompiledChart;
-use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use crate::strategy::{OracleContext, Privileges, RoundMoney, SeatRng, Strategy};
 
 /// A seat's own answer to insurance, whatever its strategy would say.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +70,16 @@ impl Strategy for WithInsurance {
     // [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
         self.inner.chart()
+    }
+
+    // [FR-BET-011]
+    fn chooses_insurance(&self) -> bool {
+        false
+    }
+
+    // [FR-BET-011]
+    fn plan_round(&mut self, ctx: OracleContext, money: &RoundMoney) -> Option<u32> {
+        self.inner.plan_round(ctx, money)
     }
 
     fn on_event(&mut self, event: &GameEvent) {
