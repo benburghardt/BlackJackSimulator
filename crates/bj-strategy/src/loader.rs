@@ -14,6 +14,8 @@ use crate::chart::CompiledChart;
 pub enum ChartLoadError {
     #[error("TOML parse error: {0}")]
     Toml(#[from] toml::de::Error),
+    #[error("cannot read chart file {}: {source}", path.display())]
+    Read { path: std::path::PathBuf, source: std::io::Error },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid cell code in {section} row {row}: {source}")]
@@ -244,7 +246,7 @@ pub fn load_chart_file(path: &std::path::Path) -> Result<CompiledChart, ChartLoa
 /// Load a chart file together with what to tell its user. [FR-STRAT-022] [FR-STRAT-023]
 pub fn read_chart_file(path: &std::path::Path) -> Result<ChartFile, ChartLoadError> {
     let text = std::fs::read_to_string(path)
-        .map_err(ChartLoadError::Io)?;
+        .map_err(|source| ChartLoadError::Read { path: path.to_path_buf(), source })?;
     parse_chart_file(&text)
 }
 

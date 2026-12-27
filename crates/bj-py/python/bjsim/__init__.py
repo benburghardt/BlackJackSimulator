@@ -211,8 +211,12 @@ class Env:
     splits and doubles, and 0 until then. The agent declines insurance and
     even money. Under early surrender the offer is a question of its own, asked
     first: ``obs["decision_kind"]`` is then ``"early_surrender"`` instead of
-    ``"play"``, and any action but R declines it. Rounds that end before the agent acts (a blackjack on either
-    side) are counted in ``skipped_rounds`` and ``skipped_net``.
+    ``"play"``, and any action but R declines it. Rounds that end before the agent
+    acts (a blackjack on either side) are counted in ``skipped_rounds`` and
+    ``skipped_net``.
+
+    ``obs["cards"]`` is a ``bytes`` object with a value per card, ace 1 and
+    ten-value cards 10: ``list(obs["cards"])`` gives the numbers.
 
     ``betting`` and ``bankroll`` take the keys of the experiment file's
     ``[betting]`` and ``[bankroll]`` tables; ``bankroll={}`` turns sessions on

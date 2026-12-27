@@ -172,3 +172,60 @@ fn run_refuses_a_directory_with_a_run_in_it() {
     assert!(replay.status.success(), "{}", stderr(&replay));
     std::fs::remove_dir_all(tmp).unwrap();
 }
+
+/// Messages say what to do next. [FR-RUN-002] [FR-RUN-015]
+#[test]
+fn a_wrong_strategy_is_named_with_what_would_work() {
+    let error = |seat: &str| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wrong_strategy.toml");
+        let text = format!("[experiment]\nname = 'w'\nrounds = 10\nseed = 1\n[[seats]]\n{seat}\n");
+        std::fs::write(&path, text).unwrap();
+        stderr(&bjsim(&["validate", path.to_str().unwrap()]))
+    };
+    let missing = "charts/none.toml";
+    for seat in [format!("strategy = '{missing}'"), format!("strategy = 'noisy'\nbase = '{missing}'")] {
+        assert!(error(&seat).contains(missing), "{}", error(&seat));
+    }
+    for seat in ["strategy = 'nobody'", "strategy = 'explore'\nbase = 'nobody'"] {
+        let error = error(seat);
+        assert!(error.contains("\"nobody\"") && error.contains(".toml"), "{error}");
+        for (name, _) in bj_sim::resolve::STRATEGIES {
+            assert!(error.contains(&format!("\"{name}\"")), "{name}: {error}");
+        }
+    }
+}
+
+/// [FR-STRAT-009]
+#[test]
+fn strategy_show_explains_what_it_cannot_print() {
+    for (name, _) in bj_sim::resolve::STRATEGIES {
+        let out = bjsim(&["strategy", "show", name]);
+        let error = stderr(&out);
+        match *name {
+            "book_card" => assert!(out.status.success(), "{error}"),
+            "basic_computed" => assert!(error.contains("strategy compute") && !error.contains("requires"), "{error}"),
+            _ => assert!(error.contains("no chart") && !error.contains("unknown"), "{error}"),
+        }
+        assert_eq!(out.status.success(), *name == "book_card");
+    }
+    assert!(stderr(&bjsim(&["strategy", "show", "nobody"])).contains("unknown strategy"));
+    let diff = stderr(&bjsim(&["strategy", "diff", "book_card", "basic_computed"]));
+    assert!(diff.contains("requires --rules"), "{diff}");
+}
+
+/// [FR-IO-005] [FR-RUN-011]
+#[test]
+fn replaying_a_sweeps_top_folder_points_to_its_points() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sweep-{}", std::process::id()));
+    let config = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sweep_replay.toml");
+    let text = "[experiment]\nname = 's'\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = 'book_card'\n\
+                [output]\nhands = 'csv'\n[sweep]\n'rules.decks' = [1, 2]\n";
+    std::fs::write(&config, text).unwrap();
+    let run = bjsim(&["run", config.to_str().unwrap(), "--out", tmp.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let replay = |dir: &Path| bjsim(&["replay", "--run", dir.to_str().unwrap(), "--chunk", "0", "--round", "0"]);
+    let top = replay(&tmp);
+    assert!(!top.status.success() && stderr(&top).contains("point-000"), "{}", stderr(&top));
+    assert!(replay(&tmp.join("point-001")).status.success());
+    std::fs::remove_dir_all(tmp).unwrap();
+}

@@ -8,3 +8,8 @@ node_modules/
 /crates/bj-viz/ui/dist/
 /crates/bj-viz/gen/
 /runs/
+# Output of the README's examples
+/my_run/
+/my_sweep/
+/my_log/
+/computed.toml

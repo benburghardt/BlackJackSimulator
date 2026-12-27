@@ -360,12 +360,20 @@ fn strategy_options(strategy: &str) -> Option<&'static [&'static str]> {
     STRATEGIES.iter().find(|(name, _)| *name == strategy).map(|(_, options)| *options)
 }
 
+fn unknown_strategy(name: &str) -> SimError {
+    let known: Vec<String> = STRATEGIES.iter().map(|(name, _)| format!("{name:?}")).collect();
+    SimError::Strategy(format!(
+        "unknown strategy: {name:?}, expected {} or the path of a .toml chart file",
+        known.join(", ")
+    ))
+}
+
 /// Reject an option that nothing would read. `wrapper` is the strategy whose
 /// `base_params` these are, or `None` for the seat's own. [FR-RUN-002]
 fn check_options(seat: &SeatConfig, wrapper: Option<&str>) -> Result<(), SimError> {
     let name = &seat.strategy;
     let Some(own) = strategy_options(name) else {
-        return Err(SimError::Strategy(format!("unknown strategy: {name:?}")));
+        return Err(unknown_strategy(name));
     };
     let of_seat = if wrapper.is_none() { SEAT_OPTIONS } else { &[] };
     let known = [own, of_seat].concat();
@@ -481,10 +489,7 @@ fn resolve_unwrapped(
                 let chart = load_chart_file(path)?;
                 Ok(Box::new(ChartStrategy::new(chart, das)))
             } else {
-                Err(SimError::Strategy(format!(
-                    "unknown strategy: {:?}",
-                    other
-                )))
+                Err(unknown_strategy(other))
             }
         }
     }

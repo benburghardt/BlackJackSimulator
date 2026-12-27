@@ -100,6 +100,12 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Strategy { action } => match action {
             StrategyAction::Show { id_or_path } => {
+                if id_or_path == "basic_computed" {
+                    anyhow::bail!(
+                        "the chart of basic_computed depends on the rules: write it to a file with \
+                         `bjsim strategy compute --rules <rules.toml> -o chart.toml`, then show that file"
+                    );
+                }
                 let chart = load_chart(&id_or_path, None)?;
                 print!("{}", bj_strategy::show::format_chart(&chart));
                 Ok(())
@@ -281,6 +287,13 @@ fn replay(
     print_events: bool,
 ) -> Result<()> {
     let manifest_path = run_dir.join("manifest.json");
+    if !manifest_path.exists() && run_dir.join("sweep.json").exists() {
+        anyhow::bail!(
+            "{} holds a sweep: replay one of its point-NNN folders, such as {}",
+            run_dir.display(),
+            run_dir.join("point-000").display()
+        );
+    }
     let manifest_text = std::fs::read_to_string(&manifest_path)
         .with_context(|| format!("reading manifest from {}", manifest_path.display()))?;
     let mut replay = bj_sim::RunReplay::from_manifest(&manifest_text)
@@ -390,6 +403,8 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
                 let warnings = file.warnings(rules);
                 print_warnings(warnings.iter().map(|w| format!("chart {id_or_path}: {w}")));
                 Ok(file.chart)
+            } else if bj_sim::resolve::STRATEGIES.iter().any(|(name, _)| *name == id_or_path) {
+                anyhow::bail!("{id_or_path} is a valid strategy, but it has no chart to print or compare")
             } else {
                 anyhow::bail!(
                     "unknown strategy ID {:?} and no file found at that path",
