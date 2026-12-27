@@ -20,7 +20,7 @@ pub use loader::book_card;
 pub use dealer_mimic::DealerMimic;
 pub use random::RandomStrategy;
 pub use noisy::NoisyStrategy;
-pub use explore::ExploreStrategy;
+pub use explore::{ExploreScope, ExploreStrategy};
 pub use basic_computed::BasicComputedStrategy;
 pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
 pub use oracle_shoe::OracleShoeStrategy;

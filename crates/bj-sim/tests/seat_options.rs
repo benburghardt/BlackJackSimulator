@@ -1,8 +1,11 @@
 //! What each `[[seats]]` option of SPEC §6.5 changes at the table.
 
 use bj_sim::chunk::run_chunk;
+use bj_sim::excel_aggregator::{dealer_up_col, start_class_index};
 use bj_sim::resolve::resolve_seats;
-use bj_sim::{AgentEnv, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError};
+use bj_sim::{
+    run_experiment, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError,
+};
 
 const HIT: u8 = 0;
 const STAND: u8 = 1;
@@ -60,6 +63,47 @@ fn probabilities_outside_zero_to_one_are_rejected() {
     assert!(e.contains("error_rate"), "{e}");
 }
 
+// [FR-STRAT-018]
+#[test]
+fn explore_first_decision_leaves_split_hands_to_the_base() {
+    for scope in ["", "\nscope = \"first_decision\""] {
+        let rows = decisions(20_000, "", &format!("strategy = \"explore\"\nbase = \"book_card\"{scope}"));
+        let (mut on_split, mut off_book) = (0, 0);
+        for r in rows.iter().filter(|r| r.allowed_mask != 0) {
+            if r.is_split_hand {
+                on_split += 1;
+            }
+            if r.is_split_hand || r.p_num_cards > 2 {
+                assert_eq!(r.action, r.book_action, "{r:?}");
+            } else {
+                off_book += (r.action != r.book_action) as u32;
+            }
+        }
+        assert!(on_split > 300 && off_book > 5_000, "{on_split} {off_book}");
+    }
+}
+
+// [FR-STRAT-018]
+#[test]
+fn explore_all_randomizes_every_play_but_not_insurance() {
+    let rows = decisions(20_000, "", "strategy = \"explore\"\nbase = \"book_card\"\nscope = \"all\"");
+    // Each kind of play book_card would always answer one way.
+    let hard = |r: &DecisionRow, lo, hi| !r.p_soft && r.p_total >= lo && r.p_total <= hi;
+    let later = share_hit(&rows, |r| r.p_num_cards > 2 && hard(r, 17, 20));
+    let on_split = share_hit(&rows, |r| r.is_split_hand && r.p_num_cards > 2 && hard(r, 17, 20));
+    assert!((0.45..0.55).contains(&later), "{later}");
+    assert!((0.3..0.7).contains(&on_split), "{on_split}");
+    assert!(rows.iter().any(|r| r.is_split_hand && r.p_num_cards == 2 && r.action != r.book_action));
+    assert_eq!(share_taken(&rows, 6), 0.0);
+}
+
+// [FR-STRAT-018]
+#[test]
+fn explore_rejects_an_unknown_scope() {
+    let e = load_error("strategy = \"explore\"\nbase = \"book_card\"\nscope = \"first\"");
+    assert!(e.contains("first_decision") && e.contains("all"), "{e}");
+}
+
 // [FR-STRAT-019]
 #[test]
 fn random_takes_insurance_half_the_time_by_default() {
@@ -114,4 +158,23 @@ fn bad_base_params_are_rejected() {
     assert!(e.contains("base_params"), "{e}");
     let e = load_error("strategy = \"explore\"\nbase = \"random\"\nbase_params = { p_insurance = \"no\" }");
     assert!(e.contains("p_insurance"), "{e}");
+}
+
+// [FR-STRAT-018] Basic strategy splits 8-8 against a 6, so exploring must rank it
+// first. It ranked below standing while split hands were randomized too.
+#[test]
+#[ignore = "statistical: 40M rounds, run with --release"]
+fn explore_ranks_splitting_eights_against_a_six_first() {
+    let text = "[experiment]\nname = \"eights\"\nrounds = 40_000_000\nseed = 18\nchunk_rounds = 100_000\n\
+                [[seats]]\nstrategy = \"explore\"\nbase = \"basic_computed\"\n[output]\nexcel_summary = true\n";
+    let result = run_experiment(&ExperimentConfig::from_toml(text).unwrap(), None).unwrap();
+    let excel = &result.excel_accumulators.unwrap()[0];
+    let cell = &excel.action_ev.as_ref().unwrap()[start_class_index("P8").unwrap()][dealer_up_col(6)];
+    let split = &cell[3];
+    for (action, other) in cell[..3].iter().enumerate() {
+        let margin = split.mean - other.mean;
+        let error = split.ci_95_half().hypot(other.ci_95_half()) / 1.96;
+        eprintln!("action {action}: {:.4}, split {:.4}, difference {:.1} errors", other.mean, split.mean, margin / error);
+        assert!(margin > 5.0 * error);
+    }
 }

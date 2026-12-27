@@ -2,8 +2,8 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
+    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreScope,
+    ExploreStrategy, NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
     Strategy,
 };
 
@@ -91,7 +91,17 @@ pub fn resolve_strategy(
         }
         "explore" => {
             let base = resolve_strategy(&base_seat(seat)?, rules)?;
-            Ok(Box::new(ExploreStrategy::new(base)))
+            // [FR-STRAT-018]
+            let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
+                None | Some("first_decision") => ExploreScope::FirstDecision,
+                Some("all") => ExploreScope::All,
+                Some(other) => {
+                    return Err(SimError::Strategy(format!(
+                        "explore scope must be 'first_decision' or 'all', got {other:?}"
+                    )))
+                }
+            };
+            Ok(Box::new(ExploreStrategy::new(base).with_scope(scope)))
         }
         "oracle_hole" => {
             let mode_str = get_string_param(&seat.params, "mode")?

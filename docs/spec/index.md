@@ -44,7 +44,7 @@
 | `FR-STRAT-005`   | DealerMimic: hit below 17, never doubles/splits/surrenders                         | active |
 | `FR-STRAT-006`   | RandomStrategy: uniform over legal actions                                         | active |
 | `FR-STRAT-007`   | NoisyStrategy: error_rate probability of random other action                       | active |
-| `FR-STRAT-008`   | ExploreStrategy: first decision random, then follows base                          | active |
+| `FR-STRAT-008`   | ExploreStrategy: first play on the original hand random, then follows base         | active |
 | `FR-STRAT-009`   | bjsim strategy show prints chart grid                                              | active |
 | `NFR-STRAT-001`  | CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead             | active |
 | `FR-STRAT-010`   | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning   | active |

@@ -1,4 +1,4 @@
-// [FR-STRAT-008]
+// [FR-STRAT-008] [FR-STRAT-018]
 
 use bj_core::action::Action;
 use bj_core::event::GameEvent;
@@ -7,27 +7,44 @@ use bj_core::view::{DecisionView, InsuranceView};
 use crate::random::pick_random_legal;
 use crate::strategy::{Privileges, SeatRng, Strategy};
 
-/// First decision of each hand is random (detected via `num_cards == 2`),
-/// then follows the base strategy.
+/// Which plays are random. [FR-STRAT-018]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExploreScope {
+    /// The first play on the original two cards. Hands made by a split belong to
+    /// the base strategy, so splitting is valued as the base would play it out.
+    #[default]
+    FirstDecision,
+    /// Every play of the round, split hands included.
+    All,
+}
+
+/// Plays at random within its scope and follows the base strategy otherwise.
+/// Insurance and even money are always the base's.
 ///
-/// Stateless: `num_cards == 2` reliably detects the first decision since the
-/// table always deals two cards before asking.
+/// Stateless: an unsplit two-card hand has not been played yet.
 #[derive(Clone)]
 pub struct ExploreStrategy {
     base: Box<dyn Strategy>,
+    scope: ExploreScope,
 }
 
 impl std::fmt::Debug for ExploreStrategy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExploreStrategy")
             .field("base", &self.base.id())
+            .field("scope", &self.scope)
             .finish()
     }
 }
 
 impl ExploreStrategy {
     pub fn new(base: Box<dyn Strategy>) -> Self {
-        Self { base }
+        Self { base, scope: ExploreScope::default() }
+    }
+
+    pub fn with_scope(mut self, scope: ExploreScope) -> Self {
+        self.scope = scope;
+        self
     }
 }
 
@@ -37,11 +54,13 @@ impl Strategy for ExploreStrategy {
     }
 
     fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action {
-        if view.num_cards == 2 {
-            // First decision: random legal action
+        let explore = match self.scope {
+            ExploreScope::FirstDecision => view.num_cards == 2 && !view.is_split_hand,
+            ExploreScope::All => true,
+        };
+        if explore {
             pick_random_legal(view.allowed, rng)
         } else {
-            // Subsequent decisions: follow base
             self.base.decide(view, rng)
         }
     }

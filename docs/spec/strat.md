@@ -22,7 +22,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-005` | DealerMimic: hit below 17, never doubles/splits/surrenders | active |
 | `FR-STRAT-006` | RandomStrategy: uniform over legal actions | active |
 | `FR-STRAT-007` | NoisyStrategy: error_rate probability of random other action | active |
-| `FR-STRAT-008` | ExploreStrategy: first decision random, then follows base | active |
+| `FR-STRAT-008` | ExploreStrategy: first play on the original hand random, then follows base | active |
 | `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
 | `NFR-STRAT-001` | CloneBox enables Box<dyn Strategy> cloning for oracle look-ahead | active |
 | `FR-STRAT-010` | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning | active |
@@ -128,12 +128,13 @@ Uniform over legal actions. Insurance/even-money with configurable
 Wraps a base strategy. With `error_rate` probability, picks a uniformly
 random *other* legal action instead of the base action.
 
-### FR-STRAT-008 — ExploreStrategy: first decision random, then follows base
+### FR-STRAT-008 — ExploreStrategy: first play on the original hand random, then follows base
 
 **Status:** active
 
-First decision of each hand is random (detected via `num_cards == 2`), then
-follows the base strategy. Stateless — no per-hand tracking needed.
+The first play on the original two cards is random, then the base strategy
+plays, split hands included. `scope` can widen this (`FR-STRAT-018`). Insurance
+and even money are always the base strategy's.
 
 ### FR-STRAT-009 — bjsim strategy show prints chart grid
 

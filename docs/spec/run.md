@@ -38,7 +38,7 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 - `"dealer_mimic"` → `DealerMimic` (reads `hit_soft_17` from params)
 - `"random"` → `RandomStrategy` (reads `p_insurance` from params)
 - `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
-- `"explore"` → `ExploreStrategy` (requires `base`)
+- `"explore"` → `ExploreStrategy` (requires `base`; reads `scope`)
 
 `noisy` and `explore` pass the table `base_params` to their base strategy
 (`FR-STRAT-021`): `{ base = "random", base_params = { p_insurance = 0.2 } }`.
