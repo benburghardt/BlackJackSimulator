@@ -1,13 +1,14 @@
 // [FR-STRAT-015]
 
 use bj_core::action::Action;
-use bj_core::rules::{HoleCardRule, Rules};
+use bj_core::rules::{HoleCardRule, Rules, SurrenderRule};
 use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::ev::{
     dealer_dist, dealer_dist_known_hole, ev_double, ev_hit, ev_split, ev_stand, ev_surrender,
     Composition, DealerCache, PlayerCache, PlayerState,
 };
+use crate::insurance::InsuranceSetting;
 use crate::strategy::{Privileges, SeatRng, Strategy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,15 +21,48 @@ pub enum OracleHoleMode {
 pub struct OracleHoleStrategy {
     mode: OracleHoleMode,
     rules: Rules,
+    /// The seat's own insurance answer; `None` insures a dealer blackjack.
+    insurance: Option<InsuranceSetting>,
     full_comp: Composition,
 }
 
 impl OracleHoleStrategy {
     pub fn new(rules: &Rules, mode: OracleHoleMode) -> Self {
+        Self::with_insurance(rules, mode, None)
+    }
+
+    /// For a seat with an insurance setting. The setting is applied by
+    /// `WithInsurance`; here it only counts toward the value of declining early
+    /// surrender. [FR-STRAT-017]
+    pub fn with_insurance(
+        rules: &Rules,
+        mode: OracleHoleMode,
+        insurance: Option<InsuranceSetting>,
+    ) -> Self {
         Self {
             mode,
             rules: rules.clone(),
+            insurance,
             full_comp: Composition::full_shoe(rules.decks),
+        }
+    }
+
+    /// What declining early surrender against a known hole card is worth, when the
+    /// best play after the peek is worth `play_ev`: a dealer blackjack ends the
+    /// round there, and against an ace the seat may insure first.
+    fn value_of_declining(&self, up: u8, hole: u8, play_ev: f64) -> f64 {
+        let blackjack = is_blackjack(up, hole);
+        let insured = match self.insurance {
+            _ if up != 1 || !self.rules.insurance_offered => 0.0,
+            None => f64::from(blackjack),
+            Some(InsuranceSetting::Never) => 0.0,
+            Some(InsuranceSetting::Always) => 1.0,
+            Some(InsuranceSetting::Probability(chance)) => chance,
+        };
+        if blackjack {
+            insured - 1.0
+        } else {
+            play_ev - 0.5 * insured
         }
     }
 
@@ -55,6 +89,11 @@ impl OracleHoleStrategy {
             }
         }
     }
+}
+
+/// Whether the dealer's two cards, given by value, are a blackjack.
+fn is_blackjack(up: u8, hole: u8) -> bool {
+    matches!((up, hole), (1, 10) | (10, 1))
 }
 
 impl Strategy for OracleHoleStrategy {
@@ -156,6 +195,12 @@ impl Strategy for OracleHoleStrategy {
             best_ev = split_ev;
             best_action = Action::Split;
         }
+        // Under the early rules surrender is only legal before the peek.
+        if let (Some(hole), SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce) =
+            (view.hole_card, self.rules.surrender)
+        {
+            best_ev = self.value_of_declining(up_value, hole.value(), best_ev);
+        }
         if surrender_ev > best_ev {
             best_action = Action::Surrender;
         }
@@ -174,9 +219,7 @@ impl Strategy for OracleHoleStrategy {
 
     fn insurance(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
         if let Some(hole) = view.hole_card {
-            let up = view.dealer_up.value();
-            let hv = hole.value();
-            (up == 1 && hv == 10) || (up == 10 && hv == 1)
+            is_blackjack(view.dealer_up.value(), hole.value())
         } else {
             false
         }
@@ -199,6 +242,7 @@ mod tests {
     use super::*;
     use bj_core::card::*;
     use bj_core::action::AllowedActions;
+    use bj_core::rules::SurrenderRule;
     use bj_core::Hand;
 
     fn make_view(
@@ -328,28 +372,92 @@ mod tests {
         }
     }
 
-    /// Asked before the peek with a blackjack in the hole, every other answer
-    /// loses the whole bet. [FR-STRAT-015]
-    #[test]
-    fn early_surrenders_every_hand_to_a_known_dealer_blackjack() {
-        let rules = Rules::default();
-        let mut oracle = OracleHoleStrategy::new(&rules, OracleHoleMode::Approx);
-        let mut rng = SeatRng::seed_from_u64(0);
+    /// Every early-surrender offer against `up` and `hole`, blackjacks aside.
+    fn early_answers(oracle: &mut OracleHoleStrategy, up: u8, hole: u8) -> Vec<Action> {
         let allowed = AllowedActions::HIT
             | AllowedActions::STAND
             | AllowedActions::DOUBLE
             | AllowedActions::SPLIT
             | AllowedActions::SURRENDER;
-        for (up, hole) in [(ACE, KING), (TEN, ACE)] {
-            for a in ACE..=TEN {
-                for b in a..=TEN {
-                    if a == ACE && b == TEN {
-                        continue; // a player blackjack is never asked
+        let mut rng = SeatRng::seed_from_u64(0);
+        (ACE..=TEN)
+            .flat_map(|a| (a..=TEN).map(move |b| (a, b)))
+            .filter(|&hand| hand != (ACE, TEN))
+            .map(|(a, b)| oracle.decide(&make_view(&[a, b], up, Some(hole), allowed), &mut rng))
+            .collect()
+    }
+
+    /// The seat's setting decides what declining costs. [FR-STRAT-015] [FR-STRAT-017]
+    #[test]
+    fn weighs_early_surrender_by_its_seats_insurance() {
+        use InsuranceSetting::*;
+        let allowed = AllowedActions::HIT | AllowedActions::STAND | AllowedActions::SURRENDER;
+        let mut rng = SeatRng::seed_from_u64(0);
+        for (hole, setting, surrenders) in [
+            (KING, Some(Never), true),
+            (KING, Some(Always), false),
+            (KING, Some(Probability(0.4)), true),
+            (KING, Some(Probability(0.6)), false),
+            // Hitting T-6 loses about 0.6 against a pat 19 and 0.3 against a 17,
+            // which is better than -0.5 unless insurance has to be paid for too.
+            (EIGHT, None, true),
+            (SIX, None, false),
+            (SIX, Some(Always), true),
+        ] {
+            let mut oracle =
+                OracleHoleStrategy::with_insurance(&early_rules(true), OracleHoleMode::Approx, setting);
+            let view = make_view(&[TEN, SIX], ACE, Some(hole), allowed);
+            let answer = oracle.decide(&view, &mut rng);
+            assert_eq!(answer == Action::Surrender, surrenders, "{hole} {setting:?}");
+        }
+    }
+
+    fn early_rules(insurance_offered: bool) -> Rules {
+        Rules { surrender: SurrenderRule::EarlyAll, insurance_offered, ..Rules::default() }
+    }
+
+    /// Asked before the peek with a blackjack in the hole, every other answer
+    /// loses the whole bet, unless insurance will pay for it. [FR-STRAT-015]
+    #[test]
+    fn early_surrenders_to_a_known_dealer_blackjack_it_cannot_insure() {
+        for (up, hole, insurance_offered) in [(ACE, KING, false), (TEN, ACE, true), (TEN, ACE, false)] {
+            let mut oracle = OracleHoleStrategy::new(&early_rules(insurance_offered), OracleHoleMode::Approx);
+            let answers = early_answers(&mut oracle, up, hole);
+            assert!(answers.iter().all(|&a| a == Action::Surrender), "{up} {hole}: {answers:?}");
+        }
+    }
+
+    /// Insuring against a dealer blackjack breaks even; surrendering costs half
+    /// a bet. [FR-STRAT-015]
+    #[test]
+    fn declines_early_surrender_when_insurance_will_break_even() {
+        use bj_core::{Decision, Shoe, Step, Table};
+
+        for mode in [OracleHoleMode::Approx, OracleHoleMode::Exact] {
+            // P: T+6, D: ace up, K in the hole.
+            let rules = early_rules(true);
+            let shoe = Shoe::from_order([TEN, ACE, SIX, KING].map(Card::new).to_vec());
+            let mut table = Table::with_shoe(rules.clone(), shoe);
+            let mut oracle = OracleHoleStrategy::new(&rules, mode);
+            let mut rng = SeatRng::seed_from_u64(0);
+            let mut step = table.begin_round(&mut ());
+            let net = loop {
+                let hole = table.dealer_hole_card();
+                let decision = match step {
+                    Step::NeedDecision { mut view, .. } => {
+                        view.hole_card = hole;
+                        Decision::Play(oracle.decide(&view, &mut rng))
                     }
-                    let view = make_view(&[a, b], up, Some(hole), allowed);
-                    assert_eq!(oracle.decide(&view, &mut rng), Action::Surrender, "{a} {b}");
-                }
-            }
+                    Step::NeedInsurance { mut view, .. } => {
+                        view.hole_card = hole;
+                        Decision::Insurance(oracle.insurance(&view, &mut rng))
+                    }
+                    Step::NeedEvenMoney { .. } => unreachable!("not offered"),
+                    Step::RoundComplete(result) => break result.seats[0].total_net,
+                };
+                step = table.apply(decision, &mut ());
+            };
+            assert_eq!(net, 0.0, "{mode:?}");
         }
     }
 }

@@ -112,6 +112,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 | `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
 | `bettor` | `Bettor` trait, `BetView`, `BetLimits`, `FlatBettor` | nothing | know how hands are played or cards still to come |
+| `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
 | `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
 ### bj-sim modules
@@ -127,6 +128,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `betting` | `Betting`: every seat's bettor, bankroll and session at one table | `bj-core::Table`, `bj-strategy::bettor`, `config`, `resolve`, `aggregator` | play hands |
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `betting`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
+| `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
 | `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `bj-core::table` | know about Parquet or file I/O |
@@ -146,7 +148,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
 | `excel_writer` | `write_summary()`: 7-sheet Excel workbook; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
-| `run` | Run an experiment file end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
+| `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
 ### bj-py
 

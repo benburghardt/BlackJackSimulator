@@ -107,12 +107,12 @@
 | `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
 | `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
 | `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
-| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
 | `NFR-RUN-003` | Simulated returns match published house edges | active |
-| `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | draft |
-| `FR-RUN-016` | `bjsim bench` reports rounds per second | draft |
+| `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | active |
+| `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | draft |
@@ -151,8 +151,8 @@
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
-| `bjsim validate <experiment.toml>`            | Config consistency check (not built yet) | `FR-RUN-015` |
-| `bjsim bench`                                 | Benchmark rounds per second (not built yet) | `FR-RUN-016` |
+| `bjsim validate <experiment.toml>`            | Check an experiment without simulating | `FR-RUN-015` |
+| `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`007` |

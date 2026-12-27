@@ -1,7 +1,7 @@
 //! Statistical validation of the EV calculator, the computed charts and the
 //! simulator's returns. SPEC §7 and §12.5. [NFR-STRAT-004] [NFR-RUN-003]
 //!
-//! Slow, so ignored by default. In a release build:
+//! Slow, so ignored by default but for the shuffle check. In a release build:
 //!     cargo test --release -p bj-sim --test validation -- --ignored --nocapture
 //!
 //! The tests live here rather than in bj-strategy because they need the
@@ -544,6 +544,68 @@ fn fresh_shoe_returns_match_published_house_edges() {
         }
     }
     assert!(failures.is_empty(), "house edge off the published one: {failures:?}");
+}
+
+/// Every shoe a chunk deals goes to the configured cut card. The house-edge
+/// comparison below cannot show this: at one deck its tolerance is as wide as
+/// the whole cut-card effect. So the share of rounds that open a new shoe is
+/// compared with tables that each deal a single shoe, whose penetration no
+/// earlier round can have disturbed. [FR-ENGINE-002] [FR-ENGINE-009]
+#[test]
+fn chunks_shuffle_as_often_as_the_penetration_asks() {
+    use bj_sim::{chunk::run_chunk, Betting, ReferenceCharts, RoundCollector};
+    const CHUNKS: u64 = 40;
+    const ROUNDS: u64 = 1_000;
+    for (decks, seats, penetration) in [(1, 3, 0.75), (1, 7, 0.75), (1, 7, 0.5), (2, 7, 0.9)] {
+        let rules = Rules { decks, seats, penetration, ..Rules::default() };
+        let chart = compute_basic_chart(&rules);
+        let das = rules.double_after_split;
+        let strategies: Vec<Box<dyn bj_strategy::Strategy>> = (0..seats)
+            .map(|_| Box::new(bj_strategy::ChartStrategy::new(chart.clone(), das)) as _)
+            .collect();
+
+        let refs = ReferenceCharts::for_rules(&rules);
+
+        // Shoes per round, chunk by chunk.
+        let mut simulated = WelfordAccumulator::new();
+        for chunk in 0..CHUNKS {
+            let mut rows = RoundCollector::new(0, refs.clone(), rules.shoe_size());
+            run_chunk(
+                &rules, &strategies, &Betting::one_unit(seats as usize), SEED, chunk, ROUNDS, Some(&mut rows), 1,
+                None, None,
+            );
+            let shoes = rows.hand_rows.last().unwrap().shoe_id + 1;
+            simulated.push(shoes as f64 / ROUNDS as f64);
+        }
+
+        // Rounds per shoe, each from a table of its own.
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(SEED);
+        let mut single = WelfordAccumulator::new();
+        for _ in 0..10_000 {
+            let mut table = Table::new(rules.clone());
+            table.shuffle_and_burn(&mut rng, &mut ());
+            let mut rounds = 0;
+            while !table.needs_shuffle() {
+                let step = table.begin_round(&mut ());
+                finish(&mut table, step, |view| chart.action(view, das));
+                rounds += 1;
+            }
+            single.push(rounds as f64);
+        }
+        let want = 1.0 / single.mean;
+        let se = standard_error(&simulated).hypot(want * want * standard_error(&single));
+        let off = simulated.mean - want;
+        println!(
+            "{decks} decks, {seats} seats, {penetration}: {:.4} shoes a round, expected {want:.4} (SE {se:.4})",
+            simulated.mean
+        );
+        // A chunk's last shoe is cut short, which adds up to one shoe per chunk.
+        assert!(
+            off.abs() <= 4.0 * se + 1.0 / ROUNDS as f64,
+            "{decks} decks, {seats} seats: {:.4} shoes a round, expected {want:.4}",
+            simulated.mean
+        );
+    }
 }
 
 /// The experiment runner, dealing to a cut card at 75%, against the published

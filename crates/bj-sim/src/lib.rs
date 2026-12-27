@@ -7,6 +7,7 @@ pub mod excel_aggregator;
 pub mod betting;
 pub mod chunk;
 pub mod runner;
+pub mod bench;
 pub mod manifest;
 pub mod rows;
 pub mod collector;

@@ -660,7 +660,8 @@ fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules, may_double: bool
             best = hit;
             first[v as usize] = FirstPlay::Hit;
         }
-        if may_double && can_double_after_split(hand, rules) && shoe.double(hand) > best {
+        let can_double = rules.double_after_split && rules.double_on.allows(hand.hard, hand.ace);
+        if may_double && can_double && shoe.double(hand) > best {
             first[v as usize] = FirstPlay::Double;
         }
         shoe.put_back(v as usize);
@@ -668,12 +669,8 @@ fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules, may_double: bool
     SplitPolicy { first, later }
 }
 
-/// As `AllowedActions::compute` decides it.
-fn can_double_after_split(hand: PlayerHand, rules: &Rules) -> bool {
-    rules.double_after_split && rules.double_on.allows(hand.hard, hand.total() != hand.hard)
-}
-
-/// Most hands the seat can reach by splitting this pair.
+/// Most hands the seat can reach by splitting this pair. Aces need
+/// `resplit_aces` to be split again, whether or not they can be hit.
 fn split_limit(pair_value: u8, hands: u8, rules: &Rules) -> u8 {
     if pair_value == 1 && !rules.resplit_aces {
         hands + 1

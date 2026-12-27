@@ -192,8 +192,9 @@ when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`
 - The agent declines insurance and even money; only play decisions are exposed.
 - Rounds that end before the agent acts are counted in `skipped_rounds` /
   `skipped_net`, not returned as episodes.
-- `oracle_shoe` cannot share a table with the agent (its look-ahead needs every
-  seat's strategy).
+- A strategy that sees the hole card or the shoe, on its own or as the base of
+  another, cannot share a table with the agent: how many cards it draws would
+  tell the agent about the hole card.
 - Same seed, same actions → same trajectory.
 - `betting` and `bankroll` are the tables of `bet.md`. Rounds the agent sits
   out, ruined, are played without it and not counted as skipped. A `reset()`
@@ -215,22 +216,31 @@ reduced rounds.
 
 ### FR-RUN-015 — `bjsim validate` checks an experiment without simulating
 
-**Status:** draft
+**Status:** active
 
 `bjsim validate <experiment.toml>` reports configuration errors and
 rule/chart mismatches (SPEC §10) and plays no rounds.
 
 **Constraints:**
 - It rejects exactly what `bjsim run` would reject, with the same message.
+  A run makes the same check on every sweep point before it plays or writes
+  anything. Trouble writing the output only shows in a run.
+- Warnings do not make it fail.
 - It shows the chart warnings of `FR-STRAT-022` and `FR-STRAT-023`, and cells
-  the active rules cannot play (`FR-ENGINE-007`).
+  the active rules cannot play (`FR-ENGINE-007`). A run shows them too.
 
 ### FR-RUN-016 — `bjsim bench` reports rounds per second
 
-**Status:** draft
+**Status:** active
 
 `bjsim bench [--strategy id]` measures and prints rounds per second (SPEC
 §10).
+
+**Constraints:**
+- One seat on one thread with no output, under the rules of the `NFR-RUN-001`
+  test. The strategy is `book_card` unless given, and takes no parameters.
+- The run grows until it takes long enough to time, since strategies differ in
+  speed by a factor of a thousand.
 
 ### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
 
