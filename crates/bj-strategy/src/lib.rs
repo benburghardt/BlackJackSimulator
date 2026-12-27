@@ -20,7 +20,7 @@ pub mod oracle_shoe;
 mod shoe_plan;
 
 pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng, visible_hole_card};
-pub use bettor::{BetLimits, BetView, Bettor, CloneBettor, FlatBettor};
+pub use bettor::{BetLimits, BetView, Bettor, CloneBettor, FlatBettor, KellyBettor, MartingaleBettor, SpreadBettor};
 pub use cell::CellCode;
 pub use chart::{CompiledChart, ChartStrategy};
 pub use loader::book_card;
