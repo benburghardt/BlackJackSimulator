@@ -389,7 +389,8 @@ the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
 
 - Sweeping `[experiment]`, `[output]` or a seat's strategy name
 - Vectorized environments
-- Training a model, or loading one back into the simulator
+- Training a model, or loading one back into the simulator: domain `STRAT`, see
+  [strat.md](strat.md)
 - Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

@@ -456,6 +456,24 @@ manifests, its `sweep.json` and every row.
 **Notes:** Two runs of one experiment differ in `run_id`, so it is left out
 when checking that results are identical (`NFR-RUN-002`).
 
+### FR-IO-030 — A bets table has one row per bet, recorded before the deal
+
+**Status:** draft
+
+With `bets` set in `[output]`, a run writes one row for each seat and round with
+what the seat knew when it bet: the unseen cards by value, the counts, its
+bankroll and the table limits, and then the bet and the round's result.
+
+**Constraints:**
+- Rounds without a decision, such as a dealer blackjack, have a row too. The
+  decisions table lacks them, so edges measured from it are biased.
+- Columns have roles, and rows carry the same keys and `fold` as the other tables
+  (`FR-IO-020`), so they can be joined.
+- An option adds the exact value of the round about to be dealt, for training
+  `FR-BET-012`. It is off by default because it is slow.
+
+**Depends on:** `FR-IO-019`
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -521,4 +539,5 @@ so bj-sim doesn't depend on bj-io.
 - Per-situation sheets (`EV_seat<i>_<strategy>`, `ActionEV_s<i>_<strategy>`,
   Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
-- Training a model, or loading one back into the simulator
+- Training a model, or loading one back into the simulator: domain `STRAT`, see
+  [strat.md](strat.md)

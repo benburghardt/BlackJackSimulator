@@ -45,6 +45,11 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
+| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | draft |
+| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | draft |
+| `FR-STRAT-029` | A trained model file plays as a strategy | draft |
+| `FR-STRAT-030` | A run records the model it played, and replays only with that one | draft |
+| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | draft |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -540,8 +545,125 @@ the right play they agree within 0.001.
 
 **Decision:** [ADR-0009](../decisions/0009-oracle-shoe-objective-and-counter-split-ev.md)
 
+### FR-STRAT-027 — A trainer script learns a player from the perfect counter's EVs
+
+**Status:** draft
+
+**Owner's intent:** a model that takes "the history of the shoe (like perfect
+counting oracle) and the current state" and decides on hit, surrender, insurance,
+double and split better than the book.
+
+`notebooks/train_player.py` simulates its own training rounds through `bjsim`,
+learns what each action is worth, checks the result on other shoes, and writes one
+model file (`FR-STRAT-028`).
+
+**Constraints:**
+- It learns the EVs of `FR-STRAT-026` for every legal action and insurance, never
+  which action another player chose.
+- Its inputs are what a player at the table has seen: the hand, the up-card and
+  how many cards of each value are unseen.
+- Training, checking and the final exam (`FR-STRAT-031`) use different seeds, so
+  they share no shoe.
+- An action seen too rarely in some hand to be learned is left out of the file,
+  not guessed.
+- The same size and seeds give the same model, up to rounding error.
+- It needs only the packages that the `parquet` extra installs.
+
+**Acceptance:** A small training run writes a file that loads, and the simulator
+plays the action the script's own calculation picks, on every decision of a run.
+
+**Depends on:** `FR-IO-022`
+**Decision:** [ADR-0016](../decisions/0016-trained-player-from-counter-evs.md)
+
+### FR-STRAT-028 — A trained model is one plain file that says what it was trained for
+
+**Status:** draft
+
+The model is a JSON text file, explained in SPEC §6.7. It holds the version of the
+format and of the inputs, all table rules it was trained for, the learned numbers,
+and how it was trained: seeds, sizes, simulator commit and the result on held-out
+shoes.
+
+**Constraints:**
+- Loading a model never runs code from it.
+- Loading checks the whole file. Each of these is an error that names the file and
+  what is wrong: another format or input version, an unknown or missing field, a
+  hand that is missing, given twice or impossible, a wrong number of weights, and
+  a number that is missing or not finite.
+- How it was trained is information for people. It never changes play.
+
+**Acceptance:** Each error above has a test.
+
+### FR-STRAT-029 — A trained model file plays as a strategy
+
+**Status:** draft
+
+The path of a model file, ending in `.json`, can be given wherever the path of a
+chart file can: as a seat's strategy or a `base`, in an experiment, in Python and in
+the visualizer. The seat takes the legal action the model values highest, and
+insurance when the model gives it a positive value.
+
+**Constraints:**
+- A table whose rules differ from the model's is refused, naming each rule that
+  differs. Only the number of seats may differ.
+- It sees only what `FR-STRAT-026` sees, and asks for no privileges.
+- Where the model has no value for some legal action, or fewer cards are unseen
+  than it was trained on, the whole decision is `basic_computed`'s.
+- Results are identical for any thread count (`NFR-RUN-002`), and rounds allocate
+  no memory (`NFR-ENGINE-001`).
+- The name in the file is the seat's strategy id. It cannot be that of a built-in
+  strategy.
+- An `explore` seat's first plays are ranked over it (`FR-IO-012`) only if, on a
+  fresh shoe, it hits and stands as `basic_computed` does, close plays aside.
+- `bjsim bench` times it under its own rules, and `bjsim strategy show` prints what
+  it was trained for.
+- With a bankroll it values actions as if later bets could be funded, which
+  slightly misjudges splits and doubles that leave little money.
+
+**Depends on:** `FR-STRAT-028`
+
+### FR-STRAT-030 — A run records the model it played, and replays only with that one
+
+**Status:** draft
+
+The manifest names each seat's model and the SHA-256 of its file, as
+`sha256sum` or PowerShell's `Get-FileHash` prints it, for a wrapped strategy too.
+Replaying a run whose model file has changed since is refused, in `bjsim replay`
+and in the visualizer.
+
+**Acceptance:** Editing the file after a run makes its replay fail with both hashes.
+
+**Related:** `FR-RUN-007`, `FR-IO-005`
+
+### FR-STRAT-031 — The trained player plays almost as well as the perfect counter
+
+**Status:** draft
+
+A trained model for six decks, S17, late surrender, double after split and 75%
+penetration comes with bjsim, as `strategies/trained_6d_s17.json`. `python
+notebooks/train_player.py --full` makes it again.
+
+**Acceptance:** `python notebooks/train_player.py --exam FILE --full` measures all of
+these. Its sizes and seeds were fixed before the model was trained:
+
+| | Measured | Rounds | Seed | Passes when |
+|---|---|---|---|---|
+| Gap closed | On the decisions `basic_computed` meets: the share of the EV its plays give up against `perfect_counter` that the model's plays win back | 1,000,000 | 169000001 | At least 95% |
+| Loss on its own path | On the decisions the model meets: the EV it gives up per round against `perfect_counter`, insurance included | 1,000,000 | 169000002 | At most 0.0002 units |
+| Results | The mean net at flat bets, less that of `basic_computed` | 100,000,000 each | 169000003 and 169000004 | Above 0 by more than 3 standard errors |
+
+**Constraints:**
+- The exam's seeds are used for nothing else. A model changed after its exam needs
+  new ones.
+- The first two are judged with the whole 95% interval, which takes chunks as the
+  sample.
+
+**Depends on:** `FR-STRAT-027`, `FR-STRAT-029`
+
 ## Out of scope
 
 - Bet sizing: domain `BET`, see [bet.md](bet.md)
 - Counting systems other than Hi-Lo
-- Loading ML-trained policies as strategies: not planned for M11–M15
+- Models that learn from results alone, or by copying another player
+  ([ADR-0016](../decisions/0016-trained-player-from-counter-evs.md))
+- A shipped model for other rules than those of `FR-STRAT-031`

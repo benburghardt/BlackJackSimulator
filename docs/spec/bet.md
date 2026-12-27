@@ -319,6 +319,70 @@ still decides its insurance.
 
 ---
 
+### FR-BET-012 — A model predicts the next round's edge before the deal
+
+**Status:** draft
+**Behavior:** From how many cards of each value are unseen, a trained model
+predicts what the next round is worth per unit bet to the player that will play it
+(`FR-STRAT-029`), before any card of it is dealt.
+
+**Constraints:**
+- Its inputs, rules check and file follow `FR-STRAT-028`.
+- It is learned from the exact value of the next round, not from results: one
+  round's result is far too noisy to learn an edge from.
+
+**Acceptance:** It explains at least 95% of the variance of the exact values of
+5,000 round starts on held-out shoes, seed 169100001.
+
+**Notes:** A study before M16 explained 98.1% with a linear and 99.8% with a squared
+regression, against 88.8% for the true count.
+
+**Depends on:** `FR-IO-030`
+**Decision:** [ADR-0016](../decisions/0016-trained-player-from-counter-evs.md)
+
+---
+
+### FR-BET-013 — A trained bettor sizes its bet from the predicted edge
+
+**Status:** draft
+**Behavior:** The bet is a configurable fraction, one half by default, of the Kelly
+bet for the predicted edge of `FR-BET-012` and the current bankroll.
+
+**Constraints:**
+- As for `kelly` (`FR-BET-004`), it needs a bankroll, uses the same variance and
+  rounding, and never bets below the table minimum.
+- It sees only the cards already shown (`FR-BET-001`). A table with other rules
+  than its model's is refused.
+
+**Depends on:** `FR-BET-012`
+
+---
+
+### FR-BET-014 — The trained player and bettor beat the count spread within a ruin limit
+
+**Status:** draft
+**Behavior:** At equal table limits and bankroll, the trained player with the
+trained bettor has a higher SCORE than the trained player with the default `spread`
+(`FR-BET-003`), and goes broke in at most 5% of sessions.
+
+**Acceptance:** One seat, bets of 1 to 12 units, a 1,000-unit bankroll and sessions
+of 500 rounds:
+
+| | Rounds | Seed | Passes when |
+|---|---|---|---|
+| SCORE, trained bettor and spread | 200,000,000 each | 169200001 and 169200002 | The difference is above 0 by more than 3 standard errors |
+| Risk of ruin, trained bettor | The first of those runs | | The upper end of its 95% interval is at most 5% |
+
+**Notes:** The owner set half Kelly, the 5% per session and SCORE as the measure.
+Bankroll and session are those of the shipped half-Kelly experiment:
+`<TBD — ask owner>` whether they are the ones that matter.
+
+A study with unlimited funds had SCORE 47 against 35. It did not test a bankroll.
+
+**Depends on:** `FR-BET-013`, `FR-STRAT-031`
+
+---
+
 ## Non-functional requirements
 
 ### NFR-BET-001 — Betting keeps chunks parallel, deterministic and replayable
@@ -334,5 +398,5 @@ can be regenerated from its chunk alone (`FR-IO-005`).
 
 ## Out of scope
 
-- Bet sizing by a trained model: later than M15
+- Learning bets from results alone ([ADR-0016](../decisions/0016-trained-player-from-counter-evs.md))
 - Counting systems other than Hi-Lo
