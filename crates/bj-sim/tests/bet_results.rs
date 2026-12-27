@@ -184,6 +184,48 @@ fn fr_bet_009_estimates_match_hand_calculation() {
     assert!((ruin.ci_95_upper.unwrap() - 0.4042).abs() < 1e-4, "{ruin:?}");
 }
 
+/// An oracle that chooses its bets has the results its rows give: ruin,
+/// drawdown, and the return on the bets it really made. [FR-BET-009] [FR-BET-011]
+#[test]
+fn fr_bet_009_results_follow_an_oracles_chosen_bets() {
+    const LENGTH: usize = 40;
+    const UNITS: f64 = 1.0; // little enough that even the oracle goes broke
+    let seat = "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true";
+    let tables = format!("[bankroll]\nunits = {UNITS}\nsession_rounds = {LENGTH}");
+    let config = config("rounds = 8_000\nchunk_rounds = 2_000", &tables, seat);
+    let result = run_experiment(&config, None).unwrap().seat_accumulators.remove(0);
+
+    let (mut net, mut bets, mut played) = (0.0, 0.0, 0u64);
+    let (mut sessions, mut ruined, mut falls) = (0, 0, 0.0);
+    let (mut money, mut peak, mut fall, mut length) = (UNITS, UNITS, 0.0f64, 0);
+    let mut sizes = std::collections::BTreeSet::new();
+    for r in rounds(config) {
+        assert!((1.0..=12.0).contains(&r.initial_bet) && r.initial_bet <= money);
+        sizes.insert(r.initial_bet as u32);
+        net += r.net;
+        bets += r.initial_bet;
+        played += 1;
+        length += 1;
+        money = ((money + r.net) * 10.0).round() / 10.0;
+        peak = peak.max(money);
+        fall = fall.max(peak - money);
+        if length == LENGTH || money < 1.0 {
+            sessions += 1;
+            ruined += (money < 1.0) as u64;
+            falls += fall;
+            (money, peak, fall, length) = (UNITS, UNITS, 0.0, 0);
+        }
+    }
+    assert_eq!((sessions, length), (200, 0));
+    assert!(sizes.len() > 4 && ruined > 5, "bets {sizes:?}, {ruined} ruined");
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-6 * b.abs().max(1.0), "{a} {b}");
+    assert_eq!((result.sessions.count(), result.sessions.ruined, result.total_rounds), (200, ruined, played));
+    close(result.sessions.risk_of_ruin().unwrap().value, ruined as f64 / 200.0);
+    close(result.sessions.mean_drawdown().unwrap().value, falls / 200.0);
+    close(result.return_per_initial_bet().unwrap().value, net / bets);
+    close(result.mean_initial_bet(), bets / played as f64);
+}
+
 /// Run chunks as separate small experiments, on every core. Wins, pushes and
 /// naturals are only counted with `outcomes`, as for a run with a workbook.
 fn chunks(config: &ExperimentConfig, count: u64, outcomes: bool) -> Vec<SeatAccumulator> {

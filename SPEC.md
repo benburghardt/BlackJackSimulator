@@ -1,14 +1,14 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M12 built; M13–M15 approved (Section 13)
+**Status:** M1–M13 built; M14–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Phase 1, the Phase 2 visualizer, the M11 corrections and the M12 strategies (M1–M12) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Phase 1, the Phase 2 visualizer, the M11 corrections, the M12 strategies and M13's betting (M1–M13) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
 - Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
@@ -24,7 +24,7 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 |---|---|---|
 | **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | Built (M1–M8); corrections and missing options in M11–M12 |
 | 2 | Visual display (Tauri desktop app) that plays and replays rounds | Built (M9–M10); completed in M15 |
-| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Approved (M13) |
+| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Built (M13); workbook sheets and table columns in M14 |
 | 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment approved (M14); training and running models: future |
 
 ### 1.1 Phase 1 goals

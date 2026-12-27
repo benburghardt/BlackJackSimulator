@@ -414,6 +414,10 @@ fn whole_shoe_oracle_loads_only_where_its_plan_holds() {
         ("", vec![BETTING_ORACLE, BOOK]),
         ("", vec![&with(BETTING_ORACLE, "round_cost = 1.5")]),
         ("", vec![&with(round, "choose_bets = false")]),
+        ("", vec![&with(SHOE_ORACLE, "bettor = \"spread\""), BOOK]),
+        ("", vec![&with(SHOE_ORACLE, "bettor = \"martingale\"")]),
+        ("", vec![BETTING_ORACLE, "strategy = \"book_card\"\nbettor = \"spread\""]),
+        ("[bankroll]", vec![&with(round, "bettor = \"kelly\"")]),
     ] {
         load(rounds, tables, &seats).unwrap_or_else(|e| panic!("{tables} {seats:?}: {e}"));
     }
@@ -426,9 +430,56 @@ fn whole_shoe_oracle_loads_only_where_its_plan_holds() {
         ("", vec![&with(BETTING_ORACLE, "bettor = \"flat\"")], "only one"),
         ("", vec![&with(SHOE_ORACLE, "choose_bets = 1")], "choose_bets"),
         ("", vec![BETTING_ORACLE, "strategy = \"random\""], "cannot be predicted"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"spread\"")], "every later bet"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"kelly\"")], "every later bet"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"martingale\"")], "every later bet"),
+        // Where nothing would read it, the option is unknown. [FR-RUN-002]
+        ("", vec![&with(BOOK, "choose_bets = true")], "unknown option 'choose_bets' for book_card"),
+        ("", vec!["strategy = \"oracle_hole\"\nchoose_bets = true"], "unknown option 'choose_bets'"),
+        ("", vec!["strategy = \"noisy\"\nbase = \"oracle_shoe\"\nchoose_bets = true"], "belongs in 'base_params'"),
+        (
+            "",
+            vec!["strategy = \"noisy\"\nbase = \"oracle_shoe\"\nbase_params = { objective = \"shoe\", choose_bets = true }"],
+            "cannot be predicted",
+        ),
     ] {
         let err = load(rounds, tables, &seats).unwrap_err();
         assert!(err.contains(why), "expected {why:?} in {err}");
+    }
+}
+
+/// With unlimited funds a whole-shoe oracle counts every round alike, so a
+/// bettor that changes its bets changes only what each round is worth: the plays
+/// and the nets per unit are those of flat bets. [FR-STRAT-025] [FR-BET-003]
+/// [FR-BET-005] [FR-BET-011]
+#[test]
+fn shoe_oracle_plays_alike_whatever_its_bettor_bets() {
+    let hands = |bettor: &str| {
+        let seat = format!("{SHOE_ORACLE}\nbettor = \"{bettor}\"");
+        let config = load("rounds = 1500\nchunk_rounds = 500", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
+        let (_, chunks) = run(&config.unwrap());
+        let mut bets = std::collections::BTreeSet::new();
+        let hands: Vec<_> = chunks
+            .values()
+            .flatten()
+            .filter(|r| r.seat == 0)
+            .scan(1.0, |initial, r| {
+                if r.hand_idx == 0 {
+                    *initial = r.bet / if r.doubled { 2.0 } else { 1.0 };
+                    bets.insert(*initial as u32);
+                }
+                let per_unit = (r.net / *initial, r.insurance_net / *initial, r.bet / *initial);
+                Some((r.round_in_chunk, r.hand_idx, per_unit))
+            })
+            .collect();
+        (hands, bets.len())
+    };
+    let (flat, one) = hands("flat");
+    assert_eq!(one, 1);
+    for bettor in ["spread", "martingale"] {
+        let (varied, bets) = hands(bettor);
+        assert!(bets >= 4, "{bettor} made only {bets} different bets");
+        assert_eq!(varied, flat, "{bettor}");
     }
 }
 
