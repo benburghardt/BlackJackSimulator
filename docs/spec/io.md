@@ -96,7 +96,7 @@ collected and written. All other rounds run with zero collector overhead.
 **Status:** active
 
 `bjsim replay --run DIR --chunk K --round R [--events]` reads `manifest.json`,
-extracts the stored config TOML (including any run overrides), recreates the
+takes the resolved config (`FR-IO-025`, including any run overrides), recreates the
 Table/RNGs from seed derivation (using the manifest's `config_id` for a sweep
 point, whose `DIR` is its `point-NNN` directory),
 plays rounds 0..=R, and prints the target round's result as JSON. With `--events`,
@@ -107,11 +107,11 @@ before it.
 - A chunk or round outside the run is rejected, naming the last valid index.
   With a bankroll a chunk can end early (`FR-BET-006`), so its last round is
   known only after playing it.
-- The manifest stores the config as written, without the defaults that filled
-  the rest. If a default has changed since the run, replay can give other
-  rounds than it recorded. M12 changed several, such as even money
-  (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
-  applies to runs from before it.
+- An older manifest holds the config only as written, and replays with today's
+  defaults. If one has changed since the run, replay can give other rounds than
+  it recorded. M12 changed several, such as even money (`FR-ENGINE-011`) and
+  insurance for `random` (`FR-STRAT-019`).
+- A folder without a manifest is reported as such: its run may not have finished.
 - The manifest says how chunk seeds were derived. A run from before that changed
   (ADR-0014) is refused with a message, since replay would deal other cards. Its
   `events.jsonl` still opens in the viewer.
@@ -252,9 +252,10 @@ the end buckets hold everything beyond them.
 
 **Status:** active
 
-Text dump of manifest JSON and resolved config TOML.
+Text dump of the manifest JSON, the config TOML as run, and the resolved config
+TOML (`FR-IO-025`).
 
-**Acceptance:** Both full text bodies are present and readable.
+**Acceptance:** All full text bodies are present and readable.
 
 ### FR-IO-015 — Sweep sheet: one row per sweep point and seat
 
@@ -500,6 +501,52 @@ fails and leaves every file as it was. The CLI and Python give the same error.
 new ones and be read as part of them.
 
 **Related:** `FR-IO-006`, `FR-IO-023`
+
+### FR-IO-025 — The manifest holds every setting, and identifies the files strategies read
+
+**Status:** active
+
+Beside the config as run, `manifest.json` has `resolved_config`: the same
+experiment with every default filled in, down to the options of wrapped
+strategies and of bettors. Replay and the viewer play from it, so a default that
+changes later does not change an old run. `strategy_files` lists each file a
+seat's strategy reads, with its size and SHA-256.
+
+**Constraints:**
+- Replay and the viewer refuse a file whose contents differ from the recorded
+  ones, comments and line ends included, and name it.
+- Manifests without these fields open as before: with today's defaults, and
+  without a check of the files.
+- `random` with an `insurance` option may not have `p_insurance`, so that default
+  is not recorded there, although it still decides on even money.
+- The built-in charts are part of the simulator and are identified by its commit
+  (`FR-RUN-019`), not here.
+
+**Acceptance:** Every option of every strategy that has a default is in
+`resolved_config`, and an experiment read back from it plays the same rounds.
+
+**Decision:** [ADR-0018](../decisions/0018-manifest-records-settings-files-and-rows.md)
+
+### FR-IO-026 — The manifest counts the rows and files of each table
+
+**Status:** active
+
+`tables` in the manifest has, for `hands` and `decisions` when written, the rows
+and, for each format, the number of part files and their size in bytes.
+
+**Constraints:**
+- `RunResult` raises an error when files of the table it is asked for are missing
+  or of another size. It checks the format whose files it lists.
+- `bjsim replay` warns and goes on, since it does not read the tables.
+- Sizes are compared, not contents. Manifests without `tables` are not checked.
+- Rows per part file are not listed; a Parquet file holds its own count.
+
+**Acceptance:** The counts match the rows read back from the files. Deleting or
+cutting short a part file is reported, with the folder and what is missing.
+
+**Decision:** [ADR-0018](../decisions/0018-manifest-records-settings-files-and-rows.md)
+
+**Related:** `FR-IO-006`, `FR-RUN-012`
 
 ## Crate architecture
 

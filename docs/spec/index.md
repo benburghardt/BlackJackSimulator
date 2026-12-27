@@ -8,10 +8,10 @@ What the system must do. For how to use it, see the
 
 | Domain     | Covers                                                                            | File                  | Next ID           |
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
-| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-012` |
+| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-013` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-027`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-020`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-025`     |
+| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-021`    |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-027`     |
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
 | `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-012`     |
 
@@ -39,6 +39,7 @@ What the system must do. For how to use it, see the
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
 | `FR-ENGINE-010` | A player blackjack never gets a play decision | active |
 | `FR-ENGINE-011` | Even money is offered only when the rules turn it on | active |
+| `FR-ENGINE-012` | A play the table does not allow stops the run with an error | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
@@ -119,6 +120,7 @@ What the system must do. For how to use it, see the
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | active |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | active |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | active |
+| `FR-RUN-020` | Long runs show their progress in a terminal | active |
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
 | `FR-IO-018` | Overview reports agreement with basic_computed | active |
 | `FR-IO-019` | Output tables record bets and sessions | active |
@@ -127,6 +129,8 @@ What the system must do. For how to use it, see the
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
 | `FR-IO-023` | Hands and decisions rows carry run_id | active |
 | `FR-IO-024` | A run writes only to a directory that holds no other run | active |
+| `FR-IO-025` | The manifest holds every setting, and identifies the files strategies read | active |
+| `FR-IO-026` | The manifest counts the rows and files of each table | active |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
 | `FR-BET-002` | Flat bettor bets the same amount every round | active |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | active |
@@ -150,14 +154,14 @@ What the system must do. For how to use it, see the
 
 | Command                                         | Purpose                               | Requirements     |
 | ----------------------------------------------- | ------------------------------------- | ---------------- |
-| `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011`, `FR-IO-016` |
+| `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011`, `FR-RUN-020`, `FR-IO-016` |
 | `bjsim replay --run DIR --chunk K --round R`  | Replay a specific round               | `FR-IO-005`    |
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
 | `bjsim validate <experiment.toml>`            | Check an experiment without simulating | `FR-RUN-015` |
 | `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
-| `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
+| `bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions | `FR-RUN-017` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

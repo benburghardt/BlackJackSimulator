@@ -286,7 +286,8 @@ plays the same chart in the viewer as under `bjsim run`.
   seldom started there, and is not told where an opened file is. It looks in
   its own folder and then in each folder above that.
 - If none has the chart, the viewer says where it looked and asks for the folder
-  `bjsim` is run in. It then looks only there.
+  `bjsim` is run in. It then looks only there. It does the same if the file it
+  found is not the one a run played from (`FR-IO-025`).
 - The chart file in use is shown by its full path, since another folder can hold
   a different chart under the same relative path.
 - This covers experiments and manifests, and a chart that is the base of `noisy`

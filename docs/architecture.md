@@ -130,6 +130,9 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `bj-strategy::BetLimits`, `error` | resolve strategies, or know about the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
+| `resolved` | An experiment with every default filled in, the defaults of strategy options, and the files seats read with their hashes | `config`, `resolve`, `sha256`, `error` | run anything |
+| `sha256` | SHA-256 of a byte slice | nothing | know what is hashed |
+| `progress` | `Progress`: rounds played so far, readable from another thread | nothing | show anything |
 | `seed` | Seeds of points and chunks, a chunk's random streams, and folds | `bj-strategy::SeatRng` | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
@@ -137,7 +140,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `betting`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
-| `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator`, `seed` | mutate anything |
+| `manifest` | `Manifest` struct, JSON serialization, stored configs | `config`, `resolved`, `runner`, `aggregator`, `seed` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
 | `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `seed`, `bj-strategy::counter_ev`, `bj-core::{table, view}` | know about Parquet or file I/O |
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
@@ -157,6 +160,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `arrow`, `parquet` | know about config or the runner |
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `schema`, `csv` | know about Parquet |
 | `excel_writer` | `write_summary()`: Excel workbook of a run; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
+| `tables` | Writes a point's part files and counts them; tells which are missing | writers above, `bj-sim::manifest` | read rows |
+| `progress` | The progress line: when to show it and what it says | `bj-sim::progress` | know about terminals or Python |
 | `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
 ### bj-py
@@ -276,8 +281,13 @@ merging in completion order would change the last digits from run to run
 (`NFR-RUN-002`).
 
 **Non-obvious:** The manifest stores the point's re-serialized TOML (overrides
-applied, `[sweep]` removed), not the original file. That is what makes every
-point replayable; comments from the original file are not kept.
+applied, `[sweep]` removed), not the original file, whose comments are not kept,
+and the same with every default filled in, which is what replays (`FR-IO-025`).
+
+**Non-obvious:** A failed chunk, by an illegal play or a write error, stops the
+handing out of chunks, and the error of the lowest chunk is reported. An oracle's
+look-ahead cannot return an error, so it panics, and the runner turns that into
+one (`FR-ENGINE-012`).
 
 Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-011`
 
