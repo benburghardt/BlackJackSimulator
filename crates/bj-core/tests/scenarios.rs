@@ -1311,3 +1311,128 @@ fn visible_composition_is_full_shoe_minus_seen_cards() {
     assert!(checked_after_refill > 0, "no decision followed a mid-round refill");
     assert!(checked_fresh_shoe > 0, "never ran out with every card on the table");
 }
+
+// ---------------------------------------------------------------------------
+// Player and dealer blackjacks [FR-ENGINE-010]
+// ---------------------------------------------------------------------------
+
+/// Three seats: a blackjack (A-K), a pair (8-8) and a plain hand (T-6),
+/// against `up` and `hole`, followed by `rest`.
+fn blackjack_pair_and_stiff(up: u8, hole: u8, rest: &[u8]) -> Vec<bj_core::Card> {
+    let mut order = vec![c(ACE), c(EIGHT), c(TEN), c(up), c(KING), c(EIGHT), c(SIX), c(hole)];
+    order.extend(rest.iter().map(|&r| c(r)));
+    order
+}
+
+/// Play a round recording which seats were asked for a play decision.
+fn play_recording_seats(
+    shoe: Vec<bj_core::Card>,
+    rules: Rules,
+    action: Action,
+) -> (RoundResult, Vec<usize>, Vec<bj_core::GameEvent>) {
+    let mut asked = Vec::new();
+    let (result, events) = play_round_logged(shoe, rules, |step| match step {
+        Step::NeedDecision { seat, view, .. } => {
+            asked.push(*seat);
+            let legal = view.allowed.is_allowed(action);
+            Decision::Play(if legal { action } else { Action::Stand })
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    (result, asked, events)
+}
+
+#[test]
+fn us_peek_is_the_default() {
+    assert_eq!(Rules::default().hole_card, HoleCardRule::UsPeek);
+}
+
+/// A dealer blackjack ends the round at the peek: nobody acts, blackjacks push
+/// and everyone else loses one bet. Shown for both up-cards and for every
+/// surrender rule that is not asked before the peek.
+#[test]
+fn dealer_blackjack_ends_the_round_before_anyone_acts() {
+    for (up, hole) in [(ACE, KING), (ACE, TEN), (TEN, ACE), (QUEEN, ACE)] {
+        for surrender in [SurrenderRule::None, SurrenderRule::Late] {
+            for action in Action::ALL {
+                let rules = Rules { seats: 3, surrender, ..Rules::default() };
+                let shoe = blackjack_pair_and_stiff(up, hole, &[]);
+                let (result, asked, events) = play_recording_seats(shoe, rules, action);
+                assert!(result.dealer_blackjack);
+                assert!(asked.is_empty(), "seats {asked:?} acted against a dealer blackjack");
+                assert!(!events
+                    .iter()
+                    .any(|e| matches!(e, bj_core::GameEvent::PlayerDecision { .. })));
+                assert_outcome(&result, 0, 0, Outcome::Push);
+                assert_net(&result, 0, 0.0);
+                for seat in [1, 2] {
+                    assert_eq!(result.seats[seat].hands.len(), 1);
+                    assert_outcome(&result, seat, 0, Outcome::DealerBlackjackLoss);
+                    assert_net(&result, seat, -1.0);
+                }
+                assert_eq!(result.dealer_cards.len(), 2);
+            }
+        }
+    }
+}
+
+/// Without a dealer blackjack the player's blackjack is paid with no decision,
+/// whatever the seat would have answered, while other seats play on.
+#[test]
+fn player_blackjack_is_paid_without_a_decision() {
+    // Up-cards that peek (A, T) and one that does not (7); dealer totals 17-18.
+    for (up, hole) in [(ACE, SEVEN), (TEN, SEVEN), (SEVEN, TEN)] {
+        for surrender in [SurrenderRule::None, SurrenderRule::Late] {
+            for action in [Action::Hit, Action::Stand, Action::Double, Action::Surrender] {
+                let rules = Rules { seats: 3, surrender, ..Rules::default() };
+                let shoe = blackjack_pair_and_stiff(up, hole, &[TEN; 6]);
+                let (result, asked, _) = play_recording_seats(shoe, rules, action);
+                assert!(!asked.contains(&0), "blackjack was asked to act, up {up} {action:?}");
+                assert!(asked.contains(&1) && asked.contains(&2));
+                assert_eq!(result.seats[0].hands[0].cards.len(), 2);
+                assert_outcome(&result, 0, 0, Outcome::BlackjackWin);
+                assert_net(&result, 0, 1.5);
+            }
+        }
+    }
+}
+
+/// Early surrender is asked before the peek, but not of a blackjack.
+#[test]
+fn player_blackjack_is_not_offered_early_surrender() {
+    for (up, hole, expected) in [(TEN, ACE, 0.0), (ACE, KING, 0.0), (TEN, SEVEN, 1.5)] {
+        let rules = Rules { seats: 3, surrender: SurrenderRule::EarlyAll, ..Rules::default() };
+        let shoe = blackjack_pair_and_stiff(up, hole, &[]);
+        let (result, asked, _) = play_recording_seats(shoe, rules, Action::Surrender);
+        assert_eq!(asked, vec![1, 2], "only the other seats may surrender");
+        assert_net(&result, 0, expected);
+        assert_net(&result, 1, -0.5);
+        assert_net(&result, 2, -0.5);
+    }
+}
+
+/// Even money, or insurance where even money is not offered, is still put to a
+/// blackjack against an ace; declining leads to no other question.
+#[test]
+fn player_blackjack_is_still_offered_even_money_or_insurance() {
+    for even_money_offered in [true, false] {
+        let rules = Rules { even_money_offered, ..one_seat() };
+        let mut offers = Vec::new();
+        let shoe = vec![c(ACE), c(ACE), c(KING), c(SEVEN)];
+        let result = play_round(shoe, rules, |step| match step {
+            Step::NeedEvenMoney { .. } => {
+                offers.push("even money");
+                Decision::EvenMoney(false)
+            }
+            Step::NeedInsurance { .. } => {
+                offers.push("insurance");
+                Decision::Insurance(false)
+            }
+            _ => panic!("a blackjack was asked for a play"),
+        });
+        assert_eq!(offers, [if even_money_offered { "even money" } else { "insurance" }]);
+        assert_net(&result, 0, 1.5);
+    }
+}

@@ -406,8 +406,9 @@ impl Table {
         let num_seats = self.rules.seats as usize;
         for s in seat..num_seats {
             let hand = &self.seats[s].hands[0];
-            // Early surrender: 2-card non-split hand.
-            if hand.cards.len() == 2 && !hand.is_split_hand {
+            // Early surrender: 2-card non-split hand, but not a blackjack,
+            // which is never asked to act. [FR-ENGINE-010]
+            if hand.cards.len() == 2 && !hand.is_split_hand && !hand.is_blackjack() {
                 self.phase = RoundPhase::EarlySurrender { seat: s };
                 return self.make_decision_step(s, 0);
             }
@@ -595,7 +596,8 @@ impl Table {
             }
             while h < self.seats[s].hands.len() {
                 let hand = &self.seats[s].hands[h];
-                if !hand.is_resolved() && !self.seats[s].settled_early {
+                // A blackjack is never asked to act; it waits for settlement. [FR-ENGINE-010]
+                if !hand.is_resolved() && !hand.is_blackjack() && !self.seats[s].settled_early {
                     // A split hand with only 1 card needs its second card dealt.
                     if hand.cards.len() == 1 && hand.is_split_hand {
                         let card = self.deal_card(obs);
