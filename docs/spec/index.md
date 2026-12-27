@@ -8,7 +8,7 @@
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-012` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-027`  |
 | `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-020`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-024`     |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-025`     |
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
 | `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-012`     |
 
@@ -123,6 +123,7 @@
 | `FR-IO-021` | Excel summary reports betting and bankroll results | active |
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
 | `FR-IO-023` | Hands and decisions rows carry run_id | active |
+| `FR-IO-024` | A run writes only to a directory that holds no other run | active |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
 | `FR-BET-002` | Flat bettor bets the same amount every round | active |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | active |

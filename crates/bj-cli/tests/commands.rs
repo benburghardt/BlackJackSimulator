@@ -125,3 +125,19 @@ fn run_reports_betting_results_and_dollars() {
     std::fs::write(&bad, "[experiment]\nname = \"m\"\nrounds = 10\nseed = 1\n[betting]\ndollars_per_unit = 0\n[[seats]]\nstrategy = \"book_card\"\n").unwrap();
     assert!(stderr(&bjsim(&["validate", bad.to_str().unwrap()])).contains("dollars_per_unit"));
 }
+
+/// A used directory is refused, a fresh one is not, and replay still reads it.
+/// [FR-IO-024] [FR-IO-005]
+#[test]
+fn run_refuses_a_directory_with_a_run_in_it() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("used-{}", std::process::id()));
+    let dir = tmp.to_str().unwrap();
+    let run = || bjsim(&["run", "experiments/example.toml", "--rounds", "100", "--out", dir]);
+    let first = run();
+    assert!(first.status.success(), "{}", stderr(&first));
+    let second = run();
+    assert!(!second.status.success() && stderr(&second).contains(dir), "{}", stderr(&second));
+    let replay = bjsim(&["replay", "--run", dir, "--chunk", "0", "--round", "5"]);
+    assert!(replay.status.success(), "{}", stderr(&replay));
+    std::fs::remove_dir_all(tmp).unwrap();
+}

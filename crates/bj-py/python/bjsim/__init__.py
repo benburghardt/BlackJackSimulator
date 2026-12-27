@@ -35,6 +35,10 @@ def columns(table: str, role: Optional[str] = None) -> list[str]:
     ``role`` keeps those of one role: ``key``, ``feature``, ``action``,
     ``reference`` or ``outcome``. Only features may be inputs to a model that is
     to play: outcomes tell it how the round ended (SPEC section 9.1).
+
+    To build training data, leave out rows where ``table_sees_hidden`` is true,
+    and give every run a seed of its own. ``fold`` keeps training and validation
+    cards apart within a run and across seeds, not between runs with one seed.
     """
     pairs = _bjsim.column_roles(table)
     if role is not None and role not in {r for _, r in pairs}:
@@ -104,6 +108,12 @@ class RunResult:
         if self.output_dir is None:
             return []
         points = [_path(p["output_dir"]) for p in self.points]
+        for d in points:
+            # A run needs a directory of its own, but it can have been emptied and
+            # used again since. [FR-IO-024]
+            manifest = d / "manifest.json"
+            if manifest.exists() and json.loads(manifest.read_text(encoding="utf-8"))["run_id"] != self.run_id:
+                raise RuntimeError(f"{d} now holds another run")
         for pattern in (f"{table}/*.parquet", f"{table}_csv/*.csv"):
             files = [f for d in points for f in sorted(d.glob(pattern))]
             if files:
@@ -182,6 +192,7 @@ def run(
     """Run an experiment file (with or without a ``[sweep]``). [FR-RUN-012]
 
     Keyword arguments override the file, like the CLI flags of ``bjsim run``.
+    ``out`` must not hold another run (FR-IO-024).
     A chart file that does not fit the rules, or leaves rows out, gives a
     ``UserWarning``.
     """

@@ -73,7 +73,7 @@ cargo run --release --bin bjsim -- bench --strategy basic_computed    # book_car
 ### Run with output
 
 ```bash
-cargo run --release --bin bjsim -- run experiments/example.toml --out my_run
+cargo run --release --bin bjsim -- run experiments/example.toml --out my_run    # refused if my_run already holds a run
 ls my_run/hands/ my_run/decisions/    # Parquet; CSV goes to hands_csv/ and decisions_csv/
 ```
 
@@ -114,7 +114,7 @@ import bjsim
 res = bjsim.run("experiments/mistake_curve.toml", rounds=1_000_000)
 res.summary                      # pandas DataFrame, one row per sweep point x seat
 res.hands_files                  # with [output] hands on: pandas.read_parquet(res.hands_files)
-bjsim.columns("decisions", role="feature")
+bjsim.columns("decisions", role="feature")   # what a model may look at; read help(bjsim.columns) before training
 
 env = bjsim.Env(rules={"decks": 6}, seats=[{"strategy": "agent"}, {"strategy": "book_card"}], seed=1)
 obs = env.reset()
@@ -150,7 +150,7 @@ cargo run --bin bjsim -- replay --run my_run --chunk 0 --round 5 --events
 To keep the first rounds' events in a file the visualizer can open:
 
 ```bash
-cargo run --release --bin bjsim -- run experiments/example.toml --out my_run --events 1000   # my_run/events.jsonl
+cargo run --release --bin bjsim -- run experiments/example.toml --out my_log --events 1000   # my_log/events.jsonl
 ```
 
 ### Visualizer

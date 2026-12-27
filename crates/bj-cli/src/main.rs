@@ -31,7 +31,7 @@ enum Commands {
         /// Override thread count (0 = all cores)
         #[arg(long)]
         threads: Option<usize>,
-        /// Override output directory
+        /// Override output directory, which must not hold a run yet
         #[arg(long = "out")]
         out_dir: Option<String>,
         /// Write the first N rounds' events to events.jsonl [FR-IO-016]

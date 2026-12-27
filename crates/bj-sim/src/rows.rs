@@ -20,6 +20,7 @@ pub struct HandRow {
     pub seat: u8,
     pub hand_idx: u8,
     pub fold: u8,
+    pub table_sees_hidden: bool,
     pub strategy_id: Arc<str>,
     pub initial_bet: f32,
     pub bankroll_start: Option<f64>,

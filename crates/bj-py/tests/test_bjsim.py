@@ -5,6 +5,7 @@
 
 import importlib.util
 import math
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -220,6 +221,28 @@ excel_summary = true
             self.assertEqual(set(rows["run_id"]), {swept.run_id})
             self.assertEqual({p["manifest"]["run_id"] for p in swept.points}, {swept.run_id})
             self.assertRegex(swept.manifest["git_commit"], "^([0-9a-f]{40}(-dirty)?|unknown)$")
+
+    def test_a_directory_holds_one_run(self):
+        """[FR-IO-024]"""
+        text = (
+            '[experiment]\nname = "u"\nrounds = %d\nseed = 1\nchunk_rounds = 100\n'
+            '[[seats]]\nstrategy = "book_card"\n[output]\nhands = "csv"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path, out = Path(tmp) / "u.toml", Path(tmp) / "out"
+            path.write_text(text % 200)
+            first = bjsim.run(path, out=str(out))
+            self.assertEqual(len(first.hands_files), 2)
+            path.write_text(text % 100)
+            with self.assertRaisesRegex(Exception, "out.*empty"):
+                bjsim.run(path, out=str(out))
+            self.assertEqual(len(first.hands_files), 2)
+            # Emptied by hand and used again: the old result must not show the new rows.
+            shutil.rmtree(out)
+            second = bjsim.run(path, out=str(out))
+            self.assertEqual(len(second.hands_files), 1)
+            with self.assertRaisesRegex(RuntimeError, "another run"):
+                first.hands_files
 
     @unittest.skipUnless(importlib.util.find_spec("pyarrow"), "needs the parquet extra")
     def test_tables_load_as_datasets(self):

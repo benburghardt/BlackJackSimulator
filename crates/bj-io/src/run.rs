@@ -150,6 +150,9 @@ pub fn run_experiment_text(
     let base_dir = if output.wants_output() {
         let template = output.dir.as_deref().unwrap_or("runs/{name}/{timestamp}");
         let dir = resolve_output_dir(template, &name);
+        if holds_a_run(&dir)? {
+            return Err(IoError::DirectoryInUse(dir));
+        }
         std::fs::create_dir_all(&dir)?;
         Some(dir)
     } else {
@@ -293,6 +296,31 @@ fn sweep_param_strings(point: &SweepPoint) -> Vec<(String, String)> {
 fn resolve_output_dir(template: &str, name: &str) -> PathBuf {
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
     PathBuf::from(template.replace("{name}", name).replace("{timestamp}", &timestamp))
+}
+
+/// Whether a run has written to this directory, finished or not. A second one
+/// would leave its rows beside the first one's. [FR-IO-024]
+fn holds_a_run(dir: &Path) -> std::io::Result<bool> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    for entry in dir.read_dir()? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let found = match &*name {
+            "manifest.json" | "sweep.json" | "events.jsonl" | "summary.xlsx" => true,
+            "hands" | "hands_csv" | "decisions" | "decisions_csv" if path.is_dir() => {
+                let mut files = path.read_dir()?;
+                files.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("part-")))
+            }
+            _ if name.starts_with("point-") => holds_a_run(&path)?,
+            _ => false,
+        };
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A new id for a run: when it started, and a random part for runs that start
@@ -450,8 +478,70 @@ excel_summary = true
                 }));
             }
         }
-        let again = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        let elsewhere = RunOverrides {
+            out_dir: Some(tmp.path().join("again").display().to_string()),
+            ..Default::default()
+        };
+        let again = run_experiment_text(&text, &elsewhere, &mut |_, _, _| {}).unwrap();
         assert_ne!(again.run_id, out.run_id);
+    }
+
+    /// Every file under `dir` with what it holds.
+    fn contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in dir.read_dir().unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(contents(&path));
+            } else {
+                files.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+        files
+    }
+
+    /// Rows of two runs must not end up side by side. [FR-IO-024]
+    #[test]
+    fn a_used_directory_is_refused_and_left_alone() {
+        let sweep = |dir: &Path| sweep_text(dir);
+        let plain = |dir: &Path| sweep_text(dir).split("[sweep]").next().unwrap().to_string();
+        let run = |text: &str| {
+            let mut played = 0;
+            let result = run_experiment_text(text, &RunOverrides::default(), &mut |_, _, _| played += 1);
+            (result.map(|_| ()).map_err(|e| e.to_string()), played)
+        };
+        // Any run after any other, also one that keeps no rows.
+        let no_rows = |dir: &Path| plain(dir).replace("hands = \"parquet\"", "");
+        let texts: [&dyn Fn(&Path) -> String; 3] = [&sweep, &plain, &no_rows];
+        for first in texts {
+            for second in texts {
+                let tmp = tempfile::tempdir().unwrap();
+                assert!(run(&first(tmp.path())).0.is_ok());
+                let before = contents(tmp.path());
+                let (result, played) = run(&second(tmp.path()));
+                let message = result.unwrap_err();
+                let dir = tmp.path().file_name().unwrap().to_str().unwrap();
+                assert!(message.contains(dir) && message.contains("empty"), "{message}");
+                assert_eq!(played, 0);
+                assert_eq!(contents(tmp.path()), before);
+            }
+        }
+
+        // What an interrupted run leaves counts too: rows without a manifest.
+        for part in ["hands/part-000000.parquet", "decisions_csv/part-000003.csv", "point-002/decisions/part-000001.parquet"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join(part);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "old").unwrap();
+            assert!(run(&plain(tmp.path())).0.is_err(), "{part}");
+        }
+
+        // Files of the user's own and empty directories are no run.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("notes.txt"), "mine").unwrap();
+        std::fs::create_dir(tmp.path().join("hands")).unwrap();
+        assert_eq!(run(&plain(tmp.path())).0, Ok(()));
+        assert_eq!(std::fs::read(tmp.path().join("notes.txt")).unwrap(), b"mine");
     }
 
     /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002]

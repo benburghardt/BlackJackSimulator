@@ -173,6 +173,7 @@ pub(crate) const HANDS: &[Column<HandRow>] = columns! { HandRow;
     "seat" Key U8 = |r| r.seat;
     "hand_idx" Key U8 = |r| r.hand_idx;
     "fold" Key U8 = |r| r.fold;
+    "table_sees_hidden" Key Bool = |r| r.table_sees_hidden;
     "strategy_id" Action Str = |r| &r.strategy_id;
     "initial_bet" Feature F32 = |r| r.initial_bet;
     "bankroll_start" Feature OptF64 = |r| r.bankroll_start;

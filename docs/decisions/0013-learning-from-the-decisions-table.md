@@ -32,7 +32,9 @@ The owner approved recommended defaults for what the requirements left open.
   decisions table also start with `out_`, which CSV readers can use.
 - **Folds follow what rounds share.** `fold` (0–9) is drawn from the seed per
   shoe, or per session when there is a bankroll. By convention fold 0 is for
-  validation.
+  validation. This holds within a run and across runs with different seeds. Runs
+  with one seed deal the same cards, possibly in different folds, so data to be
+  pooled needs different seeds.
 
 ## Alternatives considered
 
@@ -41,6 +43,7 @@ The owner approved recommended defaults for what the requirements left open.
 | Only the round's total on each row | Cannot be worked backwards: an early play would be judged by the random plays after it, and one split hand by the luck of the other |
 | Next state stored in the row | Repeats most columns, and a split has two next states |
 | Rewards in units | A count spread would make rounds at high counts weigh more in every average |
+| One fold per chunk, sound even for runs with one seed | A small run has few chunks, so often no validation data |
 | Folds by row or by round | Rounds of one shoe share its cards, and rounds of one session its bankroll, so validation data would resemble training data too closely |
 | Roles in the documentation only | A script could not select features without a copied list |
 

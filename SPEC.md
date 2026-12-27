@@ -417,7 +417,8 @@ Money is in units unless a column says "per initial bet". Cards are values: ace 
 | `session_in_chunk`, `round_in_session` | u32 | key | Bankroll session within the chunk, and the round within it. Null without a bankroll |
 | `round_in_chunk` | u32 | key | |
 | `seat`, `hand_idx` | u8 | key | `hand_idx` 0 is the original hand |
-| `fold` | u8 | key | 0–9, for splitting the data: see `FR-IO-020` |
+| `fold` | u8 | key | 0–9, for splitting one run, or runs with different seeds: see `FR-IO-020` |
+| `table_sees_hidden` | bool | key | True if any seat at the table sees the hole card or the shoe. Leave such rows out of training data: even `initial_bet` can then depend on the cards to come (`FR-IO-001`) |
 | `strategy_id` | string | action | |
 | `initial_bet` | f32 | feature | The seat's bet before the deal |
 | `bankroll_start` | f64 | feature | The seat's money before that bet. Null without a bankroll |
@@ -450,7 +451,7 @@ Action codes: 0 hit, 1 stand, 2 double, 3 split, 4 surrender, 5 insurance declin
 | `prev_decision_idx` | u8 | key | The decision this one follows from: the last one on this hand, or the split that made it. Null for the first |
 | `hand_idx` | u8 | key | The hand decided on, as in `hands`. A split keeps its own index and the new hand gets the next one |
 | `fold` | u8 | key | As in `hands` |
-| `table_sees_hidden` | bool | key | True if any seat at the table sees the hole card or the shoe. Leave such rows out of training data (`FR-IO-002`) |
+| `table_sees_hidden` | bool | key | As in `hands`. Leave such rows out of training data (`FR-IO-002`) |
 | `decision_kind` | string | feature | `play`, `insurance`, `even_money` or `early_surrender` (the offer before the peek) |
 | `p_total`, `p_soft`, `p_pair`, `p_num_cards` | u8/bool/bool/u8 | feature | The hand |
 | `p_cards` | list\<u8\> | feature | |

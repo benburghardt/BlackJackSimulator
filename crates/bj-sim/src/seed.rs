@@ -43,9 +43,10 @@ pub fn derive_point_seed(master_seed: u64, config_id: u32) -> u64 {
 /// Folds the rows of a run are divided into. [FR-IO-020]
 pub const NUM_FOLDS: u8 = 10;
 
-/// The fold of one shoe or session of a chunk. It depends on the cards' seed
-/// alone, so rounds dealt from the same cards are in the same fold in every run.
-/// [FR-IO-020]
+/// The fold of one shoe or, with a bankroll, session of a chunk: `unit` is its
+/// number. No cards are in two folds of a run, or in two runs with different
+/// seeds. Two runs with one seed can deal the same cards in different folds,
+/// because sessions end at different shoes. [FR-IO-020]
 pub fn fold(chunk_seed: u64, unit: u32) -> u8 {
     let hash = splitmix64(splitmix64(chunk_seed ^ 0xF01D_0000_0000_0000).wrapping_add(unit as u64));
     (hash % NUM_FOLDS as u64) as u8

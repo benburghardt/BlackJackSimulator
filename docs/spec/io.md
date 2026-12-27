@@ -37,6 +37,10 @@ columns of SPEC §9.1, where each is explained.
 - `first_action` and `book_first_action` are 9 when the hand made no play
   decision: a blackjack, a hand ended by the dealer's blackjack, or a split hand
   that stood by itself. `actions` is then empty.
+- `table_sees_hidden` marks rows from a table with a seat that sees the hole card
+  or the shoe, as in the decisions table (`FR-IO-002`). An `oracle_shoe` that
+  chooses its bets (`FR-BET-011`) sets `initial_bet` by the cards to come, so not
+  even the feature columns of such rows may be learned from.
 
 **Acceptance:** The Parquet and CSV files of a run hold the same values, and the
 columns, their order and their roles are those of SPEC §9.1.
@@ -338,11 +342,14 @@ outside it for each of three goals:
   split it covers every hand the split made.
 - `action_prob` is the chance the seat's strategy had of choosing the action it
   took. Recording it draws no random numbers.
-- `fold` splits the data the same way every time: fold 0 is for validation and
-  1–9 for training. Rounds of one shoe, or of one session with a bankroll, share
-  a fold.
+- `fold` splits a run into fold 0 for validation and 1–9 for training. Rounds of
+  one shoe, or of one session with a bankroll, share a fold, so no cards are on
+  both sides.
 - Runs with different master seeds share no rounds (`FR-RUN-003`), so they can be
-  combined, or one can validate another.
+  combined, or one can validate another, and their folds hold together too.
+- **Runs that are combined must have different seeds.** Two runs with one seed
+  deal the same cards. With a bankroll these can be in different folds, because
+  sessions end at different shoes, and then validation data repeats training data.
 
 **Acceptance:** First proof: a strategy learned from outcomes alone matches
 `basic_computed` on at least 95% of decisions, and every miss is a near-tie.
@@ -354,13 +361,20 @@ How this is measured:
   actions within 0.01 units of each other, per initial bet. At that size,
   missing 5% of decisions costs at most 0.0005 units per decision.
 
-**Notes:** Met on 2026-12-27 by `notebooks/discover_basic_strategy.py --full`, run
-once with its size and seeds fixed beforehand: from 2 billion random rounds it
+**Notes:** An earlier attempt with 200M rounds matched as many decisions but missed
+one by more than 0.01 units: splitting sixes made by an earlier split, against a
+two. The method then changed to value a split the same before and after an earlier
+one. A pilot of 400M rounds, with the calculator's EV gaps, gave the size.
+
+Met on 2026-12-27 by `notebooks/discover_basic_strategy.py --full`, run
+once on new seeds with its size and seeds fixed beforehand: from 2 billion random rounds it
 matched 99.94% of the decisions of 10M rounds, insurance included. The one state
 missed was soft 15 against a four, hitting instead of doubling, which costs 0.004
 units. Hit, stand, double and surrender are valued per total and up-card and splits
 per pair and up-card, whatever else is legal, as in a chart. Fewer rounds match
-nearly as many decisions but can miss a rare one by more.
+nearly as many decisions but can miss a rare one by more. An independent reviewer's
+run of 300M rounds on other new seeds (424242000, exam 777000111) matched 99.85%,
+with every miss at 0.005 units or less.
 
 **Depends on:** `FR-STRAT-018`, `FR-IO-017`, `FR-IO-019`
 **Decision:** [ADR-0013](../decisions/0013-learning-from-the-decisions-table.md)
@@ -437,6 +451,29 @@ All M5 accumulation (`ExcelAccumulator`, outcome counters) is gated behind
 loop runs the same code path as M4.
 
 **Acceptance:** Performance matches M4 baseline when excel is disabled.
+
+### FR-IO-024 — A run writes only to a directory that holds no other run
+
+**Status:** active
+
+A run refuses to start when its output directory already holds a manifest, a sweep
+index, a workbook, an event log or row files, of a finished run or an interrupted
+one. The error names the directory and says to choose another or to empty it.
+Nothing has been simulated or written by then, and no option overrides it.
+
+**Constraints:**
+- Files a run would not write, and empty directories, do not count.
+- Existing files are never deleted or overwritten.
+- `RunResult` lists the row files of its own run: it raises an error if the
+  directory was emptied and used for another since.
+
+**Acceptance:** A plain run or a sweep, after either kind in the same directory,
+fails and leaves every file as it was. The CLI and Python give the same error.
+
+**Notes:** Rows of an earlier run with more chunks would otherwise stay beside the
+new ones and be read as part of them.
+
+**Related:** `FR-IO-006`, `FR-IO-023`
 
 ## Crate architecture
 

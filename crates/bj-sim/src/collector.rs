@@ -154,7 +154,8 @@ impl RoundCollector {
     /// Call at the start of a round that should be collected.
     pub fn begin_round(&mut self, start: RoundStart) {
         // Rows that share cards or a bankroll must not end up on both sides of a
-        // split into training and validation data. [FR-IO-020]
+        // split of this run into training and validation data. A session starts
+        // with a fresh shoe, so its rounds share cards with no other. [FR-IO-020]
         let unit = start.session.map_or(start.shoe_id, |(session, _)| session);
         self.fold = fold(self.chunk_seed, unit);
         self.round = Some(start);
@@ -332,6 +333,7 @@ impl RoundCollector {
                     seat: s as u8,
                     hand_idx: h as u8,
                     fold: self.fold,
+                    table_sees_hidden: self.table_sees_hidden,
                     strategy_id: self.strategy_ids[s].clone(),
                     initial_bet: stake.bet as f32,
                     bankroll_start: stake.bankroll.is_finite().then_some(stake.bankroll),

@@ -438,29 +438,81 @@ fn action_evs_count_the_blackjacks_a_declined_offer_risks() {
 }
 
 /// Rounds that share cards or a bankroll share a fold, in every run that deals them.
+/// The rounds of one shoe, or of one session, by their unit's number: the fold of
+/// each unit, and the cards every round of it showed.
+fn units(rows: &[HandRow]) -> BTreeMap<u32, (u8, Vec<Vec<u8>>)> {
+    let mut units: BTreeMap<u32, (u8, Vec<Vec<u8>>)> = BTreeMap::new();
+    let mut last = None;
+    for h in rows {
+        let (fold, rounds) = units.entry(h.session_in_chunk.unwrap_or(h.shoe_id)).or_insert((h.fold, vec![]));
+        assert_eq!(*fold, h.fold, "a shoe or session lies in two folds");
+        if last.replace(h.round_in_chunk) != Some(h.round_in_chunk) {
+            rounds.push(h.dealer_cards.clone());
+        }
+        rounds.last_mut().unwrap().extend(&h.p_cards);
+    }
+    units
+}
+
+/// The opening of a shoe or session, long enough that two alike were dealt the
+/// same cards.
+fn openings(units: &BTreeMap<u32, (u8, Vec<Vec<u8>>)>) -> HashMap<Vec<Vec<u8>>, u8> {
+    let long = units.values().filter(|(_, rounds)| rounds.len() >= 5);
+    long.map(|(fold, rounds)| (rounds[..5].to_vec(), *fold)).collect()
+}
+
+/// No cards are in two folds of a run, nor in two runs with seeds of their own.
+/// [FR-IO-020]
 #[test]
-fn folds_keep_shoes_and_sessions_whole() {
-    // [FR-IO-020]
-    for (extra, unit) in [("", "shoe"), (BANKROLL, "session")] {
-        let folds = |seat: &str| {
-            let c = config(50_000, "decks = 1", extra, &[seat]);
+fn folds_share_no_cards_within_a_run_or_across_seeds() {
+    for extra in ["", BANKROLL] {
+        let deal = |seed: u64| {
+            let mut c = config(50_000, "decks = 1", extra, &["strategy = \"book_card\""]);
+            c.seed = seed;
             let rows = collect(&c, collector(&c));
-            let mut folds: BTreeMap<u32, u8> = BTreeMap::new();
+            let mut shoes: HashMap<u32, u8> = HashMap::new();
             for h in &rows.hand_rows {
-                let id = if unit == "shoe" { h.shoe_id } else { h.session_in_chunk.unwrap() };
-                assert_eq!(*folds.entry(id).or_insert(h.fold), h.fold);
+                assert_eq!(*shoes.entry(h.shoe_id).or_insert(h.fold), h.fold, "a shoe lies in two folds");
             }
-            folds
+            units(&rows.hand_rows)
         };
-        let (a, b) = (folds("strategy = \"book_card\""), folds("strategy = \"random\""));
-        assert!(a.iter().all(|(id, fold)| b.get(id).is_none_or(|f| f == fold)));
+        let (a, b) = (deal(11), deal(12));
+        let (cards, others) = (openings(&a), openings(&b));
+        // Alike openings would have collapsed into one entry.
+        assert!(cards.len() > 300 && cards.len() == a.values().filter(|(_, rounds)| rounds.len() >= 5).count());
+        assert!(cards.keys().all(|opening| !others.contains_key(opening)));
+
         let mut counts = [0u32; NUM_FOLDS as usize];
-        for fold in a.values() {
+        for (fold, _) in a.values() {
             counts[*fold as usize] += 1;
         }
         let n = a.len() as f64;
         assert!(counts.iter().all(|&c| (c as f64 - n / 10.0).abs() < 4.5 * (n * 0.09).sqrt()), "{counts:?}");
     }
+}
+
+/// Why runs that are pooled need different seeds: with a bankroll, two runs with
+/// one seed reach the same shoe in different sessions, so its rounds can be for
+/// training in one and for validation in the other. [FR-IO-020]
+#[test]
+fn folds_do_not_hold_across_runs_with_one_seed() {
+    let shoes = |seat: &str| {
+        let c = config(50_000, "decks = 1", BANKROLL, &[seat]);
+        let mut shoes: BTreeMap<u32, (u8, Vec<u8>)> = BTreeMap::new();
+        for h in collect(&c, collector(&c)).hand_rows {
+            // The first round's cards say which shoe it is, whoever plays.
+            shoes.entry(h.shoe_id).or_insert((h.fold, vec![h.p_card1, h.dealer_up, h.p_card2, h.dealer_hole]));
+        }
+        shoes
+    };
+    let (a, b) = (shoes("strategy = \"book_card\""), shoes("strategy = \"random\"\nbettor = \"martingale\""));
+    let same = a.iter().filter_map(|(id, (fold, cards))| Some((fold, cards, b.get(id)?)));
+    let (mut dealt_alike, mut in_other_folds) = (0, 0);
+    for (fold, cards, (other_fold, other_cards)) in same {
+        dealt_alike += (cards == other_cards) as u32;
+        in_other_folds += (cards == other_cards && fold != other_fold) as u32;
+    }
+    assert!(dealt_alike > 300 && in_other_folds > 100, "{in_other_folds} of {dealt_alike}");
 }
 
 #[test]
@@ -469,6 +521,7 @@ fn tables_with_a_seat_that_sees_hidden_cards_are_marked() {
     for (other, sees) in [
         ("\"oracle_hole\"", true),
         ("\"noisy\"\nerror_rate = 0.1\nbase = \"oracle_hole\"", true),
+        ("\"explore\"\nbase = \"oracle_hole\"", true),
         ("\"oracle_shoe\"", true),
         ("\"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true", true),
         ("\"perfect_counter\"", false),
@@ -476,6 +529,7 @@ fn tables_with_a_seat_that_sees_hidden_cards_are_marked() {
         let c = config(50, "", "", &["strategy = \"book_card\"", &format!("strategy = {other}")]);
         let rows = collect(&c, collector(&c));
         assert!(rows.decision_rows.iter().all(|d| d.table_sees_hidden == sees), "{other}");
+        assert!(rows.hand_rows.iter().all(|h| h.table_sees_hidden == sees), "{other}");
     }
 
     // Its bets tell of the cards to come, which is why its rows need the mark.
