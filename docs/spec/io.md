@@ -59,6 +59,22 @@ remaining shoe composition, and final net labels.
   `decision_idx` identify a row. `decision_idx` counts all of a hand's
   decisions in order, so after an insurance answer the first play is 1. A
   declined early surrender has no row and takes no `decision_idx`.
+- `hand_net` is the net of the one hand in the row's `hand_idx`. On a split row
+  (`action` 3) that is only one of the hands the split made, so the value of
+  splitting is not in it. `round_seat_net` is the seat's total for the round:
+  all its hands and insurance.
+- **Bias with early surrender:** under US peek, against an ace or ten, surrender
+  rows are not comparable with hit, stand, double and split rows. An early
+  surrender is recorded whether or not the dealer turns out to have blackjack;
+  any other play is recorded only in rounds where the dealer has none, because a
+  declined offer has no row. Averaging outcomes per action makes the other plays
+  look better than they are, and would teach a model not to surrender hands that
+  it should. Late surrender and ENHC are not affected.
+- Decisions made at a table with a seat that sees the hole card or the shoe
+  (`oracle_hole`, `oracle_shoe`, or a strategy based on one) are not suitable as
+  training data for a realistic player, not even those of the other seats. The
+  cards such a seat draws, which later decisions see in the composition and the
+  count, depend on the hole card.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
@@ -266,6 +282,8 @@ round belongs to and the bankroll it was played with.
 **Constraints:**
 - The table formats change once, in M14, after the betting design (`BET`) is
   settled. Column names and types are pending until then.
+- The same change gives a declined early surrender a row with a code of its own,
+  which removes the bias described in `FR-IO-002`.
 
 **Depends on:** `FR-BET-001`, `FR-BET-006`
 
@@ -286,6 +304,11 @@ outside it for each of three goals:
 **Constraints:**
 - The data for discovery comes from an `explore` seat with `scope = "all"`, so
   no outcome depends on a reference strategy.
+- With early surrender under US peek, averaging recorded outcomes gives a wrong
+  chart against an ace or ten (the bias in `FR-IO-002`). Until declined offers
+  are recorded (`FR-IO-019`), discovery needs rules without early surrender.
+- Training tables have no seat that sees the hole card or the shoe
+  (`FR-IO-002`).
 
 **Acceptance:** First proof: a strategy learned from outcomes alone matches
 `basic_computed` on at least 95% of decisions, and every miss is a near-tie.

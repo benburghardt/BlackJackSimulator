@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M10 complete (Phase 2 visualizer: live tables, and replay of finished runs and event logs). M11–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
+**Status:** M1–M11 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs) and the M11 corrections. M12–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
