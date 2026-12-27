@@ -393,11 +393,11 @@ errors in brackets). It is about a quarter of what `FR-STRAT-026` gains.
 
 | | From play | From insurance | Total |
 |---|---|---|---|
-| S17 | 0.00055 (0.00002) | 0.00012 (0.00001) | 0.00067 (0.00002) |
-| H17, not covered | 0.00045 (0.00002) | 0.00012 (0.00001) | 0.00057 (0.00002) |
+| S17 | 0.00056 (0.00002) | 0.00012 (0.00001) | 0.00067 (0.00002) |
+| H17, not covered | 0.00044 (0.00002) | 0.00012 (0.00001) | 0.00056 (0.00002) |
 
 These are expected values from about 345,000 rounds. Under S17, the results of
-400 million rounds for each strategy agree: 0.00069 (0.00008). Both measurements
+400 million rounds for each strategy agree: 0.00070 (0.00008). Both measurements
 are ignored release tests.
 
 **Depends on:** `FR-STRAT-012`
@@ -508,8 +508,8 @@ decks, late surrender, double after split, 75% penetration and one seat (about
 
 | | From play | From insurance |
 |---|---|---|
-| S17 | 0.00224 (0.00003) | 0.00024 (0.00001) |
-| H17 | 0.00213 (0.00003) | 0.00024 (0.00001) |
+| S17 | 0.00219 (0.00003) | 0.00023 (0.00001) |
+| H17 | 0.00207 (0.00003) | 0.00023 (0.00001) |
 
 At flat bets that is too small to see in ordinary run lengths (SPEC §1.3), so
 the ignored release tests compare the two strategies' EVs decision by decision.
