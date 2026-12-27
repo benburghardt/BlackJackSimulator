@@ -42,7 +42,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
 | `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
 | `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
-| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
 
@@ -340,7 +340,7 @@ defaults of `FR-STRAT-003`.
 
 ### FR-STRAT-024 — Illustrious 18: play deviates from basic strategy by the Hi-Lo true count
 
-**Status:** draft
+**Status:** active
 
 Plays basic strategy except for the 18 published Hi-Lo deviations known as the
 Illustrious 18, each applied when the true count reaches its index. One of the
@@ -351,8 +351,31 @@ Illustrious 18, each applied when the true count reaches its index. One of the
   beside them. Under rules they do not cover, the strategy still runs, with a
   warning.
 - Uses only the count a player at the table would have.
+- The strategy is `illustrious_18`. Its basic strategy is `basic_computed` for
+  the rules in play.
+- A deviation is played when the unrounded true count of `FR-ENGINE-002` equals
+  or exceeds its index, or, for the five hands that basic strategy stands on,
+  when it is below. With whole-number indices this is the same as flooring the
+  count (D-016).
+- Where basic strategy surrenders or splits, that comes first.
+- Even money follows the insurance index: at a 3:2 payout it is the same bet.
+- The indices cover 4 to 6 decks, S17, double after split and a dealer who
+  peeks. The sources give the same numbers for 4 and for 6 decks.
 
 **Acceptance:** Each deviation has a test on either side of its index.
+
+**Notes:** The gain over `basic_computed` per round at flat bets, with six decks,
+late surrender, double after split, 75% penetration and one seat (standard
+errors in brackets). It is about a quarter of what `FR-STRAT-026` gains.
+
+| | From play | From insurance | Total |
+|---|---|---|---|
+| S17 | 0.00055 (0.00002) | 0.00012 (0.00001) | 0.00067 (0.00002) |
+| H17, not covered | 0.00045 (0.00002) | 0.00012 (0.00001) | 0.00057 (0.00002) |
+
+These are expected values from about 345,000 rounds. Under S17, the results of
+400 million rounds for each strategy agree: 0.00069 (0.00008). Both measurements
+are ignored release tests.
 
 **Depends on:** `FR-STRAT-012`
 

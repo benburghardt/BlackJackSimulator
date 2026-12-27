@@ -3,7 +3,7 @@ use std::path::Path;
 use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
-    ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    ExploreStrategy, IllustriousStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
     Strategy, WithInsurance,
 };
@@ -64,8 +64,8 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
     Ok(strategies)
 }
 
-/// What to tell the user about the chart files the seats play from, each
-/// message once. [FR-STRAT-022] [FR-STRAT-023]
+/// What to tell the user about the charts and indices the seats play from, each
+/// message once. [FR-STRAT-022] [FR-STRAT-023] [FR-STRAT-024] [FR-ENGINE-007]
 pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>, SimError> {
     let mut out = Vec::new();
     for seat in seats {
@@ -73,11 +73,16 @@ pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>
         while matches!(seat.strategy.as_str(), "noisy" | "explore") {
             seat = base_seat(&seat)?;
         }
-        if !seat.strategy.ends_with(".toml") {
-            continue;
-        }
-        for warning in read_chart_file(Path::new(&seat.strategy))?.warnings(Some(rules)) {
-            let warning = format!("chart {}: {warning}", seat.strategy);
+        let (kind, warnings) = match seat.strategy.as_str() {
+            "book_card" => ("chart", book_card().unplayable_cells(rules)),
+            "illustrious_18" => ("strategy", IllustriousStrategy::warnings(rules)),
+            path if path.ends_with(".toml") => {
+                ("chart", read_chart_file(Path::new(path))?.warnings(Some(rules)))
+            }
+            _ => continue,
+        };
+        for warning in warnings {
+            let warning = format!("{kind} {}: {warning}", seat.strategy);
             if !out.contains(&warning) {
                 out.push(warning);
             }
@@ -200,6 +205,8 @@ fn resolve_unwrapped(
         "oracle_shoe" => {
             Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
         }
+        // [FR-STRAT-024]
+        "illustrious_18" => Ok(Box::new(IllustriousStrategy::new(computed_chart(rules), das))),
         // [FR-STRAT-026]
         "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::with_insurance(rules, insurance))),
         other => {
