@@ -563,6 +563,28 @@ fn nearby_seeds_deal_different_rounds() {
     }
 }
 
+/// Hand rows nobody asked for are not built, and leaving them out changes no
+/// decision row. [FR-IO-003]
+#[test]
+fn decisions_are_the_same_without_hands() {
+    let rows = |hands: &str| {
+        let output = format!("[output]\ndecisions = \"parquet\"\nhands = \"{hands}\"");
+        let c = config(500, EARLY, &output, &[EXPLORE_ALL, "strategy = \"book_card\""]);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new((0, String::new())));
+        let sink = seen.clone();
+        let writer = move |_, hands: &[HandRow], decisions: &[DecisionRow]| {
+            *sink.lock().unwrap() = (hands.len(), format!("{decisions:?}"));
+            Ok(())
+        };
+        run_experiment(&c, Some(&writer)).unwrap();
+        let rows = seen.lock().unwrap().clone();
+        rows
+    };
+    let (with, without) = (rows("parquet"), rows("none"));
+    assert!(with.0 >= 1000 && without.0 == 0);
+    assert!(with.1.len() > 1000 && with.1 == without.1);
+}
+
 /// Declined offers appear whether or not the dealer turned out to have blackjack,
 /// so surrendering and declining are compared over the same rounds.
 #[test]

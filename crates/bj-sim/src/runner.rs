@@ -181,6 +181,9 @@ pub fn run_experiment(
                         shoe_size,
                     )
                     .with_config_id(config_id);
+                    if config.output.hands.is_none() {
+                        collector = collector.without_hands();
+                    }
                     if config.output.counter_ev {
                         collector = collector.with_counter_ev(rules);
                     }

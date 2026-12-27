@@ -97,6 +97,7 @@ pub struct RoundCollector {
     chunk_seed: u64,
     strategy_ids: Vec<Arc<str>>,
     table_sees_hidden: bool,
+    wants_hands: bool,
 
     // Per-round state:
     round: Option<RoundStart>,
@@ -121,6 +122,7 @@ impl RoundCollector {
             chunk_seed: 0,
             strategy_ids: Vec::new(),
             table_sees_hidden: false,
+            wants_hands: true,
             round: None,
             fold: 0,
             stakes: Vec::new(),
@@ -134,6 +136,12 @@ impl RoundCollector {
     /// Tag every row with the sweep point it belongs to. [FR-RUN-011]
     pub fn with_config_id(mut self, config_id: u32) -> Self {
         self.config_id = config_id;
+        self
+    }
+
+    /// Leave `hand_rows` empty, which saves time when nobody reads them.
+    pub fn without_hands(mut self) -> Self {
+        self.wants_hands = false;
         self
     }
 
@@ -286,6 +294,16 @@ impl RoundCollector {
     pub fn finish_round(&mut self, result: &RoundResult) {
         let Some(start) = self.round.take() else { return };
 
+        for (s, seat_result) in result.seats.iter().enumerate() {
+            self.fill_outcomes(s, seat_result);
+        }
+        if self.wants_hands {
+            self.push_hands(start, result);
+        }
+    }
+
+    /// The hand rows of a round. [FR-IO-001]
+    fn push_hands(&mut self, start: RoundStart, result: &RoundResult) {
         let penetration_start = 1.0 - (start.cards_remaining as f32 / self.shoe_size as f32);
         let seats_active = result.seats.iter().filter(|s| !s.hands.is_empty()).count() as u8;
         let dealer_cards: Vec<u8> = result.dealer_cards.iter().map(|c| c.value()).collect();
@@ -369,7 +387,6 @@ impl RoundCollector {
                     seats_active,
                 });
             }
-            self.fill_outcomes(s, seat_result);
         }
     }
 

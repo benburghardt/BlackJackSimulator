@@ -547,7 +547,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 
 ### 12.1 Performance targets
 - Chart strategies, raw output off: **≥ 1M seat-rounds/sec per core**.
-- With `hands` + `decisions` Parquet on: limited by disk and encoding; target ≥ 300k seat-rounds/sec in total on 8 cores.
+- With `hands` + `decisions` Parquet on: limited by disk and encoding; target ≥ 300k seat-rounds/sec in total on 8 cores. Measured on 2026-12-27 with one `book_card` seat on one thread: about 370k with `decisions` alone, 380k with `hands` alone and 230k with both. Both together were about 260k before M14 widened the tables.
 - 100M rounds × 3 seats with output off in under about 2 minutes on an 8-core desktop.
 - No heap allocation per round in the hot path (use `SmallVec` and reusable buffers). Verify with a counting allocator in a test.
 
