@@ -6,9 +6,23 @@
 
 ## Context
 
-Until M13 every seat bets 1 unit every round and has no bankroll. M13 answers
-SPEC §1's Phase 3 question: how do you maximize return and confidence? Nothing
-in this domain is built yet; every requirement below is `draft`.
+M13 answers SPEC §1's Phase 3 question: how do you maximize return and
+confidence? Without the settings below, every seat bets 1 unit every round and
+never runs out of money.
+
+```toml
+[betting]                # table limits, in units
+min_bet = 1
+max_bet = 12
+
+[bankroll]               # present: bankroll sessions; absent: unlimited funds
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "book_card"
+bettor = { type = "flat", units = 5 }    # or just "flat"
+```
 
 ## Vocabulary
 
@@ -25,23 +39,30 @@ in this domain is built yet; every requirement below is `draft`.
 
 ### FR-BET-001 — Each seat's bettor chooses its initial bet within the table limits
 
-**Status:** draft
+**Status:** active
 **Behavior:** Before each round's deal, a seat's bettor chooses that round's
 initial bet, in whole units. The bettor is configured separately from the
 playing strategy. Bets stay within the table limits, which are configurable
-and default to 1 to 12 units. A seat with no bettor configured bets 1 unit.
+and default to 1 to 12 units. A seat with no bettor configured bets the table
+minimum, 1 unit by default.
 
 **Constraints:**
 - A bettor decides from the bankroll, the counts and past results. It never
   sees a card that has not been shown; `FR-BET-011` is the one exception.
 - A bettor asking for more than the table maximum or its bankroll
   allows bets the most whole units it can.
+- An unknown bettor or setting is rejected at load. So is a flat bet outside
+  the table limits.
+- The simulator, the viewer and `bjsim.Env` place the same bets. In `Env` the
+  agent only plays: its seat's bettor sets its bets.
 
 ---
 
 ### FR-BET-002 — Flat bettor bets the same amount every round
 
-**Status:** draft
+**Status:** active
+**Behavior:** `flat` bets `units` every round, by default the table minimum. It
+is the bettor of a seat that names none.
 
 ---
 
@@ -97,7 +118,7 @@ it bets the maximum until a win: 1, 2, 4, 8, 12, 12 at the default limits.
 
 ### FR-BET-006 — A bankroll is played as many independent sessions
 
-**Status:** draft
+**Status:** active
 **Behavior:** With a bankroll configured, a run plays many sessions. Each
 starts with a fresh shuffle and a full bankroll, and ends after a set number
 of rounds, or earlier when the player cannot cover the minimum bet. Starting
@@ -118,6 +139,9 @@ bankroll configured, funds are unlimited and there are no sessions.
   seats go broke.
 - An experiment without a bankroll gives the same results as before M13.
 
+**Notes:** Net per shoe (`FR-STRAT-025`) leaves out a shoe that the end of a
+session cuts short.
+
 **Depends on:** `FR-RUN-003`, `FR-RUN-004`
 **Decision:** [ADR-0008](../decisions/0008-bankroll-as-independent-sessions.md)
 
@@ -125,7 +149,7 @@ bankroll configured, funds are unlimited and there are no sessions.
 
 ### FR-BET-007 — A double, split or insurance bet the player cannot fund is not allowed
 
-**Status:** draft
+**Status:** active
 **Behavior:** When what is left of the bankroll, after the bets already on the
 table, does not cover the extra bet, doubling or splitting is not among the
 seat's legal actions, and insurance is not offered. The strategy falls back as
@@ -134,13 +158,17 @@ it does when a table rule forbids the action.
 **Acceptance:**
 - A chart strategy with a `Dh` cell hits when it cannot fund the double.
 
+**Notes:** Even money costs nothing extra, so it stays on offer. `oracle_shoe`
+with `objective = "shoe"` does not follow the money left and is rejected with a
+bankroll (`FR-STRAT-025`).
+
 **Depends on:** `FR-STRAT-002`
 
 ---
 
 ### FR-BET-008 — Settlement scales with the hand's bet
 
-**Status:** draft
+**Status:** active
 **Behavior:** Every result in SPEC §5.3 scales with the seat's initial bet,
 including the parts that are fixed amounts while every bet is 1 unit:
 surrender, insurance and even money.
@@ -152,6 +180,10 @@ surrender, insurance and even money.
 **Acceptance:**
 - With the same cards and decisions, a round bet at 5 units nets five times
   the same round bet at 1 unit.
+
+**Notes:** Until M14 changes the output formats, the workbook's "Return/Initial
+Bet" is per initial bet, while mean net, its deviation and every other value in
+the output stay in units per round or per hand.
 
 **Depends on:** `FR-ENGINE-005`
 
@@ -215,7 +247,7 @@ the plan treats every round's bet as equal.
 
 ### NFR-BET-001 — Betting keeps chunks parallel, deterministic and replayable
 
-**Status:** draft
+**Status:** active
 **Behavior:** With any bettor and bankroll, results are identical for any
 thread count (`NFR-RUN-002`), and any round, its bets and bankroll included,
 can be regenerated from its chunk alone (`FR-IO-005`).

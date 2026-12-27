@@ -158,7 +158,7 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 
 ## Not built yet
 
-- Variable betting: every seat bets 1 unit every round until M13
+- Bettors other than flat, and the risk results of bankroll sessions: the rest of M13 ([bet.md](docs/spec/bet.md))
 - Play that deviates from basic strategy by the Hi-Lo count (Illustrious 18), and `bjsim validate` and `bench`: the rest of M12
 
 ## Non-goals

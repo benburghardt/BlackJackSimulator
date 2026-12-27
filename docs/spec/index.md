@@ -123,18 +123,18 @@
 | `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | draft |
 | `FR-IO-023` | Hands and decisions rows carry run_id | draft |
-| `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | draft |
-| `FR-BET-002` | Flat bettor bets the same amount every round | draft |
+| `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
+| `FR-BET-002` | Flat bettor bets the same amount every round | active |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | draft |
 | `FR-BET-004` | Kelly bettor bets a fraction of the Kelly-optimal amount | draft |
 | `FR-BET-005` | Martingale bettor doubles its bet after a loss | draft |
-| `FR-BET-006` | A bankroll is played as many independent sessions | draft |
-| `FR-BET-007` | A double, split or insurance bet the player cannot fund is not allowed | draft |
-| `FR-BET-008` | Settlement scales with the hand's bet | draft |
+| `FR-BET-006` | A bankroll is played as many independent sessions | active |
+| `FR-BET-007` | A double, split or insurance bet the player cannot fund is not allowed | active |
+| `FR-BET-008` | Settlement scales with the hand's bet | active |
 | `FR-BET-009` | Results report risk of ruin, drawdown and return per initial bet | draft |
 | `FR-BET-010` | Money can be shown in dollars per unit | draft |
 | `FR-BET-011` | The oracle can choose its own bets | draft |
-| `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | draft |
+| `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | active |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | draft |
 | `FR-VIZ-009` | Viewer shows bets and bankrolls | draft |
 | `FR-VIZ-010` | Viewer charts the bankroll over time | draft |

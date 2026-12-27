@@ -99,6 +99,8 @@ before it.
 
 **Constraints:**
 - A chunk or round outside the run is rejected, naming the last valid index.
+  With a bankroll a chunk can end early (`FR-BET-006`), so its last round is
+  known only after playing it.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.
@@ -231,6 +233,8 @@ small N: a round takes a few kilobytes.
 - The file can be replayed without the run that wrote it: its first line holds
   a format version, the rules and each seat's strategy; every other line is one
   event with its chunk and round.
+- Version 2 can hold `BetPlaced`. A run without betting options still writes
+  version 1, which older viewers read.
 - Asking for events alone is enough to create the output directory.
 - The simulation loop does no extra work for it.
 

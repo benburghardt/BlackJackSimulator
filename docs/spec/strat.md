@@ -408,6 +408,12 @@ training data.
   own seat counts: `noisy` or `explore` around a `shoe` oracle is rejected too.
   The limit of one oracle per table stays.
 - `round_cost` is 0 or more, and is rejected without `shoe`.
+- The plan counts every round's bet as equal, so its nets and `round_cost` are
+  per unit bet, and changing the bet mid-shoe does not spoil it.
+- `shoe` is rejected with a bankroll (`FR-BET-006`). The money left decides
+  which doubles and splits are possible later, a ruined neighbor changes the
+  deal, and a session can end before the cut; the plan knows none of these.
+  `round` looks ahead with the seats' real bets and funds and is allowed.
 - Under either objective, the look-ahead gives other seats the same view they
   get in play, hole card included for a seat allowed to see it.
 - The look-ahead asks the oracle's own seat about insurance and even money too,
@@ -455,6 +461,9 @@ card together (`FR-ENGINE-002`).
   composition fixed (D-003, D-004) and stays as it is.
 - The fixed play after a split is the better of splitting again whenever
   possible and never doing so.
+- Only affordable actions are valued (`FR-BET-007`). When the funds may not
+  cover every later split and double, the split's value is that of the best
+  fixed play they do cover, which slightly undervalues it.
 - ENHC is supported. A dealer blackjack counts as losing every bet, or one bet
   for the seat under `original_bet_only`.
 - The decision view tells it how many hands its seat holds, which limits

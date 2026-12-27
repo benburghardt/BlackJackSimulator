@@ -181,7 +181,7 @@ experiment; paths exist when rows were written and are `None` otherwise.
 
 **Status:** active
 
-`bjsim.Env(rules=, seats=, seed=)` seats exactly one `"agent"` among
+`bjsim.Env(rules=, seats=, seed=, betting=, bankroll=)` seats exactly one `"agent"` among
 ordinary strategies. `reset()` deals until the agent has a decision and
 returns its observation (cards, total, soft/pair flags, dealer up-card, legal
 actions, counts, shoe composition). `step(action)` takes a letter or code and
@@ -195,6 +195,9 @@ when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`
 - `oracle_shoe` cannot share a table with the agent (its look-ahead needs every
   seat's strategy).
 - Same seed, same actions → same trajectory.
+- `betting` and `bankroll` are the tables of `bet.md`. Rounds the agent sits
+  out, ruined, are played without it and not counted as skipped. A `reset()`
+  in mid-round returns that round's bets.
 
 **Acceptance:** Illegal actions and malformed configs raise `ValueError`;
 episodes always terminate.
