@@ -185,8 +185,9 @@ when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`
 - The agent declines insurance and even money; only play decisions are exposed.
 - Rounds that end before the agent acts are counted in `skipped_rounds` /
   `skipped_net`, not returned as episodes.
-- `oracle_shoe` cannot share a table with the agent (its look-ahead needs every
-  seat's strategy).
+- A strategy that sees the hole card or the shoe, on its own or as the base of
+  another, cannot share a table with the agent: how many cards it draws would
+  tell the agent about the hole card.
 - Same seed, same actions → same trajectory.
 
 **Acceptance:** Illegal actions and malformed configs raise `ValueError`;

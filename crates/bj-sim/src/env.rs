@@ -119,11 +119,13 @@ impl AgentEnv {
                 continue;
             }
             let s = resolve_strategy(seat, &rules)?;
-            if s.privileges().contains(Privileges::SHOE_ORDER) {
-                // Its look-ahead clones every seat's strategy, and the agent has none.
-                return Err(SimError::Config(
-                    "oracle_shoe cannot share a table with the agent seat".into(),
-                ));
+            // How such a seat plays gives away the hole card. [FR-RUN-013]
+            if s.privileges() != Privileges::NONE {
+                return Err(SimError::Config(format!(
+                    "seat {i} ({}) sees the hole card, so its play would reveal it to the agent; \
+                     it cannot share the agent's table",
+                    seat.strategy
+                )));
             }
             strategies.push(Some(s));
         }
@@ -199,41 +201,28 @@ impl AgentEnv {
     fn advance(&mut self, mut step: Step) -> EnvStep {
         loop {
             step = match step {
-                Step::NeedDecision { seat, hand_idx, mut view } => {
+                Step::NeedDecision { seat, hand_idx, view } => {
                     if seat == self.agent_seat {
                         let obs = AgentObs::from_view(hand_idx, &view);
                         self.pending = Some(view);
                         return EnvStep::Decision(obs);
                     }
                     let strat = self.strategies[seat].as_mut().expect("non-agent seat has a strategy");
-                    if strat.privileges().contains(Privileges::HOLE_CARD) {
-                        view.hole_card = self.table.dealer_hole_card();
-                    }
                     let a = strat.decide(&view, &mut self.seat_rngs[seat]);
                     self.table.apply(Decision::Play(a), &mut ())
                 }
-                Step::NeedInsurance { seat, mut view } => {
+                Step::NeedInsurance { seat, view } => {
                     // The agent declines insurance; only play decisions are exposed.
                     let take = match self.strategies[seat].as_mut() {
                         None => false,
-                        Some(s) => {
-                            if s.privileges().contains(Privileges::HOLE_CARD) {
-                                view.hole_card = self.table.dealer_hole_card();
-                            }
-                            s.insurance(&view, &mut self.seat_rngs[seat])
-                        }
+                        Some(s) => s.insurance(&view, &mut self.seat_rngs[seat]),
                     };
                     self.table.apply(Decision::Insurance(take), &mut ())
                 }
-                Step::NeedEvenMoney { seat, mut view } => {
+                Step::NeedEvenMoney { seat, view } => {
                     let take = match self.strategies[seat].as_mut() {
                         None => false,
-                        Some(s) => {
-                            if s.privileges().contains(Privileges::HOLE_CARD) {
-                                view.hole_card = self.table.dealer_hole_card();
-                            }
-                            s.even_money(&view, &mut self.seat_rngs[seat])
-                        }
+                        Some(s) => s.even_money(&view, &mut self.seat_rngs[seat]),
                     };
                     self.table.apply(Decision::EvenMoney(take), &mut ())
                 }
@@ -272,6 +261,27 @@ mod tests {
     #[test]
     fn rejects_oracle_shoe_neighbour() {
         assert!(AgentEnv::new(Rules::default(), vec![seat("agent"), seat("oracle_shoe")], 1).is_err());
+    }
+
+    /// Its draws would tell the agent about the hole card. [FR-RUN-013]
+    #[test]
+    fn rejects_neighbours_that_see_the_hole_card() {
+        let wrap = |strategy: &str, base: &str| {
+            let mut s = seat(strategy);
+            s.params.insert("base".into(), toml::Value::String(base.into()));
+            s.params.insert("error_rate".into(), toml::Value::Float(0.1));
+            s
+        };
+        for neighbour in
+            [seat("oracle_hole"), wrap("noisy", "oracle_hole"), wrap("explore", "oracle_hole")]
+        {
+            let name = format!("{} {:?}", neighbour.strategy, neighbour.params);
+            let error = AgentEnv::new(Rules::default(), vec![seat("agent"), neighbour], 1).err();
+            let error = error.unwrap_or_else(|| panic!("accepted {name}")).to_string();
+            assert!(error.contains("hole card"), "{name}: {error}");
+        }
+        let ordinary = wrap("noisy", "book_card");
+        assert!(AgentEnv::new(Rules::default(), vec![seat("agent"), ordinary], 1).is_ok());
     }
 
     #[test]
