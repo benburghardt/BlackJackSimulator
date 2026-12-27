@@ -4,8 +4,8 @@ use crate::action::{Action, AllowedActions, Decision};
 use crate::card::Card;
 use crate::counts::HiLoCounter;
 use crate::event::{DealTarget, GameEvent, Observer, Outcome};
-use crate::hand::Hand;
-use crate::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
+use crate::hand::{Hand, HandCards};
+use crate::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule, MAX_SEATS};
 use crate::settle;
 use crate::shoe::Shoe;
 use crate::view::{DecisionView, InsuranceView};
@@ -15,6 +15,8 @@ use crate::view::{DecisionView, InsuranceView};
 // ---------------------------------------------------------------------------
 
 /// What the caller should do next.
+// Boxing the result would allocate every round. [NFR-ENGINE-001]
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Step {
     /// A player hand needs a play decision.
@@ -42,7 +44,7 @@ pub enum Step {
 pub struct HandResult {
     pub outcome: Outcome,
     pub net: f64,
-    pub cards: SmallVec<[Card; 8]>,
+    pub cards: HandCards,
     pub bet: f64,
     pub doubled: bool,
     pub surrendered: bool,
@@ -64,8 +66,8 @@ pub struct SeatResult {
 /// Result of a completed round.
 #[derive(Debug, Clone)]
 pub struct RoundResult {
-    pub seats: Vec<SeatResult>,
-    pub dealer_cards: SmallVec<[Card; 8]>,
+    pub seats: SmallVec<[SeatResult; MAX_SEATS]>,
+    pub dealer_cards: HandCards,
     pub dealer_total: u8,
     pub dealer_blackjack: bool,
     pub shuffled: bool,
@@ -618,8 +620,12 @@ impl Table {
                         });
                         // Re-read hand after mutation.
                         let hand = &self.seats[s].hands[h];
-                        // Split aces with no hit: auto-stand after receiving one card.
-                        if hand.from_split_aces && !self.rules.hit_split_aces {
+                        // Split aces with no hit: auto-stand after receiving one card,
+                        // unless it is another ace that may be split again. [FR-ENGINE-007]
+                        if hand.from_split_aces
+                            && !self.rules.hit_split_aces
+                            && !self.compute_allowed(s, h).is_allowed(Action::Split)
+                        {
                             self.seats[s].hands[h].stood = true;
                             h += 1;
                             continue;
@@ -861,7 +867,7 @@ impl Table {
         let dealer_total = self.dealer_hand.best_total();
         let dealer_bj = self.dealer_blackjack;
 
-        let mut seat_results = Vec::with_capacity(self.seats.len());
+        let mut seat_results = SmallVec::new();
 
         for (s, seat) in self.seats.iter().enumerate() {
             let mut hand_results = SmallVec::new();
@@ -974,7 +980,7 @@ impl Table {
 
         // Check if surrender is in the allowed set — if so, it's the right window.
         let view = DecisionView {
-            cards: hand.cards.to_vec(),
+            cards: hand.cards.clone(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),
@@ -1001,7 +1007,7 @@ impl Table {
     fn make_insurance_view(&self, seat: usize) -> InsuranceView {
         let hand = &self.seats[seat].hands[0];
         InsuranceView {
-            cards: hand.cards.to_vec(),
+            cards: hand.cards.clone(),
             best_total: hand.best_total(),
             is_blackjack: hand.is_blackjack(),
             dealer_up: self.dealer_hand.cards[0],

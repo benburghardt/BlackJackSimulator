@@ -61,6 +61,7 @@ impl AgentObs {
 }
 
 /// Outcome of `AgentEnv::step`.
+#[allow(clippy::large_enum_variant)] // like `Step`
 #[derive(Debug, Clone)]
 pub enum EnvStep {
     /// The agent must decide again (next card on this hand, or its next hand).

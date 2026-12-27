@@ -1,6 +1,8 @@
 // [FR-STRAT-010] [FR-STRAT-011] [FR-STRAT-012]
 //
-// Validation tests for the EV calculator and computed basic strategy.
+// Validation tests for the EV calculator and computed basic strategy. The
+// comparisons with simulation are in bj-sim/tests/validation.rs, and the full
+// comparison with published charts is in published_charts.rs.
 
 use bj_core::rules::Rules;
 use bj_strategy::computed::compute_basic_chart;
@@ -207,20 +209,6 @@ fn computed_chart_6d_h17_das_late_surrender() {
         bj_strategy::CellCode::Rh,
         "H17 hard 15 vs A"
     );
-}
-
-/// Expensive cross-check: compare analytic bust rates against simulation.
-#[test]
-#[ignore]
-fn dealer_bust_rates_cross_check_simulation() {
-    eprintln!("Dealer bust rate cross-check: use the main simulation for large-N validation.");
-}
-
-/// Expensive cross-check: basic_computed not beaten by explore in 50M rounds.
-#[test]
-#[ignore]
-fn explore_cross_check() {
-    eprintln!("Explore cross-check: run with basic_computed + explore seats and verify EVs.");
 }
 
 /// Early surrender is decided before the dealer peeks, so giving up half a bet

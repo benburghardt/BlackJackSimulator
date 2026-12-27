@@ -114,7 +114,7 @@ impl Strategy for OracleHoleStrategy {
         };
 
         let double_ev = if view.allowed.is_allowed(Action::Double) {
-            ev_double(player, &comp_for_player, &dd)
+            ev_double(player, &comp_for_player, &dd, &self.rules)
         } else {
             f64::NEG_INFINITY
         };
@@ -213,7 +213,7 @@ mod tests {
             hand.push(c);
         }
         DecisionView {
-            cards: card_objs,
+            cards: card_objs.into(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),
@@ -233,7 +233,7 @@ mod tests {
 
     fn make_insurance_view(hole_card: Option<u8>, dealer_up: u8) -> InsuranceView {
         InsuranceView {
-            cards: vec![Card::new(TEN), Card::new(EIGHT)],
+            cards: vec![Card::new(TEN), Card::new(EIGHT)].into(),
             best_total: 18,
             is_blackjack: false,
             dealer_up: Card::new(dealer_up),

@@ -4,7 +4,7 @@
 //! Coverage targets: every settlement row in §5.3, every rule variant in §4,
 //! and state machine edge cases.
 
-use bj_core::action::{Action, Decision};
+use bj_core::action::{Action, AllowedActions, Decision};
 use bj_core::card::*;
 use bj_core::event::{EventLog, Outcome};
 use bj_core::rules::*;
@@ -451,6 +451,59 @@ fn max_split_hands_respected() {
 
     assert_eq!(result.seats[0].hands.len(), 4);
     assert_eq!(split_count, 3); // Split 3 times from 1 → 4 hands
+}
+
+/// `resplit_aces` on its own offers a second ace on a split ace as a new split,
+/// and nothing else but standing; any other second card still stands
+/// automatically, and so does an ace once the hand limit is reached.
+/// [FR-ENGINE-004] [FR-ENGINE-007]
+#[test]
+fn resplit_aces_without_hitting_split_aces() {
+    let shoe = || vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole (17)
+        c(ACE),   // hand 0: A-A, split again
+        c(NINE),  // hand 0: 20
+        c(ACE),   // hand 1: A-A, split again (3 -> 4 hands)
+        c(ACE),   // hand 1: A-A at the limit, stands on 12
+        c(FIVE),  // hand 2: 16
+        c(EIGHT), // hand 3: 19
+    ];
+    let mut rules = one_seat();
+    rules.resplit_aces = true;
+
+    let mut offered = Vec::new();
+    let result = play_round(shoe(), rules.clone(), |step| match step {
+        Step::NeedDecision { hand_idx, view, .. } => {
+            offered.push((*hand_idx, view.allowed.bits()));
+            Decision::Play(Action::Split)
+        }
+        _ => panic!("unexpected step"),
+    });
+    let split_or_stand = AllowedActions::SPLIT | AllowedActions::STAND;
+    assert_eq!(offered.len(), 3);
+    assert_eq!(offered[1..], [(0, split_or_stand), (1, split_or_stand)]);
+    let totals: Vec<u8> = result.seats[0]
+        .hands
+        .iter()
+        .map(|h| {
+            let hard: u8 = h.cards.iter().map(|c| c.value()).sum();
+            if hard <= 11 { hard + 10 } else { hard }
+        })
+        .collect();
+    assert_eq!(totals, [20, 12, 16, 19]);
+    assert_net(&result, 0, 0.0); // two hands beat 17, two lose
+
+    // Declining the resplit stands on A-A.
+    let mut decisions = 0;
+    let result = play_round(shoe(), rules, |_| {
+        decisions += 1;
+        Decision::Play(if decisions == 1 { Action::Split } else { Action::Stand })
+    });
+    assert_eq!(decisions, 2); // hand 1 draws a nine and is never asked
+    assert_eq!(result.seats[0].hands.len(), 2);
 }
 
 #[test]

@@ -406,7 +406,7 @@ mod tests {
             hand.push(c);
         }
         DecisionView {
-            cards: card_objs,
+            cards: card_objs.into(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),
@@ -441,7 +441,7 @@ mod tests {
         collector.record_decision(0, 0, 0, &view, Action::Hit, "book_card");
 
         let result = RoundResult {
-            seats: vec![SeatResult {
+            seats: smallvec![SeatResult {
                 hands: smallvec![HandResult {
                     outcome: Outcome::Bust,
                     net: -1.0,

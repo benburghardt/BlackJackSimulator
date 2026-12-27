@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::BjError;
 
+/// Most seats at a table.
+pub const MAX_SEATS: usize = 7;
+
 /// US peek vs European no-hole-card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,9 +95,9 @@ impl Rules {
                 self.decks
             )));
         }
-        if self.seats < 1 || self.seats > 7 {
+        if self.seats < 1 || self.seats as usize > MAX_SEATS {
             return Err(BjError::InvalidRules(format!(
-                "seats must be 1–7, got {}",
+                "seats must be 1–{MAX_SEATS}, got {}",
                 self.seats
             )));
         }
