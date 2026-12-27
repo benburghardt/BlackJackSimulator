@@ -136,3 +136,30 @@ fn every_strategy_plays_legally_when_only_resplitting_aces() {
         bj_sim::run_experiment(&config, None).unwrap();
     }
 }
+
+/// The computed chart is cached per rule set, so rules that change it must not
+/// share an entry. [NFR-STRAT-002]
+#[test]
+fn computed_chart_cache_tells_enhc_lose_apart() {
+    use bj_core::rules::{EnhcLose, HoleCardRule};
+    use bj_core::{Action, Card, Decision, Rules, Shoe, Step, Table};
+    use bj_core::card::{FIVE, SIX, TEN};
+    use bj_sim::config::SeatConfig;
+    use bj_sim::resolve::resolve_strategy;
+
+    // Doubling 11 against a ten risks the added bet only under `all`.
+    for (enhc_lose, expected) in
+        [(EnhcLose::All, Action::Hit), (EnhcLose::OriginalBetOnly, Action::Double)]
+    {
+        let rules = Rules { hole_card: HoleCardRule::Enhc, enhc_lose, ..Rules::default() };
+        let seat = SeatConfig { strategy: "basic_computed".into(), params: Default::default() };
+        let mut strategy = resolve_strategy(&seat, &rules).unwrap();
+        let order = [FIVE, TEN, SIX, TEN, TEN, TEN].map(Card::new).to_vec();
+        let mut table = Table::with_shoe(rules, Shoe::from_order(order));
+        let Step::NeedDecision { view, .. } = table.begin_round(&mut ()) else { panic!() };
+        let mut rng = rand::SeedableRng::seed_from_u64(0);
+        let action = strategy.decide(&view, &mut rng);
+        assert_eq!(action, expected, "{enhc_lose:?}");
+        table.apply(Decision::Play(action), &mut ());
+    }
+}

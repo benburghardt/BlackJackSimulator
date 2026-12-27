@@ -114,7 +114,7 @@ impl Strategy for OracleHoleStrategy {
         };
 
         let double_ev = if view.allowed.is_allowed(Action::Double) {
-            ev_double(player, &comp_for_player, &dd)
+            ev_double(player, &comp_for_player, &dd, &self.rules)
         } else {
             f64::NEG_INFINITY
         };
