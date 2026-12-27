@@ -23,8 +23,9 @@ and to fill in the config. A test goes through every option of every strategy, s
 that a new one cannot be left out unnoticed.
 
 Files that strategies read are identified by SHA-256, and replay refuses one that
-differs. One function lists a seat's files, so a strategy with another kind of
-file only has to be added there. The hash is written out in `bj-sim`, tested
+differs. One function finds them for recording, checking and the viewer's search:
+any setting of a seat, however deep, that ends in `.toml` or `.json`. A strategy or
+bettor that reads such a file needs nothing more. The hash is written out in `bj-sim`, tested
 against published values, instead of adding a dependency.
 
 Rows are recorded per table, and files and bytes per format. That finds deleted,

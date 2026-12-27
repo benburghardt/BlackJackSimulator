@@ -502,7 +502,7 @@ new ones and be read as part of them.
 
 **Related:** `FR-IO-006`, `FR-IO-023`
 
-### FR-IO-025 — The manifest holds every setting, and identifies the files strategies read
+### FR-IO-025 — The manifest holds every setting, and identifies the files its seats read
 
 **Status:** active
 
@@ -510,7 +510,7 @@ Beside the config as run, `manifest.json` has `resolved_config`: the same
 experiment with every default filled in, down to the options of wrapped
 strategies and of bettors. Replay and the viewer play from it, so a default that
 changes later does not change an old run. `strategy_files` lists each file a
-seat's strategy reads, with its size and SHA-256.
+seat's strategy or bettor reads, with its size and SHA-256.
 
 **Constraints:**
 - Replay and the viewer refuse a file whose contents differ from the recorded

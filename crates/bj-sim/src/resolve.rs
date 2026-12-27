@@ -253,40 +253,59 @@ pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>
     Ok(out)
 }
 
-/// Replace each relative chart path, `base` strategies included, by the full path
-/// of the first of `folders` that has the file. For a program that is not run
-/// from the folder `bjsim run` was. [FR-VIZ-012]
+/// Whether a setting is the path of a file that a strategy or bettor reads.
+fn is_file_path(value: &str) -> bool {
+    value.ends_with(".toml") || value.ends_with(".json")
+}
+
+/// Call `visit` with each file that a seat reads: its strategy, and any option of it,
+/// of the strategies inside it or of its bettor that is a path. No option is
+/// anything else that looks like one. Always in the same order.
+/// [FR-VIZ-012] [FR-IO-025]
+pub(crate) fn visit_files(
+    seat: &mut SeatConfig,
+    visit: &mut dyn FnMut(&mut String) -> Result<(), SimError>,
+) -> Result<(), SimError> {
+    fn walk(
+        value: &mut toml::Value,
+        visit: &mut dyn FnMut(&mut String) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        match value {
+            toml::Value::String(path) if is_file_path(path) => visit(path),
+            toml::Value::Array(values) => values.iter_mut().try_for_each(|v| walk(v, visit)),
+            toml::Value::Table(table) => table.iter_mut().try_for_each(|(_, v)| walk(v, visit)),
+            _ => Ok(()),
+        }
+    }
+    if is_file_path(&seat.strategy) {
+        visit(&mut seat.strategy)?;
+    }
+    let mut params: Vec<_> = seat.params.iter_mut().collect();
+    params.sort_by(|a, b| a.0.cmp(b.0));
+    params.into_iter().try_for_each(|(_, value)| walk(value, visit))
+}
+
+/// Replace each relative path of a file that a seat reads by the full path of the
+/// first of `folders` that has the file. For a program that is not run from the
+/// folder `bjsim run` was. [FR-VIZ-012]
 pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<(), SimError> {
-    let locate = |chart: &mut String| {
-        if !chart.ends_with(".toml") || Path::new(chart).is_absolute() {
+    let mut locate = |file: &mut String| {
+        if Path::new(file).is_absolute() {
             return Ok(());
         }
-        match folders.iter().map(|f| f.join(&*chart)).find(|p| p.is_file()) {
+        match folders.iter().map(|f| f.join(&*file)).find(|p| p.is_file()) {
             Some(path) => {
                 // Collected again so that it has one kind of separator.
-                *chart = path.components().collect::<PathBuf>().to_string_lossy().into_owned();
+                *file = path.components().collect::<PathBuf>().to_string_lossy().into_owned();
                 Ok(())
             }
             None => Err(SimError::ChartNotFound {
-                chart: chart.clone(),
+                chart: file.clone(),
                 folders: folders.iter().map(|f| f.display().to_string()).collect(),
             }),
         }
     };
-    for seat in seats {
-        locate(&mut seat.strategy)?;
-        if let Some(toml::Value::String(base)) = seat.params.get_mut("base") {
-            locate(base)?;
-        }
-        let mut params = seat.params.get_mut("base_params");
-        while let Some(toml::Value::Table(table)) = params {
-            if let Some(toml::Value::String(base)) = table.get_mut("base") {
-                locate(base)?;
-            }
-            params = table.get_mut("base_params");
-        }
-    }
-    Ok(())
+    seats.iter_mut().try_for_each(|seat| visit_files(seat, &mut locate))
 }
 
 /// Why the results of an explore seat do not show which first play is best, if they

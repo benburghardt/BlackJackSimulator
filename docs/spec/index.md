@@ -129,7 +129,7 @@ What the system must do. For how to use it, see the
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
 | `FR-IO-023` | Hands and decisions rows carry run_id | active |
 | `FR-IO-024` | A run writes only to a directory that holds no other run | active |
-| `FR-IO-025` | The manifest holds every setting, and identifies the files strategies read | active |
+| `FR-IO-025` | The manifest holds every setting, and identifies the files its seats read | active |
 | `FR-IO-026` | The manifest counts the rows and files of each table | active |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
 | `FR-BET-002` | Flat bettor bets the same amount every round | active |

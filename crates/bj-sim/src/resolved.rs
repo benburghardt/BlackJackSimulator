@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 use crate::config::{ExperimentConfig, OutputFormat, SeatConfig, DEFAULT_OUTPUT_DIR};
 use crate::error::SimError;
-use crate::resolve::{base_seat, chart_file, STRATEGIES};
+use crate::resolve::{base_seat, visit_files, STRATEGIES};
 use crate::sha256::sha256_hex;
 
 // Defaults of the strategies' options, for `resolve` and `option_default`.
@@ -145,7 +145,8 @@ fn bettor(given: Option<&Value>, limits: BetLimits) -> Value {
             ("base_edge", kelly.base_edge.into()),
             ("edge_per_count", kelly.edge_per_count.into()),
         ],
-        _ => vec![units],
+        Some("flat" | "martingale") => vec![units],
+        _ => vec![],
     };
     for (option, value) in defaults {
         filled.entry(option).or_insert(value);
@@ -153,7 +154,7 @@ fn bettor(given: Option<&Value>, limits: BetLimits) -> Value {
     filled.into()
 }
 
-/// A file outside the experiment that a strategy plays from, by its contents.
+/// A file outside the experiment that a strategy or bettor reads, by its contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StrategyFile {
     /// As the experiment names it.
@@ -162,10 +163,14 @@ pub struct StrategyFile {
     pub sha256: String,
 }
 
-/// The files a seat's strategy reads, as the experiment names them. A strategy
-/// that reads another kind of file than a chart must add it here.
+/// The files a seat's strategy and bettor read, as the experiment names them.
 fn files_of(seat: &SeatConfig) -> Result<Vec<String>, SimError> {
-    Ok(chart_file(seat)?.into_iter().collect())
+    let mut files = Vec::new();
+    visit_files(&mut seat.clone(), &mut |path| {
+        files.push(path.clone());
+        Ok(())
+    })?;
+    Ok(files)
 }
 
 /// Every file the seats read, each once.
@@ -175,7 +180,7 @@ pub fn strategy_files(seats: &[SeatConfig]) -> Result<Vec<StrategyFile>, SimErro
         if files.iter().any(|f| f.path == path) {
             continue;
         }
-        let data = std::fs::read(&path)?;
+        let data = std::fs::read(&path).map_err(|e| SimError::Config(format!("cannot read {path}: {e}")))?;
         files.push(StrategyFile { path, bytes: data.len() as u64, sha256: sha256_hex(&data) });
     }
     Ok(files)
@@ -195,4 +200,45 @@ pub fn check_files(recorded: &[StrategyFile], seats: &[SeatConfig], located: &[S
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Charts and models, of a strategy, of one inside it, and of a bettor.
+    /// [FR-IO-025] [FR-VIZ-012]
+    #[test]
+    fn every_file_a_seat_reads_is_recorded_checked_and_located() {
+        let dir = std::env::temp_dir().join(format!("bjsim-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.toml", "b.json", "edge.json"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let seat = |strategy: &str, params: &str| SeatConfig {
+            strategy: strategy.into(),
+            params: params.parse::<Table>().unwrap().into_iter().collect(),
+        };
+        let seats = [
+            seat("b.json", "bettor = { type = 'trained', model = 'edge.json' }"),
+            seat("noisy", "base = 'explore'\nbase_params = { base = 'a.toml' }\nbettor = 'flat'"),
+        ];
+        let mut located = seats.clone();
+        crate::resolve::locate_charts(&mut located, std::slice::from_ref(&dir)).unwrap();
+        let recorded: Vec<StrategyFile> = strategy_files(&located)
+            .unwrap()
+            .into_iter()
+            .map(|f| StrategyFile { path: Path::new(&f.path).file_name().unwrap().to_str().unwrap().into(), ..f })
+            .collect();
+        let names: Vec<_> = recorded.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(names, ["b.json", "edge.json", "a.toml"]);
+        check_files(&recorded, &seats, &located).unwrap();
+        for name in names {
+            std::fs::write(dir.join(name), "changed").unwrap();
+            let error = check_files(&recorded, &seats, &located).unwrap_err().to_string();
+            assert!(error.contains(&format!("{name} has changed")), "{error}");
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
