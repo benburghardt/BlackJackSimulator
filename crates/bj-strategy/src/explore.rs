@@ -7,6 +7,7 @@ use bj_core::view::{DecisionView, InsuranceView};
 use crate::chart::CompiledChart;
 use crate::random::{pick_random_legal, uniform_probability};
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use crate::trained::TrainedModel;
 
 /// Which plays are random. [FR-STRAT-018]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +117,11 @@ impl Strategy for ExploreStrategy {
     // [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
         self.base.chart()
+    }
+
+    // [FR-STRAT-030]
+    fn model(&self) -> Option<&TrainedModel> {
+        self.base.model()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

@@ -18,6 +18,7 @@ use crate::error::SimError;
 use crate::event_log::RecordedLog;
 use crate::live::{parse_single_table, LiveEvent, LiveTable, TableView};
 use crate::manifest::Manifest;
+use crate::model_file::check_unchanged;
 use crate::resolve::{chart_file, locate_charts};
 
 /// Every round of a run, regenerated from its config in chunk order.
@@ -38,7 +39,9 @@ impl RunReplay {
 
     /// The rounds of the run that wrote this `manifest.json`.
     pub fn from_manifest(text: &str) -> Result<Self, SimError> {
-        Self::new(manifest_config(text)?)
+        let (manifest, config) = parse_manifest(text)?;
+        check_models(&manifest, &config)?;
+        Self::new(config)
     }
 
     /// Chunk 0 of an experiment, dealt without end. [FR-VIZ-001]
@@ -99,13 +102,24 @@ impl RunReplay {
     }
 }
 
-fn manifest_config(text: &str) -> Result<ExperimentConfig, SimError> {
+fn parse_manifest(text: &str) -> Result<(Manifest, ExperimentConfig), SimError> {
     let manifest = Manifest::from_json(text).map_err(|e| {
         SimError::Config(format!(
             "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
         ))
     })?;
-    manifest.config()
+    let config = manifest.config()?;
+    Ok((manifest, config))
+}
+
+/// Refuse a run whose model files have changed since. [FR-STRAT-030]
+fn check_models(manifest: &Manifest, config: &ExperimentConfig) -> Result<(), SimError> {
+    for (recorded, seat) in manifest.seats.iter().zip(&config.seats) {
+        if let (Some(model), Some(file)) = (&recorded.model, chart_file(seat)?) {
+            check_unchanged(&file, &model.sha256)?;
+        }
+    }
+    Ok(())
 }
 
 /// Where a [`Player`]'s events come from.
@@ -241,7 +255,7 @@ pub struct SeatInfo {
     /// The strategy as the file names it.
     pub strategy: String,
     pub chart: SeatChart,
-    /// Where the chart was read from, if it came from a file. [FR-VIZ-012]
+    /// The chart or model file it plays from, if any. [FR-VIZ-012]
     pub chart_file: Option<String>,
 }
 
@@ -301,9 +315,10 @@ impl Player {
                 Source::Run(Box::new(RunReplay::live(config)?))
             }
             Some("json") => {
-                let mut config = manifest_config(text)?;
+                let (manifest, mut config) = parse_manifest(text)?;
                 names = strategy_names(&config);
                 locate_charts(&mut config.seats, folders)?;
+                check_models(&manifest, &config)?;
                 Source::Run(Box::new(RunReplay::new(config)?))
             }
             Some("jsonl") => {

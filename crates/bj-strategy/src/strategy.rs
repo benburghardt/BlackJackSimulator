@@ -10,6 +10,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use crate::bettor::BetLimits;
 use crate::chart::CompiledChart;
+use crate::trained::TrainedModel;
 
 /// Per-seat RNG, seeded from chunk seed + seat index.
 pub type SeatRng = Xoshiro256PlusPlus;
@@ -147,6 +148,12 @@ pub trait Strategy: Send + CloneStrategy {
     /// The chart it plays from, if it has one. It may depart from it. Wrappers
     /// must forward this. [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
+        None
+    }
+
+    /// The trained model it plays, if any. Wrappers must forward this.
+    /// [FR-STRAT-030]
+    fn model(&self) -> Option<&TrainedModel> {
         None
     }
 

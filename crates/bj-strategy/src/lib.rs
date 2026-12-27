@@ -17,6 +17,7 @@ pub mod perfect_counter;
 pub mod illustrious;
 pub mod oracle_hole;
 pub mod oracle_shoe;
+pub mod trained;
 mod money_plan;
 mod shoe_plan;
 
@@ -35,3 +36,4 @@ pub use perfect_counter::PerfectCounterStrategy;
 pub use illustrious::IllustriousStrategy;
 pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
 pub use oracle_shoe::{OracleObjective, OracleShoeStrategy};
+pub use trained::{TrainedModel, TrainedStrategy};

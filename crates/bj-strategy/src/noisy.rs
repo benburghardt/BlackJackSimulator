@@ -7,6 +7,7 @@ use rand::Rng;
 
 use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use crate::trained::TrainedModel;
 
 /// Wraps a base strategy. With `error_rate` probability, picks a random
 /// *other* legal action instead of the base action.
@@ -122,6 +123,11 @@ impl Strategy for NoisyStrategy {
     // [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
         self.base.chart()
+    }
+
+    // [FR-STRAT-030]
+    fn model(&self) -> Option<&TrainedModel> {
+        self.base.model()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

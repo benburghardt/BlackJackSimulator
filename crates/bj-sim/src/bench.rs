@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
+use crate::model_file::{is_model_path, load_model};
 use crate::runner::run_experiment;
 
 /// The conditions of `NFR-RUN-001`.
@@ -25,12 +26,14 @@ double_after_split = true
 strategy = "book_card"
 "#;
 
-pub const RULES_SUMMARY: &str = "6 decks, H17, late surrender";
+const RULES_SUMMARY: &str = "6 decks, H17, late surrender";
 
 #[derive(Debug, Clone, Copy)]
 pub struct BenchResult {
     pub rounds: u64,
     pub elapsed: Duration,
+    /// The rules played, in words.
+    pub rules: &'static str,
 }
 
 impl BenchResult {
@@ -47,12 +50,18 @@ impl BenchResult {
 pub fn measure(strategy: &str, at_least: Duration) -> Result<BenchResult, SimError> {
     let mut config = ExperimentConfig::from_toml(CONFIG)?;
     config.seats[0].strategy = strategy.to_string();
+    let mut rules = RULES_SUMMARY;
+    // A model plays no rules but its own. [FR-STRAT-029]
+    if is_model_path(strategy) {
+        config.rules = bj_core::Rules { seats: 1, ..load_model(strategy)?.rules.clone() };
+        rules = "the model's own rules";
+    }
     loop {
         let start = Instant::now();
         let rounds = run_experiment(&config, None)?.total_rounds;
         let elapsed = start.elapsed();
         if elapsed >= at_least {
-            return Ok(BenchResult { rounds, elapsed });
+            return Ok(BenchResult { rounds, elapsed, rules });
         }
         let short_by = at_least.as_secs_f64() / elapsed.as_secs_f64().max(1e-6);
         config.rounds = (rounds as f64 * (1.2 * short_by).clamp(2.0, 100.0)) as u64;

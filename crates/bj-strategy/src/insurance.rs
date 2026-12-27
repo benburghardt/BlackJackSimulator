@@ -7,6 +7,7 @@ use rand::Rng;
 
 use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, RoundMoney, SeatRng, Strategy};
+use crate::trained::TrainedModel;
 
 /// A seat's own answer to insurance, whatever its strategy would say.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +98,11 @@ impl Strategy for WithInsurance {
     // [FR-BET-011]
     fn plan_round(&mut self, ctx: OracleContext, money: &RoundMoney) -> Option<u32> {
         self.inner.plan_round(ctx, money)
+    }
+
+    // [FR-STRAT-030]
+    fn model(&self) -> Option<&TrainedModel> {
+        self.inner.model()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

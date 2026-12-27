@@ -106,6 +106,9 @@ fn main() -> Result<()> {
                          `bjsim strategy compute --rules <rules.toml> -o chart.toml`, then show that file"
                     );
                 }
+                if id_or_path.ends_with(".json") {
+                    return show_model(&id_or_path);
+                }
                 let chart = load_chart(&id_or_path, None)?;
                 print!("{}", bj_strategy::show::format_chart(&chart));
                 Ok(())
@@ -279,7 +282,7 @@ fn bench(strategy: &str) -> Result<()> {
         result.rounds_per_sec(),
         result.rounds,
         result.elapsed.as_secs_f64(),
-        bj_sim::bench::RULES_SUMMARY,
+        result.rules,
     );
     Ok(())
 }
@@ -399,6 +402,9 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
             })?;
             Ok(bj_strategy::computed::compute_basic_chart(r))
         }
+        path if path.ends_with(".json") => anyhow::bail!(
+            "{path} is a trained model, which has no chart: its plays depend on the cards left"
+        ),
         _ => {
             // Try as a file path.
             let path = PathBuf::from(id_or_path);
@@ -418,6 +424,17 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
             }
         }
     }
+}
+
+/// What a trained model is for and how it was made. [FR-STRAT-029]
+fn show_model(file: &str) -> Result<()> {
+    let model = bj_sim::model_file::load_model(file)?;
+    println!("{}: a trained model. It has no chart: its plays depend on the cards left.", model.name);
+    println!("sha256: {}", model.sha256);
+    println!("\nrules it plays:\n{}", toml::to_string(&model.rules)?);
+    let text: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+    println!("training:\n{}", serde_json::to_string_pretty(&text["training"])?);
+    Ok(())
 }
 
 /// Load rules from an experiment, or from a file that holds only rules, with or

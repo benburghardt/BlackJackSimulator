@@ -22,8 +22,12 @@ pub enum SimError {
     ChartLoad(#[from] bj_strategy::loader::ChartLoadError),
 
     // [FR-VIZ-012]
-    #[error("chart file {chart} was not found in {}", folders.join(", "))]
+    #[error("{} file {chart} was not found in {}", if chart.ends_with(".json") { "model" } else { "chart" }, folders.join(", "))]
     ChartNotFound { chart: String, folders: Vec<String> },
+
+    // [FR-STRAT-028]
+    #[error("model file {file}: {why}")]
+    Model { file: String, why: String },
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

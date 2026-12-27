@@ -5,14 +5,15 @@ use bj_strategy::{
     book_card, Bettor, CompiledChart, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, IllustriousStrategy, InsuranceSetting, KellyBettor, MartingaleBettor, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
-    SpreadBettor, Strategy, WithInsurance,
+    SpreadBettor, Strategy, TrainedStrategy, WithInsurance,
 };
 
 use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
+use crate::model_file::{is_model_path, load_model};
 
-/// The built-in strategies with the options each reads. A `.toml` chart path is
-/// a strategy too, and reads none. [FR-RUN-002]
+/// The built-in strategies with the options each reads. The path of a `.toml` chart
+/// or a `.json` trained model is a strategy too, and reads none. [FR-RUN-002]
 pub const STRATEGIES: &[(&str, &[&str])] = &[
     ("book_card", &[]),
     ("basic_computed", &[]),
@@ -252,12 +253,17 @@ pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>
     Ok(out)
 }
 
-/// Replace each relative chart path, `base` strategies included, by the full path
+/// Whether a strategy name is the path of a file.
+fn is_file_path(strategy: &str) -> bool {
+    strategy.ends_with(".toml") || is_model_path(strategy)
+}
+
+/// Replace each relative chart or model path, `base` strategies included, by the full path
 /// of the first of `folders` that has the file. For a program that is not run
 /// from the folder `bjsim run` was. [FR-VIZ-012]
 pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<(), SimError> {
     let locate = |chart: &mut String| {
-        if !chart.ends_with(".toml") || Path::new(chart).is_absolute() {
+        if !is_file_path(chart) || Path::new(chart).is_absolute() {
             return Ok(());
         }
         match folders.iter().map(|f| f.join(&*chart)).find(|p| p.is_file()) {
@@ -303,19 +309,20 @@ pub(crate) fn unranked_reason(
     let is_sound = match base.as_str() {
         "book_card" | "basic_computed" | "illustrious_18" | "perfect_counter" => true,
         path if path.ends_with(".toml") => strategy.chart().is_some_and(|c| c.hits_and_stands_like(basic)),
+        path if is_model_path(path) => strategy.model().is_some_and(|m| m.hits_and_stands_like(basic)),
         _ => false,
     };
     Ok((!is_sound).then(|| format!("base {base} does not play on like basic strategy")))
 }
 
-/// The chart file a seat plays from, through any `noisy` or `explore` around it.
+/// The chart or model file a seat plays from, through any `noisy` or `explore` around it.
 /// [FR-VIZ-012]
 pub fn chart_file(seat: &SeatConfig) -> Result<Option<String>, SimError> {
     let mut seat = seat.clone();
     while matches!(seat.strategy.as_str(), "noisy" | "explore") {
         seat = base_seat(&seat)?;
     }
-    Ok(seat.strategy.ends_with(".toml").then_some(seat.strategy))
+    Ok(is_file_path(&seat.strategy).then_some(seat.strategy))
 }
 
 /// A whole-shoe oracle plans rounds ahead, so every seat's answers must be
@@ -373,7 +380,7 @@ pub fn resolve_strategy(
 
 /// The options a strategy reads, or `None` for an unknown strategy.
 fn strategy_options(strategy: &str) -> Option<&'static [&'static str]> {
-    if strategy.ends_with(".toml") {
+    if is_file_path(strategy) {
         return Some(&[]);
     }
     STRATEGIES.iter().find(|(name, _)| *name == strategy).map(|(_, options)| *options)
@@ -382,7 +389,7 @@ fn strategy_options(strategy: &str) -> Option<&'static [&'static str]> {
 fn unknown_strategy(name: &str) -> SimError {
     let known: Vec<String> = STRATEGIES.iter().map(|(name, _)| format!("{name:?}")).collect();
     SimError::Strategy(format!(
-        "unknown strategy: {name:?}, expected {} or the path of a .toml chart file",
+        "unknown strategy: {name:?}, expected {} or the path of a .toml chart file or a .json trained model",
         known.join(", ")
     ))
 }
@@ -507,11 +514,24 @@ fn resolve_unwrapped(
                 let path = Path::new(other);
                 let chart = load_chart_file(path)?;
                 Ok(Box::new(ChartStrategy::new(chart, das)))
+            } else if is_model_path(other) {
+                Ok(Box::new(trained(other, rules)?))
             } else {
                 Err(unknown_strategy(other))
             }
         }
     }
+}
+
+/// A trained model as a player at a table with these rules. [FR-STRAT-029]
+fn trained(file: &str, rules: &Rules) -> Result<TrainedStrategy, SimError> {
+    let fail = |why: String| SimError::Model { file: file.into(), why };
+    let model = load_model(file)?;
+    if STRATEGIES.iter().any(|(name, _)| *name == model.name) {
+        return Err(fail(format!("its name, {:?}, is that of a built-in strategy", model.name)));
+    }
+    model.check_rules(rules).map_err(|e| fail(e.to_string()))?;
+    TrainedStrategy::new(model, rules, computed_chart(rules)).map_err(|e| fail(e.to_string()))
 }
 
 /// A seat's `insurance`: `"never"`, `"always"` or `{ p = 0.x }`. [FR-STRAT-017]

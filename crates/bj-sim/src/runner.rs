@@ -10,6 +10,7 @@ use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::excel_aggregator::ExcelAccumulator;
+use crate::manifest::ManifestModel;
 use crate::reference::{FirstPlays, ReferenceCharts};
 use crate::resolve::{resolve_seats, resolve_strategy};
 use crate::rows::{HandRow, DecisionRow};
@@ -22,6 +23,8 @@ pub struct ExperimentResult {
     /// ruined seat plays fewer still. [FR-BET-006]
     pub total_rounds: u64,
     pub strategy_ids: Vec<String>,
+    /// The trained model each seat plays, if any. [FR-STRAT-030]
+    pub models: Vec<Option<ManifestModel>>,
     /// What each seat's results are compared with, present with `excel_accumulators`. [FR-IO-012]
     pub first_plays: Option<Vec<FirstPlays>>,
     /// Output directory, if output was written.
@@ -85,6 +88,7 @@ pub fn run_experiment(
     // Box<dyn Strategy> is Send+Clone but not Sync.
     let strategies = resolve_seats(config)?;
     let strategy_ids = strategies.iter().map(|s| s.id().to_string()).collect();
+    let models = strategies.iter().map(|s| s.model().map(ManifestModel::from)).collect();
     Betting::from_config(config)?;
 
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
@@ -249,6 +253,7 @@ pub fn run_experiment(
         seat_accumulators: merged.seat_accumulators,
         total_rounds: merged.rounds,
         strategy_ids,
+        models,
         first_plays,
         output_dir: None, // Set by caller
         excel_accumulators: merged.excel_accumulators,

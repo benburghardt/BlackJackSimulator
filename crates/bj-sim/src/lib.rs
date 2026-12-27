@@ -1,5 +1,6 @@
 pub mod error;
 pub mod config;
+pub mod model_file;
 pub mod resolve;
 pub mod seed;
 pub mod aggregator;
