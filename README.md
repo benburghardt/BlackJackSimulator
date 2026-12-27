@@ -88,6 +88,16 @@ cargo run --release --bin bjsim -- run experiments/mistake_curve.toml --rounds 1
 ls my_sweep/              # point-000/ … point-005/, sweep.json, summary.xlsx
 ```
 
+### Bets and bankrolls
+
+`experiments/betting/` compares flat bets with a count spread, half Kelly and
+Martingale, and reports return per initial bet, N0, SCORE and risk of ruin. The
+settings are in [bet.md](docs/spec/bet.md).
+
+```bash
+cargo run --release --bin bjsim -- run experiments/betting/spread_illustrious_18.toml --rounds 20000000
+```
+
 ### Python
 
 ```bash
@@ -165,7 +175,8 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 
 ## Not built yet
 
-- Bettors other than flat, and the risk results of bankroll sessions: the rest of M13 ([bet.md](docs/spec/bet.md))
+- Bets chosen by the oracle, the last of M13 ([bet.md](docs/spec/bet.md))
+- The workbook's betting sheets and the table columns for them (M14)
 
 ## Non-goals
 

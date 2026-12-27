@@ -1,0 +1,36 @@
+# Half Kelly from 1,000 units against flat bets and the count spread. [FR-BET-004]
+# With 200 units half Kelly would stay at the minimum bet until a true count of
+# about +7.
+
+[experiment]
+name = "half_kelly"
+rounds = 1_000_000_000
+seed = 20261228
+threads = 0
+chunk_rounds = 500_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[bankroll]
+units = 1000
+session_rounds = 500
+
+[[seats]]
+strategy = "illustrious_18"
+bettor = "flat"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"rules.penetration" = [0.75, 0.85]
+"seats[0].params.bettor" = ["flat", "spread", "kelly"]

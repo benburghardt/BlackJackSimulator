@@ -96,7 +96,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 used, start/end time (ISO 8601), wall_clock_secs, throughput
 (seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
 ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
-with the mean and 95% CI of a shoe's net, `FR-STRAT-025`), software version.
+with the mean and 95% CI of a shoe's net, `FR-STRAT-025`, and the betting
+results of `FR-BET-009`), software version.
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 
@@ -117,7 +118,8 @@ point's stored config, so `replay` sees them.
 **Status:** active
 
 A `[sweep]` table maps keys to non-empty arrays of values. Each key is
-`rules.<field>` or `seats[<i>].params.<name>`; anything else (including
+`rules.<field>`, `betting.<field>`, `bankroll.<field>` or
+`seats[<i>].params.<name>`; anything else (including
 `rules.seats`, an out-of-range seat, or an unknown rules field) is rejected
 before any simulation. The run covers the full cartesian product. Keys are
 enumerated in lexicographic order with the last key varying fastest, and a
@@ -209,7 +211,9 @@ episodes always terminate.
 
 `experiments/` holds the seven first experiments of SPEC §14. Value of
 information (§14.5) is four files in `experiments/value_of_information/`,
-because seat strategies are not sweepable.
+because seat strategies are not sweepable. `experiments/betting/` compares the
+bettors of `bet.md`: three files for the count spread, one per playing strategy,
+one for half Kelly and one for Martingale.
 
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.

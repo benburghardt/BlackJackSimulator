@@ -14,6 +14,7 @@ never runs out of money.
 [betting]                # table limits, in units
 min_bet = 1
 max_bet = 12
+dollars_per_unit = 25    # optional, display only
 
 [bankroll]               # present: bankroll sessions; absent: unlimited funds
 units = 200
@@ -23,6 +24,16 @@ session_rounds = 500
 strategy = "book_card"
 bettor = { type = "flat", units = 5 }    # or just "flat"
 ```
+
+The other bettors, with every setting at its default:
+
+```toml
+bettor = { type = "spread", units = 1, steps = [[2, 2], [3, 4], [4, 8], [5, 12]] }   # [true count, units]
+bettor = { type = "kelly", fraction = 0.5, base_edge = -0.005, edge_per_count = 0.005 }
+bettor = { type = "martingale", units = 1 }
+```
+
+`units` is the bet to start from: the table minimum unless set.
 
 ## Vocabulary
 
@@ -68,7 +79,7 @@ is the bettor of a seat that names none.
 
 ### FR-BET-003 — Spread bettor sizes its bet by the count
 
-**Status:** draft
+**Status:** active
 **Behavior:** The bet follows a configurable spread over the Hi-Lo true count.
 The default:
 
@@ -79,12 +90,14 @@ The default:
 **Constraints:**
 - Hi-Lo is the only counting system.
 - A step applies once the true count reaches it: 1.9 still bets 1 unit.
+- A step above the table maximum bets the maximum, so one spread can be tried
+  at several tables.
 
 ---
 
 ### FR-BET-004 — Kelly bettor bets a fraction of the Kelly-optimal amount
 
-**Status:** draft
+**Status:** active
 **Behavior:** The bet is a configurable fraction, one half by default, of the
 Kelly bet for the current bankroll, with the edge estimated from the true
 count.
@@ -104,7 +117,7 @@ experiment uses 1,000 units.
 
 ### FR-BET-005 — Martingale bettor doubles its bet after a loss
 
-**Status:** draft
+**Status:** active
 **Behavior:** The bet doubles after a lost round, repeats after a push and
 returns to its base after a win. Once doubling would pass the table maximum,
 it bets the maximum until a win: 1, 2, 4, 8, 12, 12 at the default limits.
@@ -192,7 +205,7 @@ the output stay in units per round or per hand.
 
 ### FR-BET-009 — Results report risk of ruin, drawdown and return per initial bet
 
-**Status:** draft
+**Status:** active
 **Behavior:** Per seat, a run reports its risk of ruin, drawdown, return per
 initial bet, N0 and SCORE.
 
@@ -212,6 +225,18 @@ Definitions:
   average of per-session returns, which early ruins would bias.
 - N0 and SCORE are left blank when the mean net is not positive.
 - Without a bankroll, risk of ruin and drawdown are not reported.
+- They appear in the manifest, the `bjsim run` summary and the Python
+  `summary`. With a bankroll the interval of the mean net uses sessions as its
+  sample too.
+
+**Acceptance:**
+- For a player whose round can end in only four ways, simulated risk of ruin
+  equals the exact answer within its error, flat and with doubling bets.
+- Over a thousand or more small experiments, each interval holds the true
+  value about 95% of the time.
+
+**Notes:** Risk of ruin is per session. It says nothing about playing the same
+bankroll for longer.
 
 **Interfaces:** the workbook sheets are `FR-IO-021`
 
@@ -219,9 +244,15 @@ Definitions:
 
 ### FR-BET-010 — Money can be shown in dollars per unit
 
-**Status:** draft
+**Status:** active
 **Behavior:** An optional dollar value per unit makes displayed amounts appear
 in dollars as well. It changes no simulated result.
+
+The value is `dollars_per_unit` in `[betting]`. The `bjsim run` summary shows
+dollars beside units, the Python `summary` gets `*_dollars` columns, and the
+manifest records the value but keeps its amounts in units.
+
+**Acceptance:** The same run with and without it gives the same seat results.
 
 ---
 

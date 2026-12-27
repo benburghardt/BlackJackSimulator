@@ -60,7 +60,8 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  DealerMimic, Random, Noisy, Explore         │
 │  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
-│  Bettor trait ─► FlatBettor                  │
+│  Bettor trait ─► Flat, Spread, Kelly,        │
+│                  Martingale                  │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -111,7 +112,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 | `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
-| `bettor` | `Bettor` trait, `BetView`, `BetLimits`, `FlatBettor` | nothing | know how hands are played or cards still to come |
+| `bettor` | `Bettor` trait, `BetView`, `BetLimits`, the flat, spread, Kelly and Martingale bettors | nothing | know how hands are played or cards still to come |
 | `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
 | `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
@@ -123,7 +124,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `error` | know about strategies or the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
 | `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
-| `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI | nothing | know about game types |
+| `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
 | `betting` | `Betting`: every seat's bettor, bankroll and session at one table | `bj-core::Table`, `bj-strategy::bettor`, `config`, `resolve`, `aggregator` | play hands |
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `betting`, `seed`, `aggregator`, `collector` | know about rayon or config |
@@ -209,7 +210,12 @@ of the session, which keeps the number of sessions per chunk fixed
 the finest amount a 6:5 payout on whole units gives. Otherwise float error
 could ruin a seat with exactly the minimum bet left.
 
-Requirements: `FR-BET-001`, `FR-BET-006`, `FR-BET-007`, `NFR-BET-001`
+**Non-obvious:** With a bankroll the session, not the round, is the sample
+behind every confidence interval, because one session's rounds share their
+money. Return per initial bet is a ratio of totals, with a delta-method
+interval; risk of ruin is a share, with a Wilson interval.
+
+Requirements: `FR-BET-001`..`FR-BET-009`, `NFR-BET-001`
 
 ### Split flow
 
