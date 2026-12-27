@@ -28,11 +28,11 @@ assumes no knowledge of Rust or of blackjack statistics.
 ```bash
 git clone https://github.com/benburghardt/BlackJackSimulator.git
 cd BlackJackSimulator
-cargo run --release --bin bjsim -- run experiments/example.toml --rounds 200000 --out runs/first
+cargo run --release --bin bjsim -- run experiments/example.toml --rounds 200000 --out runs/quickstart
 ```
 
 This prints each seat's result with its confidence interval and writes
-`runs/first/summary.xlsx` and the raw tables. Next steps are in the guide:
+`runs/quickstart/summary.xlsx` and the raw tables. Next steps are in the guide:
 
 | To | See |
 |---|---|

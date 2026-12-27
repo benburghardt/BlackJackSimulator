@@ -70,6 +70,10 @@ rounds is over or the money is gone.
 **Drawdown.** The largest fall of a bankroll from an earlier high point within a
 session.
 
+**Standard deviation.** How far single results typically lie from their average.
+A round of blackjack has one of a little over one unit for each unit bet: far
+more than the player's edge, which is why it takes so many rounds to see it.
+
 **N0.** How many rounds it takes until the expected win is as large as one
 standard deviation of luck. Smaller is better. Only a winning player has one.
 
@@ -101,7 +105,9 @@ This is the system bjsim is developed on.
    cargo install --path crates/bj-cli --locked
    ```
 
-   That puts the `bjsim` command on your path. Repeat the last line after
+   Commands in this guide work the same in PowerShell and in a Unix shell.
+
+   The last line puts the `bjsim` command on your path. Repeat the last line after
    updating the code.
 3. Check it:
 
@@ -184,21 +190,25 @@ copying the dealer really is worse. With 200,000 rounds you cannot say much more
 precisely than that; use more rounds for small differences.
 
 The same results, and more, are now in `runs/first`. Open
-`runs/first/summary.xlsx` in Excel or LibreOffice.
+`runs/first/summary.xlsx` in Excel or LibreOffice. To run it again, name another
+folder: one that holds a run is never written over.
 
 The options of `bjsim run` replace what the file says, for this run only:
 
 | Option | Meaning |
 |---|---|
-| `--rounds N` | Rounds to play, for each point of a sweep |
+| `--rounds N` | Rounds to play, for each point of a [sweep](#9-sweeps-one-experiment-many-settings) |
 | `--seed S` | The seed |
 | `--threads T` | Processor threads; 0 uses all cores. It never changes the results |
-| `--out DIR` | The output folder. It must not hold a run already |
+| `--out DIR` | The output folder. It must not hold a run already. What is written there is up to the file's [`[output]`](#output) section; without one, nothing is |
 | `--events N` | Also write what happened in the first N rounds to `events.jsonl`, for the visualizer |
 
-The summary goes to the error stream and the full results, as JSON, to the
-normal one. `bjsim run ... > results.json` therefore keeps the JSON and still
-shows the summary.
+The command also prints the full results as JSON. For a program of your own,
+read them from `manifest.json` in the output folder, which has the same content
+(`sweep.json` for a sweep). In a Unix shell `bjsim run ... > results.json` works
+too, and still shows the summary. In PowerShell such a file gets an encoding, or
+a mark at its start, that many programs cannot read, Python's `json.load`
+included.
 
 ## 4. Which experiment answers my question?
 
@@ -294,7 +304,7 @@ and at least one seat. A misspelled key is an error, never ignored.
 | `seats` | the number of `[[seats]]` | 1 to 7 | Best left out. If given, it must match |
 | `hole_card` | `"us_peek"` | `"enhc"` | US: the dealer takes a hole card and checks for blackjack before you play. ENHC (European): the dealer's second card comes after you have played |
 | `enhc_lose` | `"all"` | `"original_bet_only"` | With `enhc`: whether a dealer blackjack also takes the bets added by doubling and splitting |
-| `insurance_offered` | true | false | Insurance when the dealer shows an ace |
+| `insurance_offered` | true | false | Insurance when the dealer shows an ace. Never offered with `hole_card = "enhc"` |
 | `even_money_offered` | false | true | Offer a player with a blackjack a sure win of one bet against an ace, instead of insurance |
 | `surrender` | `"none"` | `"late"`, `"early_all"`, `"early_except_ace"` | Giving up half the bet on the first two cards. Late: after the dealer has checked for blackjack. Early: before, against any up-card or any but an ace |
 | `double_on` | `"any_two"` | `"nine_to_eleven"`, `"ten_eleven"` | Which hands may double. The last two count hard totals only |
@@ -376,8 +386,11 @@ See [chapter 9](#9-sweeps-one-experiment-many-settings).
 | `oracle_hole` | Sees the dealer's hole card. No honest player can play this |
 | `oracle_shoe` | Knows the order of all cards to come. The limit of what is possible. Slow |
 
-Without a seat's `insurance` setting, only `random`, `illustrious_18`,
-`perfect_counter` and the oracles ever take insurance.
+Without a seat's `insurance` setting, `random`, `illustrious_18`,
+`perfect_counter` and the oracles may take insurance. `explore` answers as its
+base does. `noisy` does too, but gives the opposite answer at its `error_rate`,
+so it insures now and then whatever its base. Set `insurance = "never"` to stop
+that. The other strategies and charts never insure.
 
 ### Their options
 
@@ -395,6 +408,14 @@ Without a seat's `insurance` setting, only `random`, `illustrious_18`,
 | `oracle_shoe` | `objective` | `"round"` | `"round"`: win the most this round. `"shoe"`: win the most until the reshuffle, even if a round costs something |
 | | `round_cost` | 0 | With `"shoe"`: count each round played as costing this much, to favor the average per round |
 | | `choose_bets` | false | With `"shoe"`: pick the bets too, within the table limits. Not together with `bettor` |
+
+To measure which first play is best, give `explore` a base that plays well, such
+as `basic_computed`, and leave `scope` alone, as
+`experiments/empirical_basic.toml` does. A first play is worth only what the plays
+after it make of it: before a player who goes on at random, standing on 13
+against a seven looks better than hitting, which is wrong. A poor base or
+`scope = "all"` is for showing a model every kind of situation
+([a training set](#a-training-set)).
 
 A noisy player that follows a dealer mimic, and an explorer that never stops:
 
@@ -421,7 +442,9 @@ excel_summary = true
 ```
 
 Limits of `oracle_shoe`: only one may sit at a table. With `objective = "shoe"`
-the other seats must play predictably, so no `random`, `noisy` or `explore`.
+the other seats must play predictably, so no `random`, `noisy` or `explore`, and
+no `insurance = { p = ... }`. `round_cost` and `choose_bets` are errors without
+`objective = "shoe"`.
 With a bankroll as well, it must be alone, with flat bets or `choose_bets`, and
 without `round_cost`.
 
@@ -601,11 +624,16 @@ strategy = "basic_computed"
 bettor = { type = "martingale", units = 1 }
 ```
 
-- `units` is the bet to start from: the table minimum if left out.
+- `units` is the bet to start from: the table minimum if left out. Bets are
+  always whole units.
 - `steps` are pairs of true count and bet. A step applies from exactly that
-  count on, and bets may not fall as the count rises.
+  count on, and bets may not fall as the count rises. `units` does not scale the
+  steps, so `units = 5` alone is an error: the first default step would lower the
+  bet to 2. Give your own `steps` with it.
 - `kelly` takes the edge to be `base_edge` plus `edge_per_count` for each true
-  count, and bets `fraction` of the full Kelly bet. With 200 units half Kelly
+  count, and bets `fraction` of the full Kelly bet, rounded down. The values above
+  are the defaults. `fraction` must be above 0 and `edge_per_count` not negative.
+  With 200 units half Kelly
   hardly ever leaves the minimum bet; use about 1,000.
 
 The formulas and definitions are in [bet.md](spec/bet.md).
@@ -654,6 +682,9 @@ The output folder gets a folder for each point, `point-000` and so on, a
 row for each point and seat. The other sheets belong to single runs: for that
 detail, run the setting you want as an experiment of its own.
 
+`Significant` in that sheet says whether a point's own return differs from zero.
+It says nothing about differences between points.
+
 Each point plays its own cards. [Chapter 14](#compare-two-strategies) shows how
 sure you can be of the difference between two separate results. With many
 points, expect some differences by luck: of 100 comparisons with no real
@@ -662,7 +693,8 @@ difference, about 5 look significant.
 ## 10. Check, time and replay
 
 **Check** an experiment without playing. This finds every error a run would stop
-at, and warns about charts that do not fit the rules:
+at, except an output folder that is already in use, and warns about charts that
+do not fit the rules:
 
 ```bash
 bjsim validate experiments/rule_sensitivity.toml
@@ -736,8 +768,8 @@ sure as the interval is narrow. With flat bets the 95% interval is roughly
 | Columns | Meaning |
 |---|---|
 | Rounds, Hands, Wagered | A split makes more than one hand per round. Wagered includes doubles and splits |
-| Mean Net, 95% CI Lower/Upper | Average units won per round, and its interval |
-| Return/Initial Bet, Return/Unit Wagered | Per unit of starting bets, and per unit of all money bet |
+| Mean Net, 95% CI Lower/Upper | Average units won per round, and its interval. The interval is not that of the returns beside it |
+| Return/Initial Bet, Return/Unit Wagered | Per unit of starting bets, and per unit of all money bet. The interval of the first is in the Betting sheet |
 | Std Dev | How much one round typically varies |
 | Win Rate to Dealer BJ Loss Rate | How hands ended, as shares of all hands. They add up to 100%, so Loss Rate leaves out busts and losses to a dealer blackjack, which have columns of their own |
 | Double Freq, Split Freq | Shares of hands |
@@ -747,9 +779,28 @@ sure as the interval is narrow. With flat bets the 95% interval is roughly
 
 **Betting** has a row per seat: return per initial bet, N0, SCORE, and with a
 bankroll the number and mean length of sessions, risk of ruin and mean drawdown,
-each with its interval. Empty cells mean that a value does not apply. N0 and
-SCORE stay empty for a seat that lost. With `dollars_per_unit` there are dollar
-columns.
+each with its interval. With `dollars_per_unit` there are dollar columns. Empty
+cells have these meanings:
+
+- N0 and SCORE are both empty: the seat lost.
+- N0 has a value but no upper end (`none` in the printed summary), and SCORE
+  starts at 0: the seat won in this run, but the run has not shown that it wins
+  at all. Do not rely on either number yet.
+- The session columns are empty: there was no bankroll.
+
+For example, `my_bankroll.toml` in [chapter 8](#8-bets-and-bankrolls) gave this
+row:
+
+| Return/Initial Bet | its interval | N0 | its interval | SCORE | Risk of Ruin | its interval | Mean Drawdown |
+|---|---|---|---|---|---|---|---|
+| 0.0076 | 0.0040 to 0.0113 | 60,465 | 27,615 to 223,379 | 16.5 | 0.50% | 0.27% to 0.92% | 69.6 |
+
+The player won 0.76% of what was bet. The interval leaves out 0, so this player
+really has an edge, but it may be anything from 0.4% to 1.1%. It takes about
+60,000 rounds until the expected win is as large as one standard deviation of
+luck, and perhaps four times that. In one session of 500 rounds with 200 units,
+about one in 200 players went broke, and the money typically fell by 70 units
+from its high point on the way.
 
 **Compare** has a row for each pair of seats: the difference in return per
 initial bet, A minus B, its interval, and whether it is significant, meaning
@@ -759,10 +810,10 @@ intervals. With one seat the sheet is empty.
 
 **EV_seat0_book_card** and so on, one per seat: the average result per initial
 bet for each starting hand (rows) and up-card (columns), red for losses and
-green for wins. `H16` is hard 16, `S18` soft 18, `P8` a pair of eights, `BJ` a
+green for wins. `Overall` takes a row's up-cards together. `H16` is hard 16, `S18` soft 18, `P8` a pair of eights, `BJ` a
 blackjack. It shows how good a *situation* is, not which play is best. The
 second grid, to the right, has the number of rounds behind each cell (`N 2` …).
-With few rounds a cell says little: its error is about 2.3 ÷ √N units.
+With few rounds a cell says little: its 95% interval is about ±2.3 ÷ √N units.
 
 **ActionEV_s0_…** appears for `explore` seats only: for each starting hand and
 up-card, the average result of each first play (`Hit EV` …), its 95% interval
@@ -771,7 +822,9 @@ up-card, the average result of each first play (`Hit EV` …), its 95% interval
 
 - `Best Action`: the play with the highest EV. A question mark after it means
   that the run cannot tell yet.
-- `Best Is Clear`: `Yes`, or why not. `intervals overlap` means that another play
+- `Best Is Clear`: `Yes`, or why not. `Not ranked` means that the seat goes on too
+  badly after its first play for that play's result to say anything about good
+  play ([chapter 6](#their-options)). The other columns are then empty. `intervals overlap` means that another play
   may be as good, and `few samples` that a legal play was made fewer than 100
   times. Play more rounds to settle it. Some plays are so close that even many
   millions do not.
@@ -786,17 +839,20 @@ whatever was played next.
 
 These are results of the plays the seat actually made, each followed by its base
 strategy. They can be compared within a row because an `explore` seat picks its
-first play at random. Splitting the results of any other seat by its plays, for
+first play at random. The highest EV is still only the best play for someone who
+goes on like the base, so do not read one off a row that is not ranked. Splitting the results of any other seat by its plays, for
 example from `hands`, compares hands that were chosen for a reason. With
 hundreds of rows, a rare `No` between two close plays can be luck.
 
-**Count_buckets** has the average result, its interval (±), the number of rounds
+**Count_buckets** has the average result per initial bet, its interval (±), the number of rounds
 and the mean bet by the true count at the start of the round, rounded to the
 nearest whole number. The first and last rows, −10 and +10, include everything
 beyond.
 
 **Sweep** has a row for each sweep point and seat: the swept values, then the
-results. A single run has just its own.
+results. Its `95% CI` columns are for the return per initial bet, unlike those of
+Overview. `Significant` means that the return differs from zero, not that it
+differs from the other points'. A single run has just its own row.
 
 **Config** holds the manifest and the experiment file as text.
 
@@ -807,7 +863,9 @@ results. A single run has just its own.
 - Ruin needs many sessions to measure. If none of 2,000 was ruined, the true
   risk may still be up to about 0.2%, as the interval says.
 - A plan that wins more per round can still go broke more often. SCORE weighs
-  the two.
+  the win against the swings, whatever money you have. It says nothing about how
+  likely *you* are to go broke: that is the risk of ruin, for your bankroll and
+  session.
 
 ## 13. The hands and decisions tables
 
@@ -892,11 +950,13 @@ an example to a file and run that.
 import bjsim
 
 res = bjsim.run("experiments/mistake_curve.toml", rounds=200_000, out="runs/py_mistakes")
-print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet", "ci_95_lower", "ci_95_upper"]])
+print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet",
+                   "return_per_initial_bet_ci_95_lower", "return_per_initial_bet_ci_95_upper"]].T)
 ```
 
 `bjsim.run(path, rounds=, seed=, threads=, out=)` takes the same replacements as
-the command. For events, set `events_jsonl_rounds` in the file. It returns a
+the command. As there, `out` must be a new or empty folder, so change the name, or
+delete the folder, before you run an example again. For events, set `events_jsonl_rounds` in the file. It returns a
 result with:
 
 | Attribute | Meaning |
@@ -908,6 +968,17 @@ result with:
 | `output_dir`, `summary_path` | The folder and the workbook, or `None` |
 | `hands_files`, `decisions_files` | Every file of a table, for all points |
 | `hands_path`, `decisions_path` | The table's folder; for a sweep, the folder of the whole run. `None` if it was not written |
+
+The columns of `summary`, in units unless their name ends in `_dollars`:
+
+| Column | Meaning |
+|---|---|
+| `config_id`, the swept keys, `seat`, `strategy_id` | Which result it is |
+| `rounds`, `hands`, `shoes`, `sessions` | How much was played |
+| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round. The two plain `ci_95` columns belong to `mean_net` only |
+| `mean_net_per_shoe`, `mean_initial_bet` | As in the workbook |
+| `return_per_initial_bet`, `n0`, `score`, `risk_of_ruin`, `mean_drawdown` | Each with an interval of its own, such as `n0_ci_95_lower` and `n0_ci_95_upper`. Missing as in the [Betting sheet](#the-workbook-sheet-by-sheet) |
+| `mean_net_dollars`, `mean_initial_bet_dollars`, `mean_drawdown_dollars` | Only with `dollars_per_unit` |
 
 There are three more helpers: `bjsim.columns(table, role=None)` lists column
 names, `bjsim.chart_evs(rules)` gives the calculated EV of each play in each
@@ -981,7 +1052,7 @@ import pandas as pd
 import bjsim
 
 run = bjsim.run("my_bankroll.toml", out="runs/ruin")
-print(run.summary[["risk_of_ruin", "risk_of_ruin_ci_95_lower", "risk_of_ruin_ci_95_upper", "mean_drawdown", "score"]])
+print(run.summary[["risk_of_ruin", "risk_of_ruin_ci_95_lower", "risk_of_ruin_ci_95_upper", "mean_drawdown", "score"]].T)
 
 hands = pd.read_parquet(run.hands_path)
 hands["total"] = hands["net"] + hands["insurance_net"].fillna(0)
@@ -1078,10 +1149,12 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
   `decision_kind`, `cards`, `total`, `is_soft`, `is_pair`, `hand_idx`,
   `is_split_hand`, `split_depth`, `dealer_up`, `allowed` (letters) and
   `allowed_mask`, `running_count`, `true_count`, `cards_remaining` and
-  `remaining_by_rank`.
+  `remaining_by_rank`. `cards` is a `bytes` object: `list(obs["cards"])` gives the
+  card values.
 - `step(action)` takes `H`, `S`, `D`, `P`, `R` or a code from 0 to 4. The reward
   is the round's net in units, and 0 until the round is over; `obs` is then
-  `None` and `info` has the cards and results. An action that is not allowed
+  `None`, and `info` has `hands` (for each hand its `cards`, `outcome`, `net` and
+  `bet`), `insurance_net`, `dealer_cards`, `dealer_total` and `dealer_blackjack`. An action that is not allowed
   raises an error.
 - Some rounds end before you are asked, such as on a dealer blackjack.
   `skipped_rounds` and `skipped_net` add them up. Leave them out and your
@@ -1089,7 +1162,8 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
 - The agent never takes insurance or even money here. With an early surrender
   rule, that offer comes first: `R` accepts and anything else declines.
 - `agent_seat` is the agent's seat number. `betting=` and `bankroll=` take the
-  keys of those sections as dicts. The seat's `bettor` makes the bets. Oracles
+  keys of those sections as dicts; `bankroll={}` turns sessions on with the
+  defaults. The seat's `bettor` makes the bets. Oracles
   cannot join.
 
 ### Gymnasium
@@ -1119,10 +1193,17 @@ print(total / rounds)
 ```
 
 - The observation has the feature columns of the `decisions` table, and the
-  actions are its codes 0 to 10. A missing value is −1.
+  actions are its codes 0 to 10. Everything is a number: `decision_kind` is 0 for
+  a play, 1 insurance, 2 even money and 3 an early surrender offer
+  (`bjsim.gym.DECISION_KINDS` has the names). `allowed_mask` is eleven zeros and
+  ones, one for each code. The lists `p_cards` and `remaining_by_rank` have a fixed
+  length, filled up with 0. A missing value is −1 (`bjsim.gym.MISSING`), such as
+  the bankroll when there is none. `bjsim.gym.observation_space()` gives the shape
+  and range of each.
 - `info["action_mask"]` marks the legal actions; others raise `ValueError`.
 - The reward is the round's net per initial bet, at the end of the round. A
-  round is an episode.
+  round is an episode. At its end `info` has what it has in `bjsim.Env`, and `net`
+  in units and `initial_bet`. The last observation is all zeros.
 - `seats`, `betting` and `bankroll` work as for `bjsim.Env`.
 - Bets are made by the seat's `bettor`; the agent cannot choose them.
 
@@ -1237,6 +1318,8 @@ Seats are numbered from 1 here.
 | `ModuleNotFoundError: No module named 'bjsim'` | Use `.venv/Scripts/python`, not the system's Python |
 | `bjsim.gym needs gymnasium`, or pandas asks for `pyarrow` | Install the extras, from the repository's folder: `.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym]"`. Do not install a package called `bjsim` from the internet |
 | N0 and SCORE are empty | They only exist for a player who wins |
+| `note: nothing was written` | `--out` only names the folder. Say what to write in the file's `[output]` section |
+| `Best Is Clear` says `Not ranked` | Use `explore` with `base = "basic_computed"` and without `scope = "all"` |
 | Two runs give the same numbers | They have the same seed. Change it with `--seed` |
 
 ## 19. What it does not do
