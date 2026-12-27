@@ -84,12 +84,8 @@ impl RunReplay {
 
     /// Whether the run's chunk is over. A bankroll makes its length known only
     /// now. An endless table plays on. [FR-BET-006]
-    fn run_chunk_done(&self) -> bool {
-        self.table.has_played(self.config.rounds_in_chunk(self.table.chunk()))
-    }
-
     fn chunk_done(&self) -> bool {
-        !self.endless && self.run_chunk_done()
+        !self.endless && self.table.has_played(self.config.rounds_in_chunk(self.table.chunk()))
     }
 
     fn at_end(&self) -> bool {
@@ -143,7 +139,7 @@ impl Source {
     /// Whether the last round of `chunk`, which is being played, is over.
     fn chunk_done(&self, chunk: u64) -> bool {
         match self {
-            Source::Run(run) => run.run_chunk_done(),
+            Source::Run(run) => run.chunk_done(),
             Source::Log { log, next } => log.events.get(*next).is_none_or(|e| e.chunk != chunk),
         }
     }

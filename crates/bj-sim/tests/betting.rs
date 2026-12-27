@@ -331,6 +331,21 @@ fn viewer_handles_chunks_that_end_early() {
     }
 }
 
+/// A live table deals on past its experiment's rounds, sessions and all, so
+/// every round of a full chunk can be jumped to. [FR-VIZ-006] [FR-BET-006]
+#[test]
+fn live_table_has_no_early_end() {
+    for tables in ["", TIGHT] {
+        let toml = text("rounds = 50\nchunk_rounds = 200", tables, &[BOOK_FLAT_5]);
+        let mut p = Player::open("live.toml", &toml).unwrap();
+        for round in [199, 60, 0] {
+            p.goto(0, round).unwrap();
+            assert_eq!(p.frame().view.round, round);
+        }
+        assert!(p.goto(0, 200).is_err());
+    }
+}
+
 /// The agent's seat bets, runs short, sits out and starts over exactly as the
 /// same player's seat does in a run. [FR-BET-001] [FR-BET-006] [FR-RUN-013]
 #[test]
