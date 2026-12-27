@@ -99,6 +99,43 @@ fn insurance_is_recorded_once_per_seat() {
 }
 
 #[test]
+fn split_results_are_credited_to_the_pair() {
+    // [FR-IO-001] [FR-IO-011] [FR-IO-012]
+    let rounds = 20_000;
+    let (c, excel) = record(rounds, "decks = 6", &["strategy = \"explore\"\nbase = \"book_card\""]);
+    // (class, dealer up) -> (split seat-rounds, their total net)
+    let mut splits: BTreeMap<(usize, usize), (u64, f64)> = BTreeMap::new();
+    let mut resplits = 0;
+    for hands in seat_rounds(&c.hand_rows).values() {
+        if hands.len() == 1 {
+            continue;
+        }
+        resplits += (hands.len() > 2) as u32;
+        let pair = if hands[0].p_card1 == 1 { "PA".into() } else { format!("P{}", hands[0].p_card1) };
+        assert!(hands.iter().all(|h| h.start_class == pair), "{hands:?}");
+        assert!(hands[0].actions.starts_with('P'));
+        let cell = (start_class_index(&pair).unwrap(), dealer_up_col(hands[0].dealer_up));
+        let e = splits.entry(cell).or_default();
+        e.0 += 1;
+        e.1 += hands.iter().map(|h| h.net as f64).sum::<f64>();
+    }
+    assert!(resplits > 0);
+
+    let ea = &excel[0];
+    let mut total = 0;
+    for (class, row) in ea.action_ev.as_ref().unwrap().iter().enumerate() {
+        for (up, cell) in row.iter().enumerate() {
+            let (n, net) = splits.get(&(class, up)).copied().unwrap_or_default();
+            assert_eq!(cell[SPLIT].count, n, "{} column {up}", index_to_class(class));
+            assert!((cell[SPLIT].mean * n as f64 - net).abs() < 1e-6);
+            total += ea.situation_net[class][up].count;
+        }
+    }
+    // One starting situation per seat and round.
+    assert_eq!(total, rounds);
+}
+
+#[test]
 fn true_count_buckets_are_clamped() {
     // [FR-IO-013]
     let (c, excel) = record(20_000, "decks = 1\npenetration = 0.9", &["strategy = \"book_card\""]);

@@ -124,6 +124,9 @@ pub fn outcome_to_u8(outcome: Outcome) -> u8 {
 }
 
 /// Compute the start class string for a hand. e.g. "H16", "S18", "P8", "BJ"
+///
+/// A split hand has the class of the pair it came from, which its first card
+/// identifies: only equal values split, resplits included. [FR-IO-001]
 pub fn compute_start_class(
     card1_value: u8,
     _card2_value: u8,
@@ -136,7 +139,7 @@ pub fn compute_start_class(
     if is_blackjack && !is_split_hand {
         return "BJ".to_string();
     }
-    if is_pair && !is_split_hand {
+    if is_pair || is_split_hand {
         // Use the card value for the pair label
         let v = card1_value;
         if v == 1 {
@@ -188,6 +191,14 @@ mod tests {
     fn start_class_pair() {
         assert_eq!(compute_start_class(8, 8, 16, false, true, false, false), "P8");
         assert_eq!(compute_start_class(1, 1, 12, true, true, false, false), "PA");
+    }
+
+    // [FR-IO-001]
+    #[test]
+    fn start_class_split_hand_keeps_its_pair() {
+        assert_eq!(compute_start_class(8, 10, 18, false, false, false, true), "P8");
+        assert_eq!(compute_start_class(8, 8, 16, false, true, false, true), "P8");
+        assert_eq!(compute_start_class(1, 10, 21, true, false, false, true), "PA");
     }
 
     #[test]

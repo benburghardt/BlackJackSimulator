@@ -73,7 +73,7 @@ pub fn dealer_up_label(col: usize) -> &'static str {
 /// Per-seat accumulator for Excel summary data. [FR-IO-008]
 #[derive(Debug, Clone)]
 pub struct ExcelAccumulator {
-    /// Mean net by (start_class, dealer_up). [FR-IO-011]
+    /// Mean seat-round net by (start_class, dealer_up). [FR-IO-011]
     pub situation_net: Box<[[WelfordAccumulator; NUM_DEALER_UP]; NUM_CLASSES]>,
 
     /// Return by integer true-count bucket. [FR-IO-013]

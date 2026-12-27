@@ -28,6 +28,10 @@ actions, outcome, net, and count state at round start.
 **Constraints:**
 - `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
   only, so `net + insurance_net` summed over a seat's rows is its round net.
+- `start_class` is the seat's starting situation: every hand made by a split,
+  or by a resplit, has the class of the pair it came from (`P8`), while
+  `p_card1` and `p_card2` are its own cards. The result of splitting is the
+  sum of `net` over the seat's rows for the round.
 - `actions`, `first_action` and `book_first_action` cover play decisions only,
   never insurance or even-money answers.
 
@@ -147,7 +151,9 @@ CI contains zero.
 **Status:** active
 
 Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
-conditional formatting centered on 0.
+conditional formatting centered on 0. Each seat-round is one sample, in the
+cell of the seat's two dealt cards; a split counts there with the total net of
+all its hands. Insurance is left out.
 
 **Acceptance:** Grid layout matches chart card; formatting visible in Excel.
 
@@ -156,6 +162,10 @@ conditional formatting centered on 0.
 **Status:** active
 
 Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
+Samples are those of `FR-IO-011`, by the seat's first play decision, so split
+EVs appear in the pair rows, per initial bet like every other action's.
+
+**Depends on:** `FR-IO-011`
 
 **Acceptance:** Only present when an explore seat exists; EV values are per-action.
 

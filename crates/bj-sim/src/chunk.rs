@@ -323,6 +323,12 @@ pub fn run_chunk(
                                 }
 
                                 // Situation accumulation (start_class × dealer_up). [FR-IO-011]
+                                // One sample per seat and round, on the original hand: a
+                                // split's result is the total of the hands it made.
+                                if h > 0 {
+                                    continue;
+                                }
+                                let situation_net: f64 = seat_result.hands.iter().map(|h| h.net).sum();
                                 let p_cards: Vec<u8> = hand_result.cards.iter().map(|c| c.value()).collect();
                                 let p_card1 = p_cards.first().copied().unwrap_or(0);
                                 let p_card2 = if p_cards.len() >= 2 { p_cards[1] } else { 0 };
@@ -350,7 +356,7 @@ pub fn run_chunk(
 
                                 if let Some(class_idx) = start_class_index(&start_class) {
                                     ea[seat_idx].situation_net[class_idx][d_col]
-                                        .push(hand_result.net);
+                                        .push(situation_net);
 
                                     // Action_EV for explore seats. [FR-IO-012]
                                     if let Some(ref mut aev) = ea[seat_idx].action_ev {
@@ -362,7 +368,7 @@ pub fn run_chunk(
                                         {
                                             if (fa as usize) < crate::excel_aggregator::NUM_ACTIONS {
                                                 aev[class_idx][d_col][fa as usize]
-                                                    .push(hand_result.net);
+                                                    .push(situation_net);
                                             }
                                         }
                                     }
