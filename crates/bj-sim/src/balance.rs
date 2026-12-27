@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::live::TableView;
+use crate::live::{SessionView, TableView};
 
 /// Every seat's balance after each round played, for one chunk.
 #[derive(Debug, Clone, Default)]
@@ -19,6 +19,8 @@ pub(crate) struct BalanceHistory {
 /// One unbroken stretch of the line: a session, or a whole chunk without them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BalanceStretch {
+    /// The session, numbered as in `SessionView`; `None` with unlimited funds.
+    pub session: Option<u64>,
     /// Rounds of the chunk played by then, and the balance.
     pub points: Vec<(u64, f64)>,
     /// The seat was ruined at the last point.
@@ -65,17 +67,26 @@ impl BalanceHistory {
 
     /// The line of one seat, over the chunk so far or its latest session. A
     /// long one is thinned to a few points for each of `width` columns, which
-    /// keep the highest and the lowest.
-    pub(crate) fn chart(&self, seat: usize, latest_session: bool, width: u32) -> BalanceChart {
+    /// keep the highest and the lowest. `now` is the session on the table, which
+    /// may not have finished a round yet.
+    pub(crate) fn chart(
+        &self,
+        seat: usize,
+        latest_session: bool,
+        width: u32,
+        now: Option<&SessionView>,
+    ) -> BalanceChart {
         let to = self.rounds();
         let mut starts = self.sessions.clone();
+        if let Some(s) = now.filter(|s| s.number >= starts.len() as u64) {
+            starts.push((to, s.bankroll, s.min_bet));
+        }
         let bankroll = starts.last().map(|&(_, b, _)| b);
         if starts.is_empty() {
             starts.push((0, 0.0, f64::NEG_INFINITY));
         }
-        if latest_session {
-            starts.drain(..starts.len() - 1);
-        }
+        let first = if latest_session { starts.len() - 1 } else { 0 };
+        starts.drain(..first);
         let from = starts[0].0;
         let per_column = ((to - from) / width.max(1) as u64).max(1);
         let stretches = starts.iter().enumerate().map(|(i, &(start, balance, min_bet))| {
@@ -86,7 +97,7 @@ impl BalanceHistory {
                 self.after[round as usize * self.seats + seat].map(|after| (round + 1, after))
             }));
             let ruined = points.last().is_some_and(|p| p.1 < min_bet);
-            BalanceStretch { points: thin(points, from, per_column), ruined }
+            BalanceStretch { session: bankroll.map(|_| (first + i) as u64), points: thin(points, from, per_column), ruined }
         });
         BalanceChart { bankroll, from, to, stretches: stretches.collect() }
     }
@@ -125,18 +136,22 @@ mod tests {
         // out, and still playing.
         let after = [Some(3.0), Some(0.5), None, Some(2.0), Some(0.0), Some(5.0)];
         let h = history(&after, &[(0, 4.0, 1.0), (3, 4.0, 1.0), (5, 4.0, 1.0)]);
-        let c = h.chart(0, false, 500);
+        let c = h.chart(0, false, 500, None);
         assert_eq!((c.bankroll, c.from, c.to), (Some(4.0), 0, 6));
-        let stretch = |points: &[(u64, f64)], ruined| BalanceStretch { points: points.to_vec(), ruined };
+        let stretch = |session, points: &[(u64, f64)], ruined| BalanceStretch {
+            session: Some(session),
+            points: points.to_vec(),
+            ruined,
+        };
         assert_eq!(
             c.stretches,
             [
-                stretch(&[(0, 4.0), (1, 3.0), (2, 0.5)], true),
-                stretch(&[(3, 4.0), (4, 2.0), (5, 0.0)], true),
-                stretch(&[(5, 4.0), (6, 5.0)], false),
+                stretch(0, &[(0, 4.0), (1, 3.0), (2, 0.5)], true),
+                stretch(1, &[(3, 4.0), (4, 2.0), (5, 0.0)], true),
+                stretch(2, &[(5, 4.0), (6, 5.0)], false),
             ]
         );
-        let latest = h.chart(0, true, 500);
+        let latest = h.chart(0, true, 500, None);
         assert_eq!((latest.from, latest.to), (5, 6));
         assert_eq!(latest.stretches, c.stretches[2..]);
     }
@@ -144,11 +159,11 @@ mod tests {
     #[test]
     fn unlimited_funds_chart_starts_at_nothing_won() {
         // [FR-VIZ-010]
-        let c = history(&[Some(-1.0), Some(0.5)], &[]).chart(0, true, 500);
+        let c = history(&[Some(-1.0), Some(0.5)], &[]).chart(0, true, 500, None);
         assert_eq!((c.bankroll, c.from, c.to), (None, 0, 2));
-        assert_eq!(c.stretches, [BalanceStretch { points: vec![(0, 0.0), (1, -1.0), (2, 0.5)], ruined: false }]);
+        assert_eq!(c.stretches, [BalanceStretch { session: None, points: vec![(0, 0.0), (1, -1.0), (2, 0.5)], ruined: false }]);
         // Before the first round is over there is only the starting point.
-        assert_eq!(BalanceHistory::new(2).chart(1, false, 500).stretches[0].points, [(0, 0.0)]);
+        assert_eq!(BalanceHistory::new(2).chart(1, false, 500, None).stretches[0].points, [(0, 0.0)]);
     }
 
     #[test]
@@ -160,7 +175,7 @@ mod tests {
             (view.seats[0].bet, view.seats[0].balance) = (bet, balance);
             h.push(&view);
         }
-        assert_eq!(h.chart(0, false, 500).stretches[0].points, [(0, 0.0), (1, -1.0), (2, -1.0), (3, 0.5)]);
+        assert_eq!(h.chart(0, false, 500, None).stretches[0].points, [(0, 0.0), (1, -1.0), (2, -1.0), (3, 0.5)]);
     }
 
     #[test]
@@ -170,7 +185,7 @@ mod tests {
         let mut spiked = after.clone();
         spiked[54_321] = Some(5000.0);
         spiked[54_322] = Some(-5000.0);
-        let c = history(&spiked, &[]).chart(0, false, 200);
+        let c = history(&spiked, &[]).chart(0, false, 200, None);
         let points = &c.stretches[0].points;
         assert!(points.len() <= 4 * 202, "{}", points.len());
         assert!(points.windows(2).all(|w| w[0].0 < w[1].0));

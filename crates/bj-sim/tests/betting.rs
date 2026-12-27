@@ -340,6 +340,44 @@ fn viewer_handles_chunks_that_end_early() {
     }
 }
 
+/// Twelve rounds in two sessions, written by the simulator as it was at the end
+/// of M13: version 2, which does not mention the bankroll of 12 units. Two
+/// `random` seats bet 5 units and 1 unit, with blackjacks paying 6:5.
+const M13_LOG: &str = include_str!("fixtures/m13_bankroll_events.jsonl");
+
+/// Nothing here depends on dealing the same cards again. [FR-IO-016] [FR-VIZ-007]
+/// [FR-VIZ-009]
+#[test]
+fn a_log_written_by_m13_still_plays() {
+    let mut p = Player::open("events.jsonl", M13_LOG).unwrap();
+    assert!(!p.bankrolls_known());
+    let mut won = [0.0; 2];
+    let mut sat_out = Vec::new();
+    while !p.frame().at_end {
+        let e = p.step(1).unwrap().remove(0);
+        match e.event {
+            GameEvent::Settle { seat, net, .. } => won[seat as usize] += net,
+            GameEvent::InsuranceTaken { taken: true, .. } => panic!("the check below leaves insurance out"),
+            GameEvent::RoundEnd => {
+                let view = p.frame().view;
+                assert!(view.session.is_none());
+                for (seat, won) in view.seats.iter().zip(won) {
+                    assert!((seat.balance - won).abs() < 1e-9 && !seat.ruined);
+                }
+                if view.seats[0].bet == 0.0 {
+                    sat_out.push(view.round);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Ruined in both sessions, and back in between.
+    assert_eq!(sat_out, [3, 4, 5, 9, 10, 11]);
+    // One line over both sessions, since the log does not tell them apart.
+    let chart = p.balance_chart(0, false, 600).unwrap();
+    assert_eq!((chart.bankroll, chart.to, chart.stretches.len()), (None, 12, 1));
+}
+
 /// A live table deals on past its experiment's rounds, sessions and all, so
 /// every round of a full chunk can be jumped to. [FR-VIZ-006] [FR-BET-006]
 #[test]

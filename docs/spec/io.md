@@ -257,7 +257,7 @@ small N: a round takes a few kilobytes.
   and round.
 - Logs written before charts were added still open.
 - Version 2 can hold `BetPlaced`, and version 3, written for a run with a
-  bankroll, `SessionStart`. A run without betting options still writes version
+  bankroll, `SessionStart`, before the first card of every chunk. A run without betting options still writes version
   1, which older viewers read.
 - The first line also holds the dollar value of a unit, if there is one. A
   version 2 log without that field is from before `SessionStart`, and does not
@@ -266,7 +266,7 @@ small N: a round takes a few kilobytes.
 - The simulation loop does no extra work for it.
 
 **Acceptance:** Reading a log back gives the events the run's rounds emit, in
-order.
+order. An amount can differ in its last floating-point digit.
 
 **Depends on:** `FR-ENGINE-006`, `FR-IO-005`
 **Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md), [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)

@@ -152,10 +152,13 @@ the rounds in it. Both stop at their last event and say so.
 - Each chunk is a fresh table, so the view starts empty at a chunk's first
   event, and shuffles are counted from there.
 - A damaged or unsupported file is reported on opening, with the line at fault
-  for a log, and whatever was open stays open.
+  for a log, and whatever was open stays open. That includes a log with values
+  no table could produce, such as a card for a hand already over 21.
 
 **Acceptance:**
-- A run's event log and its manifest show the same view after every event.
+- A run's event log and its manifest show the same view after every event. An
+  amount can differ in its last floating-point digit, which writing it as text
+  can change.
 - Every round replayed from a run, oracle seats included, has the nets its
   `hands` rows recorded.
 
@@ -214,13 +217,15 @@ insurance bet. With a bankroll, the session and its round are shown too.
   on the table.
 - A seat with less than the minimum bet left is marked as ruined, and sits out
   until the next session (`FR-BET-006`).
+- The session and the full bankrolls show from a chunk's first screen, before
+  the first card.
 - With unlimited funds, a seat shows what it has won since the chunk began.
   Each chunk is a separate table. A log that does not say whether there was a
   bankroll (`FR-IO-016`) shows the same, and says so.
 
 **Acceptance:**
-- After every round, a seat's bankroll equals the one the run kept, in a run
-  and in its event log.
+- After every round, a seat's bankroll equals the one the run kept, to the
+  tenth of a unit it is rounded to, in a run and in its event log.
 - Each hand's bet equals the engine's.
 
 **Depends on:** `FR-BET-001`, `FR-BET-006`, `FR-IO-016`
@@ -236,7 +241,10 @@ picks the seat, and with a bankroll either the whole chunk or its latest
 session.
 
 **Constraints:**
-- It covers the chunk being played, up to the last round that is over.
+- It covers the chunk being played, up to the last round that is over. Sessions
+  are numbered as beside the table, and a session in its first round is already
+  the latest one.
+- Its values can be read out with the mouse or the arrow keys.
 - Each session is a line of its own, starting at the full bankroll. A ruined
   seat's line ends there, and the rounds it sits out are marked. Both can be
   read without color.

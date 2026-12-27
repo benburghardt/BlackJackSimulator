@@ -5,6 +5,7 @@ use std::io::Write;
 
 use serde::{Deserialize, Serialize};
 
+use bj_core::rules::MAX_SEATS;
 use bj_core::{GameEvent, Rules};
 use bj_strategy::CompiledChart;
 
@@ -102,6 +103,9 @@ pub struct RecordedLog {
     /// Whether the log would say if the seats had a bankroll. Version 2 logs
     /// from before `SessionStart` do not. [FR-VIZ-009]
     pub bankrolls_known: bool,
+    /// What the first session starts with, and the minimum bet; `None` with
+    /// unlimited funds.
+    pub bankroll: Option<(f64, f64)>,
     /// In order: chunks from 0, and rounds from 0 within each chunk.
     pub events: Vec<LiveEvent>,
 }
@@ -123,6 +127,9 @@ impl RecordedLog {
         }
         let header: Header = serde_json::from_value(raw).map_err(|e| bad(1, e.to_string()))?;
         header.rules.validate()?;
+        if !(1..=MAX_SEATS).contains(&header.seats.len()) {
+            return Err(bad(1, format!("there must be 1 to {MAX_SEATS} seats, got {}", header.seats.len())));
+        }
         if header.charts.as_ref().is_some_and(|c| c.len() != header.seats.len()) {
             return Err(bad(1, "there must be one entry in charts for each seat".into()));
         }
@@ -133,6 +140,8 @@ impl RecordedLog {
 
         let new_view = || TableView::new(header.seats.len(), &header.rules);
         let mut view = new_view();
+        let mut bankroll = None;
+        let mut in_session = false;
         let mut events: Vec<LiveEvent> = Vec::new();
         for (n, line) in lines {
             let e: LiveEvent = serde_json::from_str(line).map_err(|err| bad(n, err.to_string()))?;
@@ -149,6 +158,17 @@ impl RecordedLog {
             }
             if events.last().is_some_and(|p| p.chunk != e.chunk) {
                 view = new_view();
+                in_session = false;
+            }
+            match e.event {
+                GameEvent::SessionStart { bankroll: units, min_bet } => {
+                    bankroll = bankroll.or(Some((units, min_bet)));
+                    in_session = true;
+                }
+                GameEvent::Deal { .. } if !in_session && header.bjsim_events >= 3 => {
+                    return Err(bad(n, "a card is dealt before the chunk's first session starts".into()));
+                }
+                _ => {}
             }
             view.apply(&e.event).map_err(|err| bad(n, err.to_string()))?;
             events.push(e);
@@ -161,6 +181,8 @@ impl RecordedLog {
             rules: header.rules,
             charts: header.charts,
             dollars_per_unit: header.money.unwrap_or_default().dollars_per_unit,
+            // Older logs hold no sessions.
+            bankroll: bankroll.filter(|_| header.bjsim_events >= 3),
             bankrolls_known: header.bjsim_events != 2 || header.money.is_some(),
             events,
         })
@@ -257,6 +279,55 @@ mod tests {
         let old = without.replacen(",\"money\":{\"dollars_per_unit\":null}", "", 1);
         assert_ne!(old, without);
         assert!(!RecordedLog::parse(&old).unwrap().bankrolls_known);
+    }
+
+    #[test]
+    fn impossible_values_are_reported() {
+        // [FR-VIZ-007] On opening, so that nothing overflows while playing.
+        let good = written(2);
+        let header = good.lines().next().unwrap();
+        let err = |header: &str, events: &[String]| {
+            let lines: String = events
+                .iter()
+                .map(|e| format!("{{\"chunk\":0,\"round\":0,\"event\":{e}}}\n"))
+                .collect();
+            RecordedLog::parse(&format!("{header}\n{lines}")).unwrap_err().to_string()
+        };
+        let mut empty: serde_json::Value = serde_json::from_str(header).unwrap();
+        empty["seats"] = serde_json::json!([]);
+        empty["charts"] = serde_json::json!([]);
+        let seats = err(&empty.to_string(), &["\"RoundEnd\"".into()]);
+        assert!(seats.contains("line 1") && seats.contains("seats"), "{seats}");
+
+        let tens = |event: &str| vec![event.to_string(); 30];
+        for event in [r#"{"Deal":{"to":{"Seat":0},"card":9}}"#, r#"{"DealerDraw":{"card":9}}"#] {
+            let e = err(header, &tens(event));
+            assert!(e.contains("over 21"), "{e}");
+        }
+        // Without a shuffle, no shoe is this rich.
+        let deal = r#"{"Deal":{"to":{"Seat":0},"card":4}}"#;
+        let lines: String = (0..40_000)
+            .flat_map(|round| [deal, "\"RoundEnd\""].map(|e| format!("{{\"chunk\":0,\"round\":{round},\"event\":{e}}}\n")))
+            .collect();
+        let e = RecordedLog::parse(&format!("{header}\n{lines}")).unwrap_err().to_string();
+        assert!(e.contains("shuffle"), "{e}");
+
+        let double = r#"{"PlayerDecision":{"seat":0,"hand_idx":0,"action":"Double","allowed":7}}"#;
+        let e = err(header, &[r#"{"Deal":{"to":{"Seat":0},"card":4}}"#, double, double].map(String::from));
+        assert!(e.contains("line 4") && e.contains("doubled twice"), "{e}");
+        let sessionless = header.replacen("\"bjsim_events\":1", "\"bjsim_events\":3", 1);
+        let e = err(&sessionless, &[r#"{"Deal":{"to":{"Seat":0},"card":4}}"#.into()]);
+        assert!(e.contains("session"), "{e}");
+
+        for event in [
+            r#"{"BetPlaced":{"seat":0,"amount":1e308}}"#,
+            r#"{"SessionStart":{"bankroll":1e308,"min_bet":1}}"#,
+            r#"{"Settle":{"seat":0,"hand_idx":0,"outcome":"Win","net":1e308}}"#,
+            r#"{"Settle":{"seat":0,"hand_idx":0,"outcome":"Loss","net":-1e308}}"#,
+        ] {
+            let e = err(header, &[event.into()]);
+            assert!(e.contains("line 2") && e.contains("too large"), "{e}");
+        }
     }
 
     #[test]

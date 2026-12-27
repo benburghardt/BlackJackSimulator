@@ -349,6 +349,10 @@ pub struct TableView {
     pending_split: Option<(usize, usize)>,
 }
 
+/// No amount in a log can be larger, in units. Far above any real one, and far
+/// below where sums stop being finite.
+const MAX_AMOUNT: f64 = 1e15;
+
 impl TableView {
     /// The rules' hole-card rule decides how a `DealerHole` deal is drawn: face
     /// down under US peek, face up under ENHC (it is dealt after the players
@@ -387,6 +391,23 @@ impl TableView {
         assert_eq!(charts.len(), self.seats.len(), "one entry per seat");
         self.charts = charts;
         self
+    }
+
+    /// Show the first session before its `SessionStart`, which comes after the
+    /// opening shuffle. Whether a table has a bankroll is fixed, like its rules.
+    /// [FR-VIZ-009]
+    pub fn with_bankroll(mut self, bankroll: Option<(f64, f64)>) -> Self {
+        if let Some((bankroll, min_bet)) = bankroll {
+            self.open_session(0, bankroll, min_bet);
+        }
+        self
+    }
+
+    fn open_session(&mut self, number: u64, bankroll: f64, min_bet: f64) {
+        self.session = Some(SessionView { number, round: 0, bankroll, min_bet });
+        for seat in &mut self.seats {
+            (seat.balance, seat.ruined) = (bankroll, false);
+        }
     }
 
     /// Fails, leaving the view unchanged, only on an event the engine would
@@ -475,7 +496,8 @@ impl TableView {
         Ok(())
     }
 
-    /// Reject events that name a seat, card or split that cannot be drawn.
+    /// Reject events that cannot be drawn, or that no table could produce and
+    /// whose totals or sums would overflow. [FR-VIZ-007]
     fn check(&self, event: &GameEvent) -> Result<(), SimError> {
         let bad = |why: String| Err(SimError::Config(why));
         if let GameEvent::Deal { to: DealTarget::Seat(seat) | DealTarget::SeatHand { seat, .. }, .. }
@@ -498,6 +520,33 @@ impl TableView {
         {
             if card.rank() as usize >= NUM_RANKS {
                 return bad(format!("{} is not a card rank", card.rank()));
+            }
+            let over = match *event {
+                // The first card of a round clears the table.
+                GameEvent::Deal { .. } if self.round_over => false,
+                GameEvent::Deal { to: DealTarget::Seat(seat), .. } => self.is_over(seat, 0),
+                GameEvent::Deal { to: DealTarget::SeatHand { seat, hand_idx }, .. } => self.is_over(seat, hand_idx),
+                _ => self.dealer_total > 21,
+            };
+            if over {
+                return bad("a card for a hand that is already over 21".into());
+            }
+            if self.running_count.unsigned_abs() as usize >= self.total_cards {
+                return bad("more low or high cards without a shuffle than the shoe holds".into());
+            }
+        }
+        if let GameEvent::SessionStart { bankroll: amount, .. }
+        | GameEvent::BetPlaced { amount, .. }
+        | GameEvent::Settle { net: amount, .. } = *event
+        {
+            if amount.abs() > MAX_AMOUNT {
+                return bad(format!("an amount of {amount:e} units is too large"));
+            }
+        }
+        if let GameEvent::PlayerDecision { seat, hand_idx, action: Action::Double, .. } = *event {
+            let hand = self.seats[seat as usize].hands.get(hand_idx as usize);
+            if !self.round_over && hand.is_some_and(|h| h.actions.contains(&Action::Double)) {
+                return bad("a hand is doubled twice".into());
             }
         }
         if let GameEvent::SessionStart { bankroll, min_bet } = *event {
@@ -527,6 +576,10 @@ impl TableView {
         Ok(())
     }
 
+    fn is_over(&self, seat: u8, hand_idx: u8) -> bool {
+        self.seats[seat as usize].hands.get(hand_idx as usize).is_some_and(|h| h.total > 21)
+    }
+
     /// A shuffle between rounds opens a full shoe. One mid-round refills the
     /// shoe with everything not on the table, and the count restarts from the
     /// cards a player can see (`FR-ENGINE-009`). [FR-VIZ-005]
@@ -552,10 +605,10 @@ impl TableView {
     }
 
     fn start_round(&mut self) {
-        if self.started {
+        let first = !std::mem::replace(&mut self.started, true);
+        if !first {
             self.round += 1;
         }
-        self.started = true;
         self.round_over = false;
         self.dealer.clear();
         self.dealer_total = 0;
@@ -566,11 +619,8 @@ impl TableView {
             *seat = SeatView { balance: seat.balance, ruined: seat.ruined, ..SeatView::default() };
         }
         if let Some((bankroll, min_bet)) = self.next_session.take() {
-            let number = self.session.as_ref().map_or(0, |s| s.number + 1);
-            self.session = Some(SessionView { number, round: 0, bankroll, min_bet });
-            for seat in &mut self.seats {
-                (seat.balance, seat.ruined) = (bankroll, false);
-            }
+            let number = self.session.as_ref().filter(|_| !first).map_or(0, |s| s.number + 1);
+            self.open_session(number, bankroll, min_bet);
         } else if let Some(session) = &mut self.session {
             session.round += 1;
         }

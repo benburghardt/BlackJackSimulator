@@ -19,10 +19,14 @@ bankroll, with the rounding the run uses, and finds a seat ruined when less than
 the minimum bet is left.
 
 `SessionStart` comes from bj-sim, which keeps the bankrolls, not from the
-engine. A log with a bankroll is format version 3, which an older viewer refuses
-instead of misreading. Versions 1 and 2 are still written when they are enough,
-and still read. The header also holds the dollar value of a unit, which is
-optional when read.
+engine. The opening shuffle comes before it, so the view is also told the first
+session's bankroll when it is made, as it is the rules; for a log that is its
+first `SessionStart`.
+
+A log with a bankroll is format version 3, which an older viewer refuses instead
+of misreading. Versions 1 and 2 are still written when they are enough, and
+still read. The header also holds the dollar value of a unit, which is optional
+when read.
 
 The bankroll chart is kept as a history beside the view, not in it, and thinned
 to the width of the drawing in Rust.

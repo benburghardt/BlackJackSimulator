@@ -173,6 +173,17 @@ impl Source {
         }
     }
 
+    /// What each session starts with, and the minimum bet, if funds are limited.
+    fn bankroll(&self) -> Option<(f64, f64)> {
+        match self {
+            Source::Run(run) => {
+                let betting = &run.config.betting;
+                betting.bankroll.map(|b| (b.units as f64, betting.limits.min as f64))
+            }
+            Source::Log { log, .. } => log.bankroll,
+        }
+    }
+
     fn dollars_per_unit(&self) -> Option<f64> {
         match self {
             Source::Run(run) => run.config.betting.dollars_per_unit,
@@ -317,7 +328,8 @@ impl Player {
             Some(charts) => charts.iter().map(|c| c.clone().map(Arc::new)).collect(),
             None => vec![None; names.len()],
         };
-        let empty_view = TableView::new(names.len(), source.rules()).with_charts(shared);
+        let empty_view =
+            TableView::new(names.len(), source.rules()).with_charts(shared).with_bankroll(source.bankroll());
         let seats = names.into_iter().enumerate().map(|(i, strategy)| SeatInfo {
             strategy,
             chart: match &charts {
@@ -374,7 +386,7 @@ impl Player {
     /// for a drawing `width` columns wide. `None` if there is no such seat.
     /// [FR-VIZ-010]
     pub fn balance_chart(&self, seat: usize, latest_session: bool, width: u32) -> Option<BalanceChart> {
-        (seat < self.seats.len()).then(|| self.balances.chart(seat, latest_session, width))
+        (seat < self.seats.len()).then(|| self.balances.chart(seat, latest_session, width, self.view.session.as_ref()))
     }
 
     pub fn frame(&self) -> Frame {
@@ -991,6 +1003,60 @@ mod tests {
                     assert_eq!(charts(&jumper), expected.1, "{to:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_session_shows_from_the_first_screen_of_a_chunk() {
+        // [FR-VIZ-009] [FR-VIZ-010] Before any card, live and replayed.
+        let live = ("live.toml", BANKROLL_RUN.to_string());
+        for (name, text) in bankroll_files().into_iter().chain([live]) {
+            let mut p = Player::open(name, &text).unwrap();
+            for chunk in [0, 1] {
+                if chunk == 1 && name == "live.toml" {
+                    break;
+                }
+                while p.chunk < chunk {
+                    p.step(1).unwrap();
+                }
+                let mut before = 0;
+                while p.view.dealer.is_empty() && p.view.seats.iter().all(|s| s.hands.is_empty()) {
+                    let session = p.view.session.as_ref().unwrap();
+                    assert_eq!((session.number, session.round, session.bankroll, session.min_bet), (0, 0, 15.0, 1.0));
+                    assert!(p.view.seats.iter().all(|s| s.balance == 15.0 && !s.ruined));
+                    let chart = p.balance_chart(0, true, 600).unwrap();
+                    assert_eq!((chart.bankroll, chart.from, chart.to), (Some(15.0), 0, 0));
+                    assert_eq!(chart.stretches[0].points, [(0, 15.0)]);
+                    p.step(1).unwrap();
+                    before += 1;
+                }
+                assert!(before > 1, "{name}");
+                assert_eq!(p.view.session.as_ref().unwrap().number, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_chart_numbers_sessions_as_the_table_does() {
+        // [FR-VIZ-010] Also in a session's first round, when none of its rounds
+        // is over yet.
+        for (name, text) in bankroll_files() {
+            let mut p = Player::open(name, &text).unwrap();
+            let mut first_rounds = 0;
+            while !p.frame().at_end {
+                p.step(1).unwrap();
+                let session = p.view.session.clone().unwrap();
+                let all = p.balance_chart(0, false, 600).unwrap();
+                let numbers: Vec<_> = all.stretches.iter().map(|s| s.session).collect();
+                assert_eq!(numbers, (0..=session.number).map(Some).collect::<Vec<_>>());
+                let latest = p.balance_chart(0, true, 600).unwrap();
+                assert_eq!(latest.stretches, all.stretches[session.number as usize..]);
+                if session.round == 0 && !p.view.round_over && session.number > 0 {
+                    assert_eq!(latest.stretches[0].points, [(all.to, 15.0)]);
+                    first_rounds += 1;
+                }
+            }
+            assert!(first_rounds > 0);
         }
     }
 
