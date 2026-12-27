@@ -155,6 +155,23 @@ mod tests {
         }
     }
 
+    /// Restricted doubling is for hard totals only, so no soft cell doubles.
+    /// Two decks and H17 double soft 19 against a six when any two cards may.
+    /// [FR-STRAT-012]
+    #[test]
+    fn restricted_doubling_leaves_soft_cells_undoubled() {
+        use bj_core::rules::DoubleOn;
+        let doubles = |double_on| {
+            let rules =
+                Rules { decks: 2, dealer_hits_soft_17: true, double_on, ..Rules::default() };
+            let soft = compute_basic_chart(&rules).soft;
+            soft.iter().flatten().filter(|c| matches!(c, CellCode::Dh | CellCode::Ds)).count()
+        };
+        assert!(doubles(DoubleOn::AnyTwo) > 0);
+        assert_eq!(doubles(DoubleOn::NineToEleven), 0);
+        assert_eq!(doubles(DoubleOn::TenEleven), 0);
+    }
+
     #[test]
     fn compute_chart_has_id() {
         let rules = Rules::default();

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
+use bj_core::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
 
 use crate::cell::CellCode;
 
@@ -467,21 +467,6 @@ fn surrender_value(comp: &Composition, up_value: u8, rules: &Rules) -> Option<f6
     Some((ev_surrender() + p_blackjack) / (1.0 - p_blackjack))
 }
 
-/// Whether doubling is allowed on a given hard total per the rules.
-fn double_allowed_for_total(hard_total: u8, _is_soft: bool, rules: &Rules) -> bool {
-    match rules.double_on {
-        DoubleOn::AnyTwo => true,
-        DoubleOn::NineToEleven => {
-            let ht = hard_total;
-            (9..=11).contains(&ht)
-        }
-        DoubleOn::TenEleven => {
-            let ht = hard_total;
-            (10..=11).contains(&ht)
-        }
-    }
-}
-
 /// Collected EVs for all actions on a hand.
 #[derive(Debug, Clone)]
 pub struct ActionEvs {
@@ -537,8 +522,7 @@ pub fn action_evs(
     player_cache: &mut PlayerCache,
 ) -> ActionEvs {
     let two_cards = player.num_cards == 2;
-    let can_double =
-        two_cards && double_allowed_for_total(player.hard_total, player.is_soft, rules);
+    let can_double = two_cards && rules.double_on.allows(player.hard_total, player.is_soft);
     ActionEvs {
         stand: ev_stand(player.best_total(), dd),
         hit: ev_hit(player, comp, dd, rules, player_cache),
@@ -590,8 +574,8 @@ pub fn ev_split(
             let stand_ev = ev_stand(best, dd);
             let hit_ev = ev_hit(ps, comp, dd, rules, player_cache);
 
-            let can_double = rules.double_after_split
-                && double_allowed_for_total(ps.hard_total, ps.is_soft, rules);
+            let can_double =
+                rules.double_after_split && rules.double_on.allows(ps.hard_total, ps.is_soft);
             let double_ev = if can_double {
                 Some(ev_double(ps, comp, dd, rules))
             } else {

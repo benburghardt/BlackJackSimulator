@@ -32,15 +32,28 @@ static ALLOC: CountingAlloc = CountingAlloc;
 
 #[test]
 fn rounds_with_output_off_allocate_nothing() {
-    let config = ExperimentConfig::from_toml(
-        r#"
+    for surrender in ["late", "early_all"] {
+        let config = config(surrender);
+        let strategies = resolve_seats(&config).unwrap();
+        let allocs = |rounds| {
+            let before = ALLOCS.get();
+            run_chunk(&config.rules, &strategies, 1, 0, rounds, None, 1, None, None);
+            ALLOCS.get() - before
+        };
+        let setup = allocs(0);
+        assert_eq!(allocs(20_000) - setup, 0, "{surrender}: beyond the {setup} that set up a chunk");
+    }
+}
+
+fn config(surrender: &str) -> ExperimentConfig {
+    let text = r#"
 [experiment]
 name = "no_alloc"
 rounds = 1
 seed = 1
 
 [rules]
-surrender = "late"
+surrender = "SURRENDER"
 
 [[seats]]
 strategy = "book_card"
@@ -54,15 +67,6 @@ base = "basic_computed"
 
 [[seats]]
 strategy = "random"
-"#,
-    )
-    .unwrap();
-    let strategies = resolve_seats(&config).unwrap();
-    let allocs = |rounds| {
-        let before = ALLOCS.get();
-        run_chunk(&config.rules, &strategies, 1, 0, rounds, None, 1, None, None);
-        ALLOCS.get() - before
-    };
-    let setup = allocs(0);
-    assert_eq!(allocs(20_000) - setup, 0, "beyond the {setup} that set up a chunk");
+"#;
+    ExperimentConfig::from_toml(&text.replace("SURRENDER", surrender)).unwrap()
 }

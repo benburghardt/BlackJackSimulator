@@ -187,6 +187,33 @@ fn only_plays_that_took_effect_are_recorded() {
     }
 }
 
+/// Split aces that may be split again but not hit are offered Stand or Split.
+#[test]
+fn resplit_ace_offers_are_recorded() {
+    // [FR-IO-001] [FR-IO-002] [FR-ENGINE-007]
+    let seat = "strategy = \"random\"";
+    let (c, _) = record(100_000, "resplit_aces = true", &[seat, seat]);
+    let mut offers = BTreeMap::new();
+    for d in &c.decision_rows {
+        if d.allowed_mask != 0 && d.is_split_hand && d.p_cards[0] == 1 {
+            assert_eq!((&d.p_cards[..], d.allowed_mask), (&[1, 1][..], 0b01010), "{d:?}");
+            assert!([1, 3].contains(&d.action) && [1, 3].contains(&d.book_action), "{d:?}");
+            offers.insert((d.round_in_chunk, d.seat, d.hand_idx, d.decision_idx), d.action);
+        }
+    }
+    let count = |a| offers.values().filter(|&&x| x == a).count();
+    assert!(count(1) > 10 && count(3) > 10, "{offers:?}");
+
+    // The round's first decision is on hand 0 and splits, so a later hand's
+    // first decision is an offer or nothing.
+    for h in c.hand_rows.iter().filter(|h| h.split_depth > 0 && h.p_card1 == 1 && h.hand_idx > 0) {
+        let offer = offers.get(&(h.round_in_chunk, h.seat, h.hand_idx, 0)).copied();
+        assert_eq!(h.first_action, offer.unwrap_or(NONE), "{h:?}");
+        assert_eq!(h.actions.is_empty(), offer.is_none());
+        assert_eq!(h.start_class, "PA");
+    }
+}
+
 #[test]
 fn insurance_is_recorded_once_per_seat() {
     // [FR-IO-001]

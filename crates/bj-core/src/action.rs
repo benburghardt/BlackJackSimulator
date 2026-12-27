@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hand::Hand;
-use crate::rules::{DoubleOn, Rules, SurrenderRule};
+use crate::rules::{Rules, SurrenderRule};
 
 /// A player action during hand play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -119,15 +119,7 @@ impl AllowedActions {
             let can_double = if hand.is_split_hand && !rules.double_after_split {
                 false
             } else {
-                match rules.double_on {
-                    DoubleOn::AnyTwo => true,
-                    DoubleOn::NineToEleven => {
-                        (9..=11).contains(&hand.hard_total())
-                    }
-                    DoubleOn::TenEleven => {
-                        (10..=11).contains(&hand.hard_total())
-                    }
-                }
+                rules.double_on.allows(hand.hard_total(), hand.is_soft())
             };
             if can_double {
                 bits |= Self::DOUBLE;
@@ -150,6 +142,7 @@ impl AllowedActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::DoubleOn;
     use crate::card::{Card, ACE, FIVE, EIGHT, KING, SIX, TEN};
 
     fn make_hand(ranks: &[u8]) -> Hand {

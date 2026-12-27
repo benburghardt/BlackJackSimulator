@@ -747,6 +747,31 @@ fn double_on_any_two() {
     assert!(could_double);
 }
 
+/// A restricted `double_on` counts hard totals only: A-8 and A-9 are soft 19 and
+/// 20, not 9 and 10. [FR-ENGINE-007]
+#[test]
+fn restricted_doubles_leave_out_soft_hands() {
+    let can_double = |double_on, ranks: [u8; 2]| {
+        let rules = Rules { double_on, ..one_seat() };
+        let shoe = vec![c(ranks[0]), c(SEVEN), c(ranks[1]), c(TEN)];
+        match Table::with_shoe(rules, Shoe::from_order(shoe)).begin_round(&mut ()) {
+            Step::NeedDecision { view, .. } => view.allowed.is_allowed(Action::Double),
+            other => panic!("expected a decision, got {other:?}"),
+        }
+    };
+    for (ranks, nine, ten) in [
+        ([ACE, EIGHT], false, false),
+        ([ACE, NINE], false, false),
+        ([FOUR, FIVE], true, false),
+        ([FOUR, SIX], true, true),
+        ([FIVE, SIX], true, true),
+    ] {
+        assert!(can_double(DoubleOn::AnyTwo, ranks));
+        assert_eq!(can_double(DoubleOn::NineToEleven, ranks), nine, "{ranks:?}");
+        assert_eq!(can_double(DoubleOn::TenEleven, ranks), ten, "{ranks:?}");
+    }
+}
+
 #[test]
 fn double_on_ten_eleven_restricts() {
     // P: 7+2=9. With TenEleven, can't double.

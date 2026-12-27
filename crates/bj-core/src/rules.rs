@@ -40,6 +40,18 @@ pub enum DoubleOn {
     TenEleven,
 }
 
+impl DoubleOn {
+    /// Whether a two-card hand may be doubled. The restricted options are for
+    /// hard totals only: A-8 is a soft 19, not a nine. [FR-ENGINE-007]
+    pub fn allows(self, hard_total: u8, is_soft: bool) -> bool {
+        match self {
+            DoubleOn::AnyTwo => true,
+            DoubleOn::NineToEleven => !is_soft && (9..=11).contains(&hard_total),
+            DoubleOn::TenEleven => !is_soft && (10..=11).contains(&hard_total),
+        }
+    }
+}
+
 /// Complete table rules configuration. See SPEC §4. [FR-ENGINE-007]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rules {
