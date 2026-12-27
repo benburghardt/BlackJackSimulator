@@ -111,8 +111,10 @@ before it.
   the rest. If a default has changed since the run, replay can give other
   rounds than it recorded. M12 changed several, such as even money
   (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
-  applies to runs from before it. M14 changed how chunks are seeded, so no
-  earlier run replays the rounds it recorded.
+  applies to runs from before it.
+- The manifest says how chunk seeds were derived. A run from before that changed
+  (ADR-0014) is refused with a message, since replay would deal other cards. Its
+  `events.jsonl` still opens in the viewer.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.

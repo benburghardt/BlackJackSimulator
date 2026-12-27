@@ -35,11 +35,11 @@ point 0 still has the run's.
 
 **Accepted costs:**
 - Every run gives other rounds than before for the same seed. The owner accepted
-  that old runs need not replay. `bjsim replay` cannot tell that a run is older
-  and shows other rounds than it recorded.
+  that old runs need not replay. The manifest holds a number for the derivation,
+  so `bjsim replay` and the viewer refuse an older run instead of dealing other
+  rounds than it recorded.
 
 **Gained:**
 - Runs with any different seeds can be combined, or used to validate each other.
 
-**Revisit when:** another change breaks replay anyway, and the derivation could
-be versioned in the manifest.
+**Revisit when:** another change breaks replay anyway.
