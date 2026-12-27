@@ -223,6 +223,18 @@ push if the dealer also has blackjack, otherwise the blackjack payout.
 
 ---
 
+### FR-ENGINE-011 — Even money is offered only when the rules turn it on
+
+**Status:** draft
+**Behavior:** `even_money_offered` defaults to false. A player blackjack against
+an ace is then offered insurance, like any other hand.
+
+**Notes:** Today the default is true.
+
+**Depends on:** `FR-ENGINE-007`
+
+---
+
 ### NFR-ENGINE-001 — No heap allocation per round in hot path
 
 **Status:** active

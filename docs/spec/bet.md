@@ -27,13 +27,15 @@ in this domain is built yet; every requirement below is `draft`.
 
 **Status:** draft
 **Behavior:** Before each round's deal, a seat's bettor chooses that round's
-initial bet. The bettor is configured separately from the playing strategy.
-Bets stay within the table limits, which are configurable and default to 1 to
-12 units.
+initial bet, in whole units. The bettor is configured separately from the
+playing strategy. Bets stay within the table limits, which are configurable
+and default to 1 to 12 units. A seat with no bettor configured bets 1 unit.
 
 **Constraints:**
 - A bettor decides from the bankroll, the counts and past results. It never
-  sees a card that has not been shown.
+  sees a card that has not been shown; `FR-BET-011` is the one exception.
+- A bettor asking for more than the table maximum or its bankroll
+  allows bets the most whole units it can.
 
 ---
 
@@ -47,63 +49,87 @@ Bets stay within the table limits, which are configurable and default to 1 to
 
 **Status:** draft
 **Behavior:** The bet follows a configurable spread over the Hi-Lo true count.
+The default:
+
+| True count | below +2 | +2 | +3 | +4 | +5 and above |
+|---|---|---|---|---|---|
+| Bet (units) | 1 | 2 | 4 | 8 | 12 |
 
 **Constraints:**
 - Hi-Lo is the only counting system.
-
-**Notes:** Default spread: `<TBD — ask owner>`.
+- A step applies once the true count reaches it: 1.9 still bets 1 unit.
 
 ---
 
 ### FR-BET-004 — Kelly bettor bets a fraction of the Kelly-optimal amount
 
 **Status:** draft
-**Behavior:** The bet is a configurable fraction of the Kelly bet for the
-current bankroll and the estimated edge.
+**Behavior:** The bet is a configurable fraction, one half by default, of the
+Kelly bet for the current bankroll, with the edge estimated from the true
+count.
 
-**Notes:** Default fraction, and where the edge estimate comes from:
-`<TBD — ask owner>`.
+**Constraints:**
+- It needs a bankroll; a seat with unlimited funds is rejected at load.
+- Kelly bet = bankroll × edge ÷ 1.32, the variance of one hand (SPEC
+  §1.3's standard deviation, squared). Edge = −0.5% + 0.5% × true count, both
+  numbers configurable. The result is rounded down to whole units, and never
+  below the table minimum.
+
+**Notes:** With those values and a 200-unit bankroll, half Kelly stays at the
+1-unit minimum until about true count +7, so the shipped example Kelly
+experiment uses 1,000 units.
 
 ---
 
 ### FR-BET-005 — Martingale bettor doubles its bet after a loss
 
 **Status:** draft
-**Behavior:** The bet doubles after a lost round and returns to its base after
-a win.
+**Behavior:** The bet doubles after a lost round, repeats after a push and
+returns to its base after a win. Once doubling would pass the table maximum,
+it bets the maximum until a win: 1, 2, 4, 8, 12, 12 at the default limits.
 
-**Notes:** What it does after a push, and when the next doubling would pass
-the table maximum or the bankroll: `<TBD — ask owner>`.
+**Constraints:**
+- Won, lost or pushed is judged on the round's total net, splits and
+  insurance included.
+- Every session starts again from the base bet.
 
 ---
 
 ### FR-BET-006 — A bankroll is played as many independent sessions
 
 **Status:** draft
-**Behavior:** A session starts with a fresh bankroll and ends after a set
-number of rounds, or earlier when the player cannot cover the minimum bet. A
-run plays many sessions. Starting bankroll and session length are
-configurable and default to 200 units and 500 rounds.
+**Behavior:** With a bankroll configured, a run plays many sessions. Each
+starts with a fresh shuffle and a full bankroll, and ends after a set number
+of rounds, or earlier when the player cannot cover the minimum bet. Starting
+bankroll and session length default to 200 units and 500 rounds. With no
+bankroll configured, funds are unlimited and there are no sessions.
 
 **Constraints:**
-- A session lies inside one chunk: no bankroll carries from one chunk to the
-  next.
+- A session lies inside one chunk and is never cut off by its end. `rounds` and
+  `chunk_rounds` must be multiples of the session length, or loading fails.
+- All seats at a table start a session together. A ruined seat sits out, with
+  no bet and no cards, until the table's session ends: at full length, or once
+  every seat is ruined.
 
 **Acceptance:**
-- A session whose bankroll falls below the table minimum plays no further round.
+- A seat whose bankroll falls below the table minimum plays no further round
+  in that session, and starts the next one with a full bankroll.
+- Every chunk of the same size plays the same number of sessions, however many
+  seats go broke.
+- An experiment without a bankroll gives the same results as before M13.
 
 **Depends on:** `FR-RUN-003`, `FR-RUN-004`
 **Decision:** [ADR-0008](../decisions/0008-bankroll-as-independent-sessions.md)
 
 ---
 
-### FR-BET-007 — A double or split the player cannot fund is not allowed
+### FR-BET-007 — A double, split or insurance bet the player cannot fund is not allowed
 
 **Status:** draft
 **Behavior:** When what is left of the bankroll, after the bets already on the
 table, does not cover the extra bet, doubling or splitting is not among the
-seat's legal actions. The strategy falls back as it does when a table rule
-forbids the action.
+seat's legal actions, and insurance is not offered. The strategy falls back as
+it does when a table rule forbids the action.
 
 **Acceptance:**
 - A chart strategy with a `Dh` cell hits when it cannot fund the double.
@@ -134,17 +160,25 @@ surrender, insurance and even money.
 ### FR-BET-009 — Results report risk of ruin, drawdown and return per initial bet
 
 **Status:** draft
-**Behavior:** Per seat, a run reports its risk of ruin, its drawdown and its
-return per initial bet.
+**Behavior:** Per seat, a run reports its risk of ruin, drawdown, return per
+initial bet, N0 and SCORE.
+
+Definitions:
+
+| Result | Means |
+|---|---|
+| Risk of ruin | Share of sessions that end with less than the table minimum left |
+| Drawdown | A session's largest fall from an earlier bankroll peak |
+| N0 | Variance ÷ mean² of the net per round: rounds until the expected win equals one standard deviation |
+| SCORE | 1,000,000 ÷ N0 |
 
 **Constraints:**
-- Estimates carry confidence intervals (SPEC §1.3).
-- Return per initial bet is total net over total initial bets. It equals mean
-  net per round only when every bet is 1 unit.
-
-**Notes:** Working definitions, to be confirmed by the owner: risk of ruin is
-the share of sessions that end because the minimum bet cannot be covered;
-drawdown is a session's largest fall from an earlier bankroll peak.
+- Estimates carry confidence intervals (SPEC §1.3). For sessions, the
+  independent sample is the session, not the round.
+- Return per initial bet is total net over total initial bets, never an
+  average of per-session returns, which early ruins would bias.
+- N0 and SCORE are left blank when the mean net is not positive.
+- Without a bankroll, risk of ruin and drawdown are not reported.
 
 **Interfaces:** the workbook sheets are `FR-IO-021`
 
@@ -155,6 +189,25 @@ drawdown is a session's largest fall from an earlier bankroll peak.
 **Status:** draft
 **Behavior:** An optional dollar value per unit makes displayed amounts appear
 in dollars as well. It changes no simulated result.
+
+---
+
+### FR-BET-011 — The oracle can choose its own bets
+
+**Status:** draft
+**Behavior:** As an option, off by default, an `oracle_shoe` seat with the
+`shoe` objective chooses its bets as well as its plays, within the table
+limits and its bankroll. Otherwise its seat's bettor sets the bets, and
+the plan treats every round's bet as equal.
+
+**Constraints:**
+- Flat bets remain the standard for comparing playing skill.
+
+**Acceptance:**
+- On committed fixture shoes it makes the profit the owner's example program
+  finds with the same limits.
+
+**Depends on:** `FR-STRAT-025`
 
 ---
 
@@ -175,23 +228,3 @@ can be regenerated from its chunk alone (`FR-IO-005`).
 
 - Bet sizing by a trained model: later than M15
 - Counting systems other than Hi-Lo
-
-## Open questions
-
-All for the owner, before M13 starts:
-
-- Does an experiment that configures no bankroll play with an unlimited one?
-  Suggested: yes. With the 200-unit default always on, a few doubles and
-  splits would be refused, which would slightly change plain strategy
-  comparisons.
-- After a ruin, does the seat start its next session at once, or sit out the
-  rest of the session length? Sitting out changes the cards other seats get;
-  restarting at once makes seats' sessions start at different times.
-- What happens to a session still unfinished when its chunk ends? Counting it
-  as survived would understate risk of ruin.
-- Does each session start with a fresh shuffle, or continue the current shoe?
-- Can insurance be taken when the 0.5-bet stake cannot be funded? The scope
-  names only doubles and splits.
-- Must bets be whole units? This matters for Kelly.
-- SPEC §15 also listed N0, SCORE and Kelly fractions as output. The approved
-  scope does not name them. Are they wanted in M13?
