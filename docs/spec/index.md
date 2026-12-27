@@ -5,7 +5,7 @@
 
 | Domain     | Covers                                                                            | File                  | Next ID           |
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
-| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-010` |
+| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-011` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-027`  |
 | `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-019`    |
 | `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-022`     |
@@ -34,6 +34,7 @@
 | `FR-ENGINE-007`  | All table rules configurable via Rules struct                                      | active |
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
+| `FR-ENGINE-010` | A player blackjack never gets a play decision | draft |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |

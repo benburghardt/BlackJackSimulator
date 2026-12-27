@@ -528,7 +528,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M8 | Sweeps, `bj-py` (`run` + minimal `Env`), example experiments (Section 14) | Each example runs end to end |
 | M9 | Phase 2 visualizer, live stepping: `bj-viz` Tauri app driving a `Table` from an experiment config (Section 15) | The app steps, plays and pauses a live table; `docs/spec/viz.md` requirements are active |
 | M10 | Phase 2 replay: `events.jsonl`, and the visualizer replaying a run's manifest or an event log, stepping back and jumping to a round (Section 15) | A run and its event log replay identically in the app, and every replayed round matches the run's recorded rows |
-| M11 | Correctness: fix known data and rules bugs; replace the placeholder statistical tests | `NFR-STRAT-004` and `NFR-RUN-003` are active, and the fixed requirements have tests |
+| M11 | Correctness: fix known data and rules bugs; replace the placeholder statistical tests | `FR-ENGINE-010`, `NFR-STRAT-004` and `NFR-RUN-003` are active, and the fixed requirements have tests |
 | M12 | Strategies: the missing Section 6 options and defaults, a real `basic_action` and `basic_computed` agreement, `validate` and `bench`, the Illustrious 18, the whole-shoe oracle and the perfect counter | `FR-STRAT-017`..`026`, `FR-RUN-015`..`016` and `FR-IO-017`..`018` are active |
 | M13 | Betting and funds: bettors, table limits, bankroll sessions, risk results | Every `BET` requirement is active |
 | M14 | History and ML data: Excel summary, Parquet tables, example notebook, Gymnasium environment | `FR-IO-019`..`021` and `FR-RUN-017`..`018` are active, first proof included |

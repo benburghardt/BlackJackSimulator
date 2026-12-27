@@ -190,6 +190,30 @@ with a normal full shuffle.
 
 ---
 
+### FR-ENGINE-010 — A player blackjack never gets a play decision
+
+**Status:** draft
+**Behavior:** A player dealt a blackjack is never asked to hit, stand, double,
+split or surrender during play. The hand waits for settlement: a push if the
+dealer also has blackjack, otherwise the blackjack payout.
+
+**Constraints:**
+- When the dealer has blackjack under US peek, the default, the round already
+  ends at the peek and nobody plays (`FR-ENGINE-004`, SPEC §5.2 step 6).
+- Insurance, even money and early surrender are answered before the peek and
+  do not change.
+
+**Acceptance:**
+- With a strategy that always hits or doubles, every player blackjack keeps
+  two cards and settles as a blackjack win or a push.
+
+**Notes:** Not true yet: when the dealer has no blackjack, the engine asks a
+player blackjack for a play, and hitting or doubling it loses the blackjack
+payout. Strategies that stand on soft 21 are unaffected; `random`, `noisy`,
+`explore` and an `Env` agent are not.
+
+---
+
 ### NFR-ENGINE-001 — No heap allocation per round in hot path
 
 **Status:** active
@@ -213,12 +237,6 @@ the oracle strategies that clone the table to explore alternatives.
 - I/O and output formats — lives in `RUN` domain
 - Choosing bets, and bankrolls: domain `BET`, see [bet.md](bet.md)
 - Continuous shuffling machine — not planned
-
-## Open questions
-
-- For the owner: should a dealer who beats both hands of a split, for example
-  by drawing to 21, ever cost one bet in total? Standard rules lose each
-  hand's bet (−2 units), and that stays the behavior until decided. The owner
-  wants to see how the choice affects training. This is separate from a dealer
-  natural under ENHC `original_bet_only`, which costs one original bet in
-  total even after splits and doubles.
+- A setting that costs one bet in total when the dealer beats both hands of a
+  split. Each hand loses its own bet (SPEC §5.3); the owner decided on
+  2026-12-26 that this is the only rule
