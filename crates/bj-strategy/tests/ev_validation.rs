@@ -263,3 +263,17 @@ fn computed_chart_6d_s17_early_surrender_matches_reference() {
     let late = compute_basic_chart(&rules);
     assert_eq!(rows(&late, ace), (vec![16], vec![], vec![]));
 }
+
+/// 8-8 against an ace under H17 with late surrender: surrender, and split if
+/// surrender is not available (a hand from an earlier split). [FR-STRAT-012]
+#[test]
+fn computed_chart_splits_a_pair_it_would_rather_surrender() {
+    use bj_core::rules::SurrenderRule;
+    let rules = Rules {
+        dealer_hits_soft_17: true,
+        surrender: SurrenderRule::Late,
+        ..Rules::default()
+    };
+    let chart = compute_basic_chart(&rules);
+    assert_eq!(chart.pairs[7][9], bj_strategy::CellCode::Rp);
+}

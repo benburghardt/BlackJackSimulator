@@ -613,13 +613,10 @@ pub fn pair_cell_code(
 
     let split_ev = ev_split(pair_value, comp, up_value, dd, rules, player_cache);
 
-    // Best non-split EV
+    // Best EV of playing the hand without splitting
     let mut best_non_split = non_split_evs.stand.max(non_split_evs.hit);
     if let Some(dbl) = non_split_evs.double {
         best_non_split = best_non_split.max(dbl);
-    }
-    if let Some(surr) = non_split_evs.surrender {
-        best_non_split = best_non_split.max(surr);
     }
 
     // Also compute split EV with DAS disabled to determine P vs Ph.
