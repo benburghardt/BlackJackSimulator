@@ -55,7 +55,8 @@ impl FromStr for CellCode {
 
 impl fmt::Display for CellCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+        // `pad` honors a width, which a chart grid asks for.
+        f.pad(match self {
             CellCode::H => "H",
             CellCode::S => "S",
             CellCode::Dh => "Dh",

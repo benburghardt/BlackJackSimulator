@@ -66,7 +66,7 @@ class WithoutGymnasium(unittest.TestCase):
             "except ImportError as e: print(e)"
         )
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-        self.assertIn("bjsim[gym]", out.stdout)
+        self.assertIn('pip install -e "crates/bj-py[gym]"', out.stdout)
 
 
 @unittest.skipUnless(HAS_GYM, "needs the gym extra")

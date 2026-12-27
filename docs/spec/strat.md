@@ -134,7 +134,7 @@ and even money are always the base strategy's.
 **Status:** active
 
 `bjsim strategy show <id|path>` prints the chart as a formatted terminal grid
-with hard, soft, and pairs sections.
+with hard, soft, and pairs sections, each cell under its up-card.
 
 ### NFR-STRAT-001 — CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead
 
@@ -196,15 +196,23 @@ dealt against the up-card; a pair that is split is left out, having its own row.
 **Status:** active
 
 `bjsim strategy compute --rules <rules.toml> -o <out.toml>` generates a
-computed basic strategy chart and writes it as TOML. Accepts both experiment
-config files and standalone rules files.
+computed basic strategy chart and writes it as TOML. `-o` is short for
+`--output`. Accepts both experiment config files and standalone rules files, with
+or without a `[rules]` heading.
+
+**Constraints:**
+- Rules left out of either kind of file take the defaults of an experiment. A key
+  that is no rule is an error.
+- An experiment whose `[sweep]` varies a rule is refused with what to do instead,
+  since it has several sets of rules. Any other sweep is no obstacle.
 
 ### FR-STRAT-014 — `strategy diff` CLI shows cell differences between two charts
 
 **Status:** active
 
 `bjsim strategy diff <a> <b> [--rules <rules.toml>]` loads two charts and
-prints all cells that differ, organized by section (hard/soft/pairs).
+prints all cells that differ, organized by section (hard/soft/pairs). `--rules`
+takes the files that `FR-STRAT-013` does.
 
 ### NFR-STRAT-002 — Memoized by (composition, dealer/player state); chart computed once per rules hash
 

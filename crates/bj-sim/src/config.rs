@@ -275,16 +275,7 @@ impl ExperimentConfig {
 
         // Parse rules: start from defaults, overlay TOML values.
         let mut rules = match raw.rules {
-            Some(val) => {
-                // Merge defaults with TOML overrides by deserializing into Rules
-                // after merging with default TOML representation.
-                let default_val = toml::Value::try_from(Rules::default())
-                    .map_err(|e| SimError::Config(format!("internal default serialization: {e}")))?;
-                let merged = merge_toml_tables(default_val, val);
-                merged
-                    .try_into::<Rules>()
-                    .map_err(|e| SimError::Config(format!("rules: {e}")))?
-            }
+            Some(val) => rules_over_defaults(val)?,
             None => Rules::default(),
         };
 
@@ -401,6 +392,17 @@ impl ExperimentConfig {
         let text = std::fs::read_to_string(path)?;
         Self::from_toml(&text)
     }
+}
+
+/// Rules from a table that may leave keys out. A key that is no rule is an
+/// error. [FR-RUN-001] [FR-STRAT-013]
+pub fn rules_over_defaults(given: toml::Value) -> Result<Rules, SimError> {
+    // Merged as TOML, so that `Rules` itself still needs every key.
+    let default_val = toml::Value::try_from(Rules::default())
+        .map_err(|e| SimError::Config(format!("internal default serialization: {e}")))?;
+    merge_toml_tables(default_val, given)
+        .try_into::<Rules>()
+        .map_err(|e| SimError::Config(format!("rules: {e}")))
 }
 
 /// Accept both seat param forms: flat keys beside `strategy`, and the

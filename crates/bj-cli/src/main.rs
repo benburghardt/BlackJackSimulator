@@ -75,12 +75,12 @@ enum StrategyAction {
     },
     /// Compute optimal basic strategy chart from rules [FR-STRAT-013]
     Compute {
-        /// Path to a TOML file containing [rules] (experiment config or standalone)
+        /// Experiment file, or a TOML file with only rules. Rules left out take their defaults
         #[arg(long)]
         rules: PathBuf,
-        /// Output path for the computed chart TOML
-        #[arg(short, long)]
-        o: PathBuf,
+        /// Where to write the computed chart
+        #[arg(short, long, alias = "o", value_name = "FILE")]
+        output: PathBuf,
     },
     /// Show cell differences between two charts [FR-STRAT-014]
     Diff {
@@ -88,7 +88,7 @@ enum StrategyAction {
         a: String,
         /// Second chart: "book_card", "basic_computed", or path to TOML file
         b: String,
-        /// Path to rules TOML (required when using "basic_computed")
+        /// Rules file as for `compute` (required when using "basic_computed")
         #[arg(long)]
         rules: Option<PathBuf>,
     },
@@ -110,13 +110,13 @@ fn main() -> Result<()> {
                 print!("{}", bj_strategy::show::format_chart(&chart));
                 Ok(())
             }
-            StrategyAction::Compute { rules, o } => {
+            StrategyAction::Compute { rules, output } => {
                 let parsed_rules = load_rules(&rules)?;
                 eprintln!("Computing basic strategy chart...");
                 let chart = bj_strategy::computed::compute_basic_chart(&parsed_rules);
-                bj_strategy::loader::write_chart_file(&o, &chart)
-                    .with_context(|| format!("writing chart to {}", o.display()))?;
-                eprintln!("Chart written to {}", o.display());
+                bj_strategy::loader::write_chart_file(&output, &chart)
+                    .with_context(|| format!("writing chart to {}", output.display()))?;
+                eprintln!("Chart written to {}", output.display());
                 Ok(())
             }
             StrategyAction::Diff { a, b, rules } => {
@@ -415,33 +415,43 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
     }
 }
 
-/// Load rules from a TOML file. Supports both experiment configs and standalone [rules] files.
+/// Load rules from an experiment, or from a file that holds only rules, with or
+/// without a `[rules]` heading. Keys left out take an experiment's defaults.
+/// [FR-STRAT-013] [FR-STRAT-014]
 fn load_rules(path: &Path) -> Result<bj_core::Rules> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading rules from {}", path.display()))?;
+    parse_rules(&text).with_context(|| format!("reading rules from {}", path.display()))
+}
 
-    // Try parsing as a full experiment config first.
-    let as_experiment = bj_sim::ExperimentConfig::from_toml(&text);
-    if let Ok(config) = as_experiment {
-        return Ok(config.rules);
+fn parse_rules(text: &str) -> Result<bj_core::Rules> {
+    let mut table: toml::Table = toml::from_str(text)?;
+    if table.contains_key("experiment") {
+        let mut expansion = bj_sim::expand_sweep(text, &Default::default())?;
+        let swept: Vec<_> = expansion.keys.iter().filter(|k| k.starts_with("rules.")).cloned().collect();
+        if !swept.is_empty() {
+            anyhow::bail!(
+                "the [sweep] of this experiment varies {}, so it has more than one set of rules: \
+                 copy its [rules] to a file of its own, set the values you want there, and give that file",
+                swept.join(", ")
+            );
+        }
+        return Ok(expansion.points.remove(0).config.rules);
     }
-
-    // Try parsing as a standalone rules table.
-    #[derive(serde::Deserialize)]
-    struct RulesWrapper {
-        rules: bj_core::Rules,
-    }
-    if let Ok(wrapper) = toml::from_str::<RulesWrapper>(&text) {
-        return Ok(wrapper.rules);
-    }
-    // An experiment that does not load has its own reason to give.
-    if toml::from_str::<toml::Table>(&text).is_ok_and(|t| t.contains_key("experiment")) {
-        as_experiment.with_context(|| format!("reading rules from {}", path.display()))?;
-    }
-
-    // Try parsing directly as Rules.
-    toml::from_str::<bj_core::Rules>(&text)
-        .with_context(|| format!("parsing rules from {}", path.display()))
+    let given = match table.remove("rules") {
+        Some(rules) => {
+            // The other sections of an experiment may stand beside [rules].
+            const SECTIONS: [&str; 4] = ["seats", "betting", "bankroll", "output"];
+            if let Some(key) = table.keys().find(|k| !SECTIONS.contains(&k.as_str())) {
+                anyhow::bail!("unexpected `{key}` outside [rules]");
+            }
+            rules
+        }
+        None => toml::Value::Table(table),
+    };
+    let rules = bj_sim::config::rules_over_defaults(given)?;
+    rules.validate()?;
+    Ok(rules)
 }
 
 /// Print cell-by-cell differences between two charts.
