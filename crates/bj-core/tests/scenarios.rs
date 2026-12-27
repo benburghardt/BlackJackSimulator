@@ -1079,7 +1079,8 @@ fn exhausted_shoe_reshuffles_discards_mid_round() {
             mid_round_refills += 1;
             assert!(result.shuffled);
             assert!(table.needs_shuffle(), "next round must start on a full shuffle");
-            // A refilled shoe has no burn card, so unseen == undealt exactly.
+            // A refilled shoe has no burn card and the hole card is face up by
+            // now, so unseen == undealt exactly.
             let rem: u16 = table.shoe().remaining_by_value().iter().sum();
             assert_eq!(rem as usize, table.shoe().cards_remaining());
         }
@@ -1159,4 +1160,154 @@ fn events_even_money_seat_is_settled() {
         })
         .collect();
     assert_eq!(settles, vec![result.seats[0].total_net]);
+}
+
+// ---------------------------------------------------------------------------
+// Visible composition: the face-down hole card is unseen [FR-ENGINE-002]
+// ---------------------------------------------------------------------------
+
+#[test]
+fn hole_card_stays_in_visible_composition_until_revealed() {
+    // P: T+3, D: A up, 5 in the hole (no BJ). The shoe holds a single 5, so a
+    // composition without it would give the hole card away.
+    let shoe = vec![c(TEN), c(ACE), c(THREE), c(FIVE), c(TWO), c(TEN), c(TEN)];
+    let mut table = Table::with_shoe(one_seat(), Shoe::from_order(shoe));
+
+    let mut step = table.begin_round(&mut ());
+    let Step::NeedInsurance { ref view, .. } = step else { panic!("expected insurance") };
+    assert_eq!(view.remaining_by_value[5], 1, "insurance view leaks the hole card");
+    assert_eq!(view.cards_remaining, 3);
+
+    step = table.apply(Decision::Insurance(false), &mut ());
+    let Step::NeedDecision { ref view, .. } = step else { panic!("expected decision") };
+    assert_eq!(view.remaining_by_value[5], 1, "decision view leaks the hole card");
+    assert!(view.hole_card.is_none());
+
+    step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert!(matches!(step, Step::NeedDecision { .. }));
+    assert_eq!(table.shoe().remaining_by_value()[2], 0, "a face-up card is seen");
+    assert_eq!(table.shoe().remaining_by_value()[5], 1);
+
+    step = table.apply(Decision::Play(Action::Stand), &mut ());
+    assert!(matches!(step, Step::RoundComplete(_)));
+    assert_eq!(table.shoe().remaining_by_value()[5], 0, "revealed at dealer play");
+}
+
+#[test]
+fn hole_card_leaves_visible_composition_when_peek_finds_blackjack() {
+    let shoe = vec![c(TEN), c(TEN), c(NINE), c(ACE), c(TWO)];
+    let mut table = Table::with_shoe(one_seat(), Shoe::from_order(shoe));
+    assert!(matches!(table.begin_round(&mut ()), Step::RoundComplete(_)));
+    assert_eq!(table.shoe().remaining_by_value()[1], 0);
+    assert_eq!(table.shoe().remaining_by_value()[2], 1);
+}
+
+/// Rebuilds, from face-up cards alone, what a player at the table has seen.
+#[derive(Default)]
+struct SeenCards {
+    since_shuffle: [u16; 11],
+    on_table: [u16; 11],
+    hole_hidden: bool,
+    in_round: bool,
+    refilled: bool,
+    /// Every card was on the table, so a second full shoe was opened. The
+    /// hole card still belongs to the first one.
+    fresh_shoe: bool,
+}
+
+impl SeenCards {
+    fn see(&mut self, card: bj_core::Card) {
+        self.since_shuffle[card.value() as usize] += 1;
+        self.on_table[card.value() as usize] += 1;
+    }
+}
+
+impl bj_core::Observer for SeenCards {
+    fn observe(&mut self, event: &bj_core::GameEvent) {
+        use bj_core::{DealTarget, GameEvent};
+        match *event {
+            GameEvent::Shuffle => {
+                let on_table: u16 = self.on_table.iter().sum::<u16>() + self.hole_hidden as u16;
+                self.fresh_shoe = self.in_round && on_table == 52;
+                self.since_shuffle =
+                    if self.in_round && !self.fresh_shoe { self.on_table } else { [0; 11] };
+                self.refilled = self.in_round;
+            }
+            GameEvent::Deal { to: DealTarget::DealerHole, .. } => self.hole_hidden = true,
+            GameEvent::HoleCardRevealed { card } => {
+                self.hole_hidden = false;
+                self.see(card);
+            }
+            GameEvent::Deal { card, .. } | GameEvent::DealerDraw { card } => {
+                self.in_round = true;
+                self.see(card);
+            }
+            GameEvent::RoundEnd => {
+                self.in_round = false;
+                self.on_table = [0; 11];
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The composition every strategy receives is exactly "full shoe minus the
+/// cards seen", through burns, reveals and mid-round refills. [FR-ENGINE-009]
+#[test]
+fn visible_composition_is_full_shoe_minus_seen_cards() {
+    use rand::SeedableRng;
+
+    let rules = Rules { decks: 1, penetration: 0.9, seats: 7, ..Rules::default() };
+    let full: [u16; 11] = [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 16];
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(1);
+    let mut table = Table::new(rules);
+    let mut seen = SeenCards::default();
+    let mut checked_after_refill = 0;
+    let mut checked_fresh_shoe = 0;
+    table.shuffle_and_burn(&mut rng, &mut seen);
+
+    for _ in 0..2_000 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut seen);
+        }
+        let mut step = table.begin_round(&mut seen);
+        loop {
+            let (d, remaining, undealt) = match step {
+                Step::RoundComplete(_) => break,
+                Step::NeedDecision { ref view, .. } => {
+                    let a = if view.allowed.is_allowed(Action::Split) {
+                        Action::Split
+                    } else if view.best_total < 21 && view.allowed.is_allowed(Action::Hit) {
+                        Action::Hit
+                    } else {
+                        Action::Stand
+                    };
+                    (Decision::Play(a), view.remaining_by_value, view.cards_remaining)
+                }
+                Step::NeedInsurance { ref view, .. } => {
+                    (Decision::Insurance(false), view.remaining_by_value, view.cards_remaining)
+                }
+                Step::NeedEvenMoney { ref view, .. } => {
+                    (Decision::EvenMoney(false), view.remaining_by_value, view.cards_remaining)
+                }
+            };
+            let mut expected = full;
+            if seen.fresh_shoe && seen.hole_hidden {
+                expected[table.dealer_hole_card().unwrap().value() as usize] += 1;
+                checked_fresh_shoe += 1;
+            }
+            for v in 1..=10 {
+                assert_eq!(remaining[v] + seen.since_shuffle[v], expected[v], "value {v}");
+            }
+            // Unseen cards are the undealt ones, the hole card and the burn
+            // card; a refill shuffles the burn card back in.
+            let burned = usize::from(!seen.refilled);
+            let unseen: u16 = remaining.iter().sum();
+            assert_eq!(unseen as usize, undealt + seen.hole_hidden as usize + burned);
+            checked_after_refill += seen.refilled as u32;
+            step = table.apply(d, &mut seen);
+        }
+    }
+    assert!(checked_after_refill > 0, "no decision followed a mid-round refill");
+    assert!(checked_fresh_shoe > 0, "never ran out with every card on the table");
 }

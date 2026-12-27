@@ -51,8 +51,16 @@ current round finishes, then the shoe reshuffles before the next round. After
 each shuffle, `burn_cards` cards are discarded face-down — counted as dealt
 but not included in counts (unseen).
 
+The composition given to strategies, the decisions table and `Env` counts what
+a player at the table has not seen: the undealt cards, the burn cards, and the
+US-peek hole card until it is turned up. Only privileged strategies learn the
+hole card, through `NFR-STRAT-003`.
+
 **Acceptance:**
-- Per-rank remaining counts are always consistent with actual remaining cards.
+- Per-rank remaining counts always equal the full shoe minus the face-up cards
+  dealt since the last shuffle.
+- `cards_remaining` and the true count's decks use the undealt cards only, so
+  they exclude the burn cards and the hole card.
 - Cut card mid-round: round completes, next round starts with a fresh shuffle.
 - Running out of cards entirely mid-round: see `FR-ENGINE-009`.
 - Burn cards reduce `cards_remaining` but do not affect running count.
@@ -184,7 +192,7 @@ with a normal full shuffle.
 - 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
   round completes.
 - After a refill, per-value remaining counts equal the full shoe minus the
-  cards on the table.
+  face-up cards on the table.
 
 **Decision:** [ADR-0003](../decisions/0003-shoe-exhaustion-reshuffles-discards.md)
 

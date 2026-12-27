@@ -251,13 +251,14 @@ Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016
 |---|---|---|
 | `Card(u8)` | A rank code 0–12 | `value()` returns 1–10; no suit |
 | `Hand` | A player or dealer hand | `SmallVec<[Card; 8]>` — no heap for ≤8 cards |
-| `Shoe` | The dealing container | `remaining_by_value` always consistent with actual remaining cards |
+| `Shoe` | The dealing container | `remaining_by_value` counts unseen cards: undealt, burned, and a face-down hole card |
 | `Table` | A table with rules, shoe, seats | `RoundPhase` is private; callers see only `Step` |
 | `Rules` | All configurable table rules | `validate()` rejects incompatible combinations |
 
 ### Invariants
 
-- `remaining_by_value[v]` decrements on `deal()`, not on `burn()` (burns are unseen).
+- `remaining_by_value[v]` decrements when a card is dealt or turned face up, not on
+  `burn()` or for the face-down hole card (both are unseen).
 - A shoe that runs dry mid-round is refilled from the discards, never left
   empty (`FR-ENGINE-009`).
 - A natural 21 after a split is not blackjack.
