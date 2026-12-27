@@ -343,9 +343,37 @@ and plays the theoretically perfect game for that arrangement. It serves as
 the ceiling other strategies are compared with, and as a source of ML
 training data.
 
-`oracle_shoe` (`FR-STRAT-016`) already knows the order, but optimizes only the
-current round. Objective, algorithm, limits, and whether this replaces or
-joins `oracle_shoe`: pending the oracle study.
+`oracle_shoe` (`FR-STRAT-016`) takes an `objective`:
+
+- `"round"`: the best net for the current round, as today.
+- `"shoe"`: the best total net for its seat from the current position to the
+  cut card. An optional `round_cost` (default 0) is subtracted for each round
+  played, which finds the plan with the highest average per round.
+
+**Constraints:**
+- `shoe` is the ceiling per shoe, not strictly per round, so results report
+  both net per round and net per shoe.
+- A round that ends at or past the cut ends the plan: the next shoe is unknown.
+- The plan is kept for the shoe, and solved again if play is not where the
+  plan expected.
+- An unknown objective is rejected at load. So is `shoe` beside a `random`,
+  `noisy` or `explore` seat, whose play cannot be predicted. The limit of one
+  oracle per table stays.
+- Under either objective, the look-ahead gives other seats the same view they
+  get in play. Today it leaves out the hole card, so an `oracle_hole` neighbor
+  is mispredicted (found by reading the code, not reproduced).
+
+**Acceptance:**
+- Equals brute force on at least 1,000 random small shoes.
+- Equals the owner's example program, at a fixed 1-unit bet, on committed
+  fixture shoes.
+- Heads-up with no `round_cost`, the `shoe` total is never below `round`'s on
+  the same shoe.
+- Results are identical for any thread count (`NFR-RUN-002`).
+
+**Depends on:** `FR-STRAT-016`
+**Decision:** [ADR-0009](../decisions/0009-oracle-shoe-objective-and-counter-split-ev.md),
+with prototype results
 
 ### FR-STRAT-026 — Perfect counter plays by the exact composition of the unseen cards
 
@@ -355,11 +383,42 @@ joins `oracle_shoe`: pending the oracle study.
 exact composition of every card it has not seen, but no future card and not
 the dealer's face-down card, and plays by probability.
 
-**Constraints:**
-- The dealer's hole card counts as unseen until it is revealed. So do burned
-  cards.
+`perfect_counter` picks the legal action with the highest expected value given
+the unseen composition: the undealt cards, the burn cards and the hidden hole
+card together (`FR-ENGINE-002`).
 
-Algorithm, approximations and speed: pending the oracle study.
+**Constraints:**
+- Each card drawn while evaluating is removed from the composition. After a
+  peek, both the player's draws and the dealer's hand are conditioned on the
+  dealer not having blackjack. Early surrender is weighed before the peek.
+- It takes insurance exactly when the chance of a ten is above 1/3, and even
+  money when (1 − p) × blackjack payout is below 1, where p is the chance of a
+  dealer blackjack.
+- Split EV is exact, resplits included, for a fixed way of playing the hands
+  after the split. It ignores that later hands can adapt to cards seen in
+  earlier ones, so it slightly undervalues splitting. Play itself is
+  re-evaluated at every decision.
+- It has its own EV calculation. The `basic_computed` one keeps the
+  composition fixed (D-003, D-004) and stays as it is.
+- It needs to know how many hands its seat currently holds, which the decision
+  view does not carry today.
+
+**Acceptance:**
+- Non-pair EVs match the published
+  [six-deck S17 table](https://wizardofodds.com/games/blackjack/appendix/9/6ds17r4/)
+  within 0.00001.
+- Split EVs equal enumeration of the same fixed policy within 1e-9 on tiny
+  shoes.
+- Swapping the hidden hole card with an undealt card never changes a decision.
+- Insurance follows the rule above on either side of 1/3.
+
+**Notes:** A design prototype, not repo code, played about 970 rounds per
+second per core under S17. It gained 0.0022 units per round over
+`basic_computed` from play and 0.00024 from insurance. At flat bets that is
+too small to see in ordinary run lengths (SPEC §1.3), so compare the two
+strategies' EVs decision by decision as well as their realized results.
+
+**Decision:** [ADR-0009](../decisions/0009-oracle-shoe-objective-and-counter-split-ev.md)
 
 ## Out of scope
 
@@ -375,3 +434,8 @@ All for the owner:
   `p_insurance`, which wins, or is that an error?
 - Published Illustrious 18 indices are for particular rules. Which source, and
   what should happen under rules it does not cover, such as H17 or one deck?
+- Proposed, awaiting the owner: `shoe` becomes the headline oracle in
+  comparisons (`FR-STRAT-025`). Until then `round` stays the default.
+- The owner's example also chooses each round's bet and can respect a
+  bankroll. `FR-STRAT-025` plans play for 1-unit bets. Once M13 adds bets,
+  should the oracle choose its own, or plan around its seat's bettor?

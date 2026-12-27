@@ -308,9 +308,11 @@ All for the owner, before the M14 format change:
   outcome depends on basic strategy playing out the rest of the hand, so
   discovery is not independent of the answer. Suggested: use `scope = "all"`
   for the first proof.
-- SPEC §9.1 lists `run_id` in the hands table, but it is not written. The
-  decisions table has no `config_id`, so the rows of a sweep's points cannot
-  be told apart once read together. Add both in M14?
+- SPEC §9.1 lists `run_id` in the hands table, but it is not written. Add it
+  in M14?
+- Proposed, awaiting the owner: the decisions table stores the perfect
+  counter's EV for each legal action (`FR-STRAT-026`) as training labels for
+  `FR-IO-020`. At the prototype's speed this would slow such runs greatly.
 - SPEC §8.4 and §9.3 also describe a git commit in the manifest, an
   `aggregates.parquet` and compressed CSV, none of them built or in the
   approved scope. Are they still wanted?
