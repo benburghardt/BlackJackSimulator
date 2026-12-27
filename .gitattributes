@@ -1,3 +1,5 @@
 # `cargo tauri dev` rewrites this file with LF. Checked out with CRLF, as
 # core.autocrlf=true does, it would show as modified every time.
 /crates/bj-viz/Cargo.toml text eol=lf
+# Runs record the SHA-256 of a model file, which must not depend on the checkout.
+/strategies/*.json text eol=lf
