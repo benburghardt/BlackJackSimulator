@@ -308,7 +308,7 @@ fn viewer_handles_chunks_that_end_early() {
     let mut log = Vec::new();
     write_event_log(&config, u64::MAX, &mut log).unwrap();
     let log = String::from_utf8(log).unwrap();
-    assert!(log.starts_with("{\"bjsim_events\":2"), "{}", &log[..40]);
+    assert!(log.starts_with("{\"bjsim_events\":3"), "{}", &log[..40]);
     let now = chrono::Utc::now();
     let manifest = bj_sim::Manifest::build(&config, &result, now, now, 1, toml).to_json();
     let lengths: Vec<u64> =
