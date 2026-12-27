@@ -77,17 +77,17 @@ pub fn resolve_strategy(
             Ok(Box::new(ChartStrategy::new(computed_chart(rules), das)))
         }
         "dealer_mimic" => {
-            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
+            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", rules.dealer_hits_soft_17)?; // [FR-STRAT-020]
             Ok(Box::new(DealerMimic::new(hit_soft_17)))
         }
         "random" => {
-            let p_insurance = get_f64_param(&seat.params, "p_insurance", 0.0)?;
+            let p_insurance = get_probability(&seat.params, "p_insurance", 0.5)?; // [FR-STRAT-019]
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
             let base_name = get_string_param(&seat.params, "base")?
                 .ok_or_else(|| SimError::Strategy("noisy strategy requires 'base' param".into()))?;
-            let error_rate = get_f64_param(&seat.params, "error_rate", 0.0)?;
+            let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
             let base_seat = SeatConfig {
                 strategy: base_name,
                 params: Default::default(),
@@ -153,19 +153,23 @@ fn get_bool_param(
     }
 }
 
-fn get_f64_param(
+fn get_probability(
     params: &std::collections::HashMap<String, toml::Value>,
     key: &str,
     default: f64,
 ) -> Result<f64, SimError> {
-    match params.get(key) {
-        Some(toml::Value::Float(f)) => Ok(*f),
-        Some(toml::Value::Integer(i)) => Ok(*i as f64),
-        Some(other) => Err(SimError::Strategy(format!(
-            "param '{key}' must be a number, got {other}"
-        ))),
-        None => Ok(default),
+    let p = match params.get(key) {
+        Some(toml::Value::Float(f)) => *f,
+        Some(toml::Value::Integer(i)) => *i as f64,
+        Some(other) => {
+            return Err(SimError::Strategy(format!("param '{key}' must be a number, got {other}")))
+        }
+        None => default,
+    };
+    if !(0.0..=1.0).contains(&p) {
+        return Err(SimError::Strategy(format!("param '{key}' must be between 0 and 1, got {p}")));
     }
+    Ok(p)
 }
 
 fn get_string_param(
