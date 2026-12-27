@@ -136,7 +136,12 @@ impl Default for KellyBettor {
 
 impl Bettor for KellyBettor {
     fn bet(&mut self, view: &BetView) -> u32 {
-        let edge = self.base_edge + self.edge_per_count * view.true_count as f64;
+        // Not `view.true_count`: an `f32` can fall short of a whole count.
+        let count = match view.cards_remaining {
+            0 => 0.0,
+            cards => view.running_count as f64 * 52.0 / cards as f64,
+        };
+        let edge = self.base_edge + self.edge_per_count * count;
         let units = self.fraction * view.bankroll * edge / Self::VARIANCE;
         // Float error must not take a unit off a bet that comes out whole. A
         // negative bet becomes 0, which the driver raises to the minimum.
@@ -184,6 +189,12 @@ mod tests {
         BetView { bankroll, limits: BetLimits::default(), running_count: 0, true_count, cards_remaining: 200 }
     }
 
+    /// The table a seat sees with `cards_remaining` cards left.
+    fn counted(bankroll: f64, running_count: i16, cards_remaining: usize) -> BetView {
+        let true_count = running_count as f32 / (cards_remaining as f32 / 52.0);
+        BetView { bankroll, limits: BetLimits::default(), running_count, true_count, cards_remaining }
+    }
+
     #[test]
     fn fr_bet_003_a_step_applies_once_its_count_is_reached() {
         let mut spread = SpreadBettor::new(1, SpreadBettor::DEFAULT_STEPS.to_vec());
@@ -200,18 +211,23 @@ mod tests {
     fn fr_bet_004_kelly_bets_the_fraction_of_bankroll_times_edge_over_variance() {
         let mut half = KellyBettor::default();
         // 1000 x (-0.5% + 0.5% x count) / 1.32 / 2
-        for (count, bet) in [(-3.0, 0), (1.0, 0), (1.5, 0), (2.0, 1), (3.0, 3), (4.0, 5), (5.0, 7), (7.0, 11)] {
-            assert_eq!(half.bet(&view(1000.0, count)), bet, "true count {count}");
+        for (half_count, bet) in [(-6, 0), (2, 0), (3, 0), (4, 1), (6, 3), (8, 5), (10, 7), (14, 11)] {
+            assert_eq!(half.bet(&counted(1000.0, half_count, 104)), bet, "true count {half_count} / 2");
         }
         // The note in FR-BET-004: at 200 units, no more than the minimum until about +7.
-        assert_eq!(half.bet(&view(200.0, 6.2)), 1);
-        assert_eq!(half.bet(&view(200.0, 6.3)), 2);
+        assert_eq!(half.bet(&counted(200.0, 31, 260)), 1); // +6.2
+        assert_eq!(half.bet(&counted(200.0, 63, 520)), 2); // +6.3
         // It follows the current bankroll, and a bet that comes out whole is kept.
-        assert_eq!(half.bet(&view(500.0, 5.0)), 3);
+        assert_eq!(half.bet(&counted(500.0, 5, 52)), 3);
         let mut full = KellyBettor { fraction: 1.0, base_edge: 0.0, edge_per_count: 0.01 };
         for units in 1..=12 {
-            assert_eq!(full.bet(&view(132.0 * units as f64, 1.0)), units);
+            assert_eq!(full.bet(&counted(132.0 * units as f64, 1, 52)), units);
         }
+        // 2 x 33 x 6% / 1.32 = 3 at +13, which the `f32` count puts just below.
+        let mut double = KellyBettor { fraction: 2.0, ..KellyBettor::default() };
+        assert!(counted(33.0, 1, 4).true_count < 13.0);
+        assert_eq!(double.bet(&counted(33.0, 1, 4)), 3);
+        assert_eq!(double.bet(&counted(33.0, 0, 0)), 0);
     }
 
     #[test]

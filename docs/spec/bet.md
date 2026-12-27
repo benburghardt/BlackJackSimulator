@@ -33,7 +33,9 @@ bettor = { type = "kelly", fraction = 0.5, base_edge = -0.005, edge_per_count = 
 bettor = { type = "martingale", units = 1 }
 ```
 
-`units` is the bet to start from: the table minimum unless set.
+`units` is the bet to start from: the table minimum unless set. For `spread` it
+is the bet below the first step. It does not scale the steps, so set `steps` too
+when raising it.
 
 ## Vocabulary
 
@@ -93,6 +95,8 @@ The default:
 - A step applies once the true count reaches it: 1.9 still bets 1 unit.
 - A step above the table maximum bets the maximum, so one spread can be tried
   at several tables.
+- A spread that bets less at a higher count, once its bets are moved into the
+  table limits, is rejected at load.
 
 ---
 
@@ -107,8 +111,8 @@ count.
 - It needs a bankroll; a seat with unlimited funds is rejected at load.
 - Kelly bet = bankroll × edge ÷ 1.32, the variance of one hand (SPEC
   §1.3's standard deviation, squared). Edge = −0.5% + 0.5% × true count, both
-  numbers configurable. The result is rounded down to whole units, and never
-  below the table minimum.
+  numbers configurable, the second not below 0. The result is rounded down to
+  whole units, and never below the table minimum.
 
 **Notes:** With those values and a 200-unit bankroll, half Kelly stays at the
 1-unit minimum until about true count +7, so the shipped example Kelly
@@ -230,7 +234,8 @@ Definitions:
   independent sample is the session, not the round.
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
-- N0 and SCORE are left blank when the mean net is not positive.
+- N0 and SCORE are left blank when the mean net is not positive, a mean of
+  zero up to rounding error included.
 - Without a bankroll, risk of ruin and drawdown are not reported.
 - They appear in the manifest, the `bjsim run` summary and the Python
   `summary`. With a bankroll the interval of the mean net uses sessions as its
@@ -244,6 +249,11 @@ Definitions:
 
 **Notes:** Risk of ruin is per session. It says nothing about playing the same
 bankroll for longer.
+
+Without a bankroll, intervals treat rounds as independent. For an `oracle_shoe`
+with `objective = "shoe"` they are wider than they need to be: in 1M six-deck
+rounds, relative to its mean, about twice as wide as the interval of the net per
+shoe.
 
 **Interfaces:** the workbook sheets are `FR-IO-021`
 
@@ -274,7 +284,9 @@ With a bankroll, the plan follows the seat's money, whether the oracle chooses
 the bets or a flat bettor sets them. It ends with the most money possible at the
 cut card, at the end of the session or when ruined, whichever comes first. It
 accounts for doubles, splits and insurance the seat cannot fund
-(`FR-BET-007`).
+(`FR-BET-007`). It may insure in order to lose, or answer even money for less,
+because more money does not always end better. A seat's own `insurance` setting
+still decides its insurance.
 
 **Constraints:**
 - Flat bets remain the standard for comparing playing skill.

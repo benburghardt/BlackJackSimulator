@@ -30,7 +30,8 @@ With unlimited funds the position is still enough: the best bet is the table
 maximum on a round that will be won and the minimum on any other.
 
 With a bankroll the plan is exact over position, rounds left and money, in
-tenths of a unit. No amount is dropped in favor of a larger one. The work stays
+tenths of a unit. No amount is dropped in favor of a larger one, and for the same
+reason both answers to insurance and even money are searched. The work stays
 small because, from some amount up, the plan for unlimited funds can be played
 throughout and nothing beats it; `money_plan` derives that amount for each
 position.

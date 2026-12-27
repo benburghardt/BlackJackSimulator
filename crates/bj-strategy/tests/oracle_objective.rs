@@ -4,6 +4,8 @@
 //! The random shoes are real one-deck shoes with most cards burned, so they are
 //! small enough to search exhaustively and some of them run out mid-round.
 
+use std::collections::HashMap;
+
 use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
 use bj_core::{Action, Card, Decision, Shoe, Stake, Step, Table};
 use bj_strategy::{
@@ -639,6 +641,52 @@ impl Game {
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
+    /// `brute_force` for a seat alone, as the money it ends with. It remembers
+    /// what each amount leads to, which whole shoes need.
+    fn best_end(&self, table: &Table, known: &mut HashMap<(usize, u64, i64), f64>) -> f64 {
+        if self.is_over(table) {
+            return self.bankroll;
+        }
+        let key = (table.shoe().cards_dealt(), self.rounds_left, (self.bankroll * 10.0).round() as i64);
+        if let Some(&best) = known.get(&key) {
+            return best;
+        }
+        let most = self.limits.max.min(self.bankroll as u32);
+        let bets = self.flat.map_or(self.limits.min..=most, |f| f.min(most)..=f.min(most));
+        // Rounds that end alike, by position and net in tenths.
+        let mut ends = HashMap::new();
+        for bet in bets {
+            let mut t = table.clone();
+            let step = t.begin_round_with(&self.stakes(1, bet), &mut ());
+            let mut open = vec![(t, step)];
+            while let Some((t, step)) = open.pop() {
+                let options: Vec<Decision> = match &step {
+                    Step::RoundComplete(result) => {
+                        let net = result.seats[0].total_net;
+                        let end = (!t.needs_shuffle()).then(|| t.shoe().cards_dealt());
+                        ends.entry((end, (net * 10.0).round() as i64)).or_insert((t, net));
+                        continue;
+                    }
+                    Step::NeedDecision { view, .. } => {
+                        Action::ALL.into_iter().filter(|&a| view.allowed.is_allowed(a)).map(Decision::Play).collect()
+                    }
+                    Step::NeedInsurance { .. } => {
+                        self.insure.map_or(vec![true, false], |i| vec![i]).into_iter().map(Decision::Insurance).collect()
+                    }
+                    Step::NeedEvenMoney { .. } => vec![Decision::EvenMoney(true), Decision::EvenMoney(false)],
+                };
+                for d in options {
+                    let mut t = t.clone();
+                    let next = t.apply(d, &mut ());
+                    open.push((t, next));
+                }
+            }
+        }
+        let best = ends.values().map(|(t, net)| self.after(*net).best_end(t, known)).fold(f64::NEG_INFINITY, f64::max);
+        known.insert(key, best);
+        best
+    }
+
     /// Let the oracle play as a driver does. Returns its total net, less the
     /// round costs, and the game where it stopped.
     fn play(mut self, table: &mut Table, strategies: &mut [Box<dyn Strategy>], rngs: &mut [SeatRng]) -> (f64, Self) {
@@ -753,6 +801,89 @@ fn bankroll_plan_equals_brute_force_on_random_small_shoes() {
     println!("{shoes} shoes: {chosen} chose bets, {limited} short of money, {ruined} ruined, {cut_short} cut short");
     assert!(shoes >= 1_000 && chosen > 500 && limited > 150 && ruined > 40 && cut_short > 150);
 }
+
+/// With 1 unit, the best this game can end with is half a unit, by losing an
+/// insurance bet: declining it leaves a full unit, which must be bet and lost.
+/// [FR-BET-011]
+#[test]
+fn oracle_insures_to_lose_when_that_ends_better() {
+    let cards = "2 9 4 5 10 9 5 1 8 6 10 10 10 7 1 9 10 2 4 10 10 1 9 6 7 6 7 10 3 10 3 10 10 8 10 4 2 10 10 1 5 10 8 7 2 8 5 10 4 3 2 3";
+    let order = cards.split(' ').map(|v| Card::new(v.parse::<u8>().unwrap() - 1)).collect();
+    let mut shoe = Shoe::from_order(order).with_cut(34);
+    shoe.burn(1);
+    let rules = Rules {
+        decks: 1,
+        dealer_hits_soft_17: true,
+        blackjack_payout: 1.2,
+        even_money_offered: true,
+        double_after_split: false,
+        max_split_hands: 3,
+        ..Rules::default()
+    };
+    let mut table = Table::with_shoe(rules, shoe);
+    let limits = BetLimits { min: 1, max: 7 };
+    let game =
+        Game { seat: 0, limits, flat: None, bankroll: 1.0, rounds_left: 5, round_cost: 0.0, insure: None };
+    let mut oracle: Vec<Box<dyn Strategy>> = vec![Box::new(game.oracle())];
+    let (net, _) = game.play(&mut table, &mut oracle, &mut [SeatRng::seed_from_u64(0)]);
+    assert_eq!(net, -0.5);
+}
+
+/// The same check on longer shoes, for seats a round or two from ruin, where
+/// losing an insurance bet or giving up even money can end best.
+/// [FR-BET-011] [FR-BET-007]
+#[test]
+fn low_bankroll_plan_equals_brute_force() {
+    let (mut games, mut ruined, mut wrong) = (0, 0, Vec::new());
+    for seed in 0..LOW_BANKROLL_SHOES {
+        let mut rng = SeatRng::seed_from_u64(seed ^ 0x10BE7);
+        let rules = Rules {
+            decks: 1,
+            seats: 1,
+            burn_cards: 24,
+            insurance_offered: true,
+            penetration: rng.gen_range(0.5..0.9),
+            ..random_rules(&mut rng)
+        };
+        let mut table = Table::new(rules);
+        // Three shoes in four offer insurance in the first round.
+        loop {
+            table.shuffle_and_burn(&mut rng, &mut ());
+            if seed % 4 == 0 || table.shoe().peek_at(1).unwrap().value() == 1 {
+                break;
+            }
+        }
+        let min = rng.gen_range(1..=3);
+        let limits = BetLimits { min, max: min + rng.gen_range(0..=6) };
+        let flat = rng.gen::<bool>().then(|| rng.gen_range(limits.min..=limits.max));
+        let insure = pick(&mut rng, &[None, None, None, None, None, None, Some(true), Some(false)]);
+        let rounds_left = pick(&mut rng, &[2, 3, 5, 500]);
+        let mut known = HashMap::new();
+        for halves in 0..6 {
+            let bankroll = min as f64 + 0.5 * halves as f64;
+            let game = Game { seat: 0, limits, flat, bankroll, rounds_left, round_cost: 0.0, insure };
+            let best = game.best_end(&table, &mut known);
+            let mut oracle: Vec<Box<dyn Strategy>> = vec![Box::new(game.oracle())];
+            if let Some(take) = insure {
+                let setting = if take { InsuranceSetting::Always } else { InsuranceSetting::Never };
+                oracle = vec![Box::new(WithInsurance::new(oracle.remove(0), setting))];
+            }
+            let (_, end) = game.play(&mut table.clone(), &mut oracle, &mut [rng.clone()]);
+            if (end.bankroll - best).abs() > 1e-9 {
+                wrong.push(format!("seed {seed}, {game:?}: ended with {}, best {best}", end.bankroll));
+            }
+            games += 1;
+            ruined += (end.bankroll < min as f64) as u32;
+        }
+    }
+    println!("{games} games, {ruined} ruined");
+    assert!(wrong.is_empty(), "{} wrong of {games}:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(ruined > games / 20);
+}
+
+/// Enough for six games that end worse if the oracle always gives the winning
+/// answer to insurance and even money.
+const LOW_BANKROLL_SHOES: u64 = 5_000;
 
 /// Same totals as the owner's example program choosing its own bets, by its own
 /// limits, with unlimited funds and with bankrolls down to one bet. [FR-BET-011]

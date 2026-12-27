@@ -52,8 +52,8 @@ struct Line {
     /// Doubles, splits and insurance, in half-bets beside the initial bet.
     /// Money can only run out while they are placed, so the sum decides.
     extra: i64,
-    /// Only for a seat too poor to be offered insurance (`FR-BET-007`). One that
-    /// always insures does better without the offer.
+    /// Only for a seat too poor to be offered insurance (`FR-BET-007`), if it is
+    /// set to insure or not. One that chooses can decline to the same effect.
     uninsurable: bool,
 }
 
@@ -131,7 +131,8 @@ impl MoneyPlan {
         ahead: &mut Lookahead,
         range: BetRange,
     ) -> Self {
-        let found = explore_shoe(starts, ahead, true, |lines: &mut Vec<Line>, end, seat, broke| {
+        let short_of_money = !ahead.searches_insurance();
+        let found = explore_shoe(starts, ahead, short_of_money, |lines: &mut Vec<Line>, end, seat, broke| {
             let line = Line::new(end, seat, broke);
             let same = |l: &&mut Line| {
                 (l.end, l.net, l.uninsurable) == (line.end, line.net, line.uninsurable)
@@ -302,7 +303,7 @@ mod tests {
                 seat = Box::new(WithInsurance::new(seat, InsuranceSetting::Always));
             }
             let (mut seats, mut rngs) = ([seat], [rng.clone()]);
-            let mut ahead = Lookahead::new(0, &mut seats, &mut rngs);
+            let mut ahead = Lookahead::with_bankroll(0, &mut seats, &mut rngs);
             let min = rng.gen_range(1..=2);
             let range = BetRange { min, max: min + rng.gen_range(0..=3), fixed: rng.gen() };
             let start = table.shoe().cards_dealt();

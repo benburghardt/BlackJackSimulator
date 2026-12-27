@@ -84,6 +84,11 @@ impl Strategy for WithInsurance {
     }
 
     // [FR-BET-011]
+    fn chooses_insurance(&self) -> bool {
+        false
+    }
+
+    // [FR-BET-011]
     fn plan_round(&mut self, ctx: OracleContext, money: &RoundMoney) -> Option<u32> {
         self.inner.plan_round(ctx, money)
     }

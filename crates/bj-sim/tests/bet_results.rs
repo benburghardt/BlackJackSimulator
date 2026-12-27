@@ -121,6 +121,26 @@ fn bettor_settings_are_checked_at_load() {
     // [FR-BET-004]
     assert!(error("", "\"kelly\"").unwrap().contains("needs a [bankroll]"));
     assert_eq!(error("[bankroll]", "\"kelly\""), None);
+    assert!(error("[bankroll]", "{ type = \"kelly\", edge_per_count = -0.005 }").unwrap().contains("edge_per_count"));
+    assert_eq!(error("[bankroll]", "{ type = \"kelly\", edge_per_count = 0 }"), None);
+    // [FR-BET-003] The bet must not fall as the count rises, within the limits.
+    let limits = "[betting]\nmin_bet = 5\nmax_bet = 10";
+    for (tables, spread, falls) in [
+        ("", "units = 5", Some("from 5 to 2 at a true count of 2")),
+        ("", "steps = [[2, 4], [3, 3]]", Some("from 4 to 3 at a true count of 3")),
+        ("", "units = 5, steps = [[2, 5], [3, 12]]", None),
+        ("", "units = 2", None),
+        // Every bet here is raised to the table minimum or cut to the maximum.
+        (limits, "units = 5", None),
+        (limits, "steps = [[2, 12], [3, 11]]", None),
+        (limits, "units = 9", Some("from 9 to 5 at a true count of 2")),
+    ] {
+        let found = error(tables, &format!("{{ type = \"spread\", {spread} }}"));
+        match falls {
+            Some(why) => assert!(found.as_ref().is_some_and(|e| e.contains(why)), "{spread}: {found:?}"),
+            None => assert_eq!(found, None, "{spread}"),
+        }
+    }
     assert_eq!(error("[bankroll]", "{ type = \"kelly\", fraction = 1, base_edge = -0.004, edge_per_count = 0.006 }"), None);
     for bettor in [
         "{ type = \"kelly\", fraction = 0 }",
@@ -172,6 +192,21 @@ fn fr_bet_009_estimates_match_hand_calculation() {
     // Blank once the seat does not win on average.
     seat.net.push(-4.0);
     assert_eq!((seat.n0(), seat.score()), (None, None));
+
+    // Blank too when the nets cancel out, though their floating-point mean is
+    // just above 0. A real gain of one push-breaking tenth is not.
+    let mut even = SeatAccumulator::new();
+    for net in [0.1, 0.2, -0.3] {
+        even.net.push(net);
+    }
+    assert!(even.net.mean > 0.0, "{}", even.net.mean);
+    assert_eq!((even.n0(), even.score()), (None, None));
+    let mut barely = SeatAccumulator::new();
+    for i in 0..1_000_000 {
+        barely.net.push(if i % 2 == 0 { 1.0 } else { -1.0 });
+    }
+    barely.net.push(0.1);
+    assert!(barely.n0().is_some());
 
     // One ruin in ten: the published Wilson interval is 1.8% to 40.4%.
     for i in 0..10 {
