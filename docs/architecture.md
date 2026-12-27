@@ -19,7 +19,8 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  bjsim binary (clap) │  │  PyO3 + maturin    │
 │  run, replay,        │  │  bjsim.run, Env    │
 │  strategy show/      │  │  (python/bjsim/)   │
-│  compute/diff        │  │                    │
+│  compute/diff,       │  │                    │
+│  validate, bench     │  │                    │
 └──────────┬───────────┘  └─────────┬──────────┘
            ├────────────────────────┘
            │
@@ -58,6 +59,8 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  Strategy trait ─► ChartStrategy             │
 │  CompiledChart ◄── loader (TOML)             │
 │  DealerMimic, Random, Noisy, Explore         │
+│  Illustrious 18, PerfectCounter (counting)   │
+│  OracleHole, OracleShoe                      │
 │  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
 │  Bettor trait ─► Flat, Spread, Kelly,        │
@@ -176,7 +179,7 @@ The webview hands over a file's name and text, never its location. That is why
 relative chart paths are searched for, from the app's folder upwards, or in a
 folder the user gives (`FR-VIZ-012`).
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0008](decisions/0008-bankroll-as-independent-sessions.md), [ADR-0009](decisions/0009-oracle-shoe-objective-and-counter-split-ev.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)
 
 ## Key flows
 

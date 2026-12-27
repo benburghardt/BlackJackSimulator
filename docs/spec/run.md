@@ -41,11 +41,16 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 `Box<dyn Strategy>`:
 
 - `"book_card"` → `ChartStrategy` from `book_card()`
+- `"basic_computed"` → `ChartStrategy` from the chart computed for the rules
 - Path ending `.toml` → `ChartStrategy` from `load_chart_file()`
 - `"dealer_mimic"` → `DealerMimic` (reads `hit_soft_17` from params)
 - `"random"` → `RandomStrategy` (reads `p_insurance` from params)
 - `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
 - `"explore"` → `ExploreStrategy` (requires `base`; reads `scope`)
+- `"illustrious_18"` → `IllustriousStrategy` over the computed chart
+- `"perfect_counter"` → `PerfectCounterStrategy`
+- `"oracle_hole"` → `OracleHoleStrategy` (reads `mode`)
+- `"oracle_shoe"` → `OracleShoeStrategy` (reads `objective`, `round_cost` and `choose_bets`)
 
 Any seat can also give `insurance` (`FR-STRAT-017`), beside its strategy's own
 params and not inside `base_params`. The agent seat of `FR-RUN-013` cannot.
@@ -57,7 +62,8 @@ An option that the strategy does not read is rejected by name, in `base_params`
 too. The message says where a misplaced option belongs, or lists the options
 the strategy takes.
 
-**Acceptance:** All built-in names resolve; unknown name errors; `.toml` path resolves.
+**Acceptance:** All built-in names resolve; an unknown name gives an
+error that lists the known ones; `.toml` path resolves, and a missing file is named.
 
 ### FR-RUN-003 — Deterministic chunk seeding via SplitMix64
 

@@ -1,0 +1,3 @@
+# `cargo tauri dev` rewrites this file with LF. Checked out with CRLF, as
+# core.autocrlf=true does, it would show as modified every time.
+/crates/bj-viz/Cargo.toml text eol=lf

@@ -488,7 +488,7 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 | `Overview` | Per seat and strategy: rounds, hands, total wagered, net, **return per initial bet** and **return per unit wagered**, standard deviation, 95% CI, win/push/loss/blackjack/bust/surrender rates, double and split frequencies, agreement rate with `book_card` and `basic_computed` |
 | `Betting` | Per seat: mean initial bet, return per initial bet, N0, SCORE, and the bankroll sessions' risk of ruin and drawdown, with CIs |
 | `Compare` | Pairwise differences in return per initial bet between seats, with CIs. A cell shows "not significant" when the CI includes 0. |
-| `EV_by_situation_<strategy>` | **A grid in the card's own layout** (rows = hand classes, columns = 2…A) of mean net and n for each cell, with green–red conditional formatting. |
+| `EV_seat<i>_<strategy>` | **A grid in the card's own layout** (rows = hand classes, columns = 2…A) of mean net and n for each cell, with green–red conditional formatting. |
 | `Action_EV` | For `explore` seats, the EV ± CI of each action in each cell, the best action, and whether it matches each chart. This is the empirical basic-strategy check. |
 | `Count_buckets` | Return per initial bet and mean bet by true-count bucket per strategy. |
 | `Sweep` | One row per sweep point: varied parameters and the key metrics per seat. |
@@ -517,7 +517,7 @@ Built with maturin and installed with `pip install -e crates/bj-py`.
 
 ```python
 import bjsim
-res = bjsim.run("experiments/book_vs_computed.toml", rounds=10_000_000)  # -> RunResult
+res = bjsim.run("experiments/card_vs_computed.toml", rounds=10_000_000)  # -> RunResult
 res.summary            # pandas DataFrame (Overview)
 res.hands_path         # path to the Parquet directory
 
