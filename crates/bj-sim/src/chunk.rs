@@ -102,6 +102,7 @@ pub fn run_chunk(
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
 
     let mut shoe_id: u32 = 0;
+    let mut shoe_net = vec![0.0; num_seats]; // this shoe so far, per seat
 
     // Per-hand decision counters: [seat][hand_idx] -> count.
     // Reset per round.
@@ -265,6 +266,7 @@ pub fn run_chunk(
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);
+                        shoe_net[seat_idx] += seat_result.total_net;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;
                         acc.total_wagered += seat_result
@@ -374,6 +376,13 @@ pub fn run_chunk(
                     }
                     break;
                 }
+            }
+        }
+
+        // [FR-STRAT-025]
+        if table.needs_shuffle() {
+            for (acc, net) in accumulators.iter_mut().zip(&mut shoe_net) {
+                acc.shoe_net.push(std::mem::take(net));
             }
         }
     }

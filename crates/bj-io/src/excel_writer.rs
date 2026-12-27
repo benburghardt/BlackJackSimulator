@@ -123,6 +123,10 @@ fn write_overview_sheet(
         "Insurance Won",
         "Book Agreement",
         "Book Agreement (basic_computed) <M6>",
+        "Shoes",
+        "Mean Net/Shoe",
+        "Net/Shoe 95% CI Lower",
+        "Net/Shoe 95% CI Upper",
     ];
     write_header_row(sheet, 0, &headers)?;
 
@@ -187,6 +191,13 @@ fn write_overview_sheet(
         };
         sheet.write_number_with_format(row, 22, agreement_rate, &pct)?;
         sheet.write_string(row, 23, "N/A")?; // not implemented; see io.md Out of scope
+
+        // Net per completed shoe [FR-STRAT-025]
+        let shoe_ci_half = acc.shoe_net.ci_95_half();
+        sheet.write_number(row, 24, acc.shoe_net.count as f64)?;
+        sheet.write_number_with_format(row, 25, acc.shoe_net.mean, &d6)?;
+        sheet.write_number_with_format(row, 26, acc.shoe_net.mean - shoe_ci_half, &d6)?;
+        sheet.write_number_with_format(row, 27, acc.shoe_net.mean + shoe_ci_half, &d6)?;
     }
 
     // Auto-fit column widths.
