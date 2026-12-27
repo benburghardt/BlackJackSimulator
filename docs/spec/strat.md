@@ -170,6 +170,7 @@ compositions get separate cache entries.
 Computes optimal EV for each player action: stand, hit, double, surrender,
 split. Hit uses recursive optimal play (choose best of stand/hit at each
 draw). Double draws exactly one card at 2× stakes. Surrender = −0.5.
+Python lists the EVs behind every chart cell (`bjsim.chart_evs`).
 
 Under ENHC the EVs include losing to a dealer blackjack, which beats every hand
 asked to act, 21 included. With `enhc_lose = all` it takes every bet; with

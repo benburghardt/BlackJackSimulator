@@ -66,10 +66,12 @@ fn column_roles(table: &str) -> PyResult<Vec<(&'static str, &'static str)>> {
     Ok(roles.into_iter().map(|(name, role)| (name, role.name())).collect())
 }
 
-/// `(total, soft, pair, dealer_up, [hit, stand, double, split, surrender])` for
-/// each cell of the computed basic strategy chart. [FR-STRAT-011]
+/// `(total, soft, pair, dealer_up, [hit, stand, double, split, surrender])`.
+type ChartCell = (u8, bool, bool, u8, [Option<f64>; 5]);
+
+/// The EVs of each cell of the computed basic strategy chart. [FR-STRAT-011]
 #[pyfunction]
-fn chart_evs(rules_json: &str) -> PyResult<Vec<(u8, bool, bool, u8, [Option<f64>; 5])>> {
+fn chart_evs(rules_json: &str) -> PyResult<Vec<ChartCell>> {
     let rules = parse_rules(rules_json)?;
     rules.validate().map_err(|e| PyValueError::new_err(e.to_string()))?;
     let cells = bj_strategy::computed::compute_cell_evs(&rules);
