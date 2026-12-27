@@ -174,6 +174,17 @@ excel_summary = true
                     near(float(buckets["4"]["S0 Mean Bet"]), 6.0, delta=2.0)
                     near(float(buckets["4"]["S1 Mean Bet"]), 2.0)
 
+    def test_chart_evs(self):
+        """[FR-STRAT-011]"""
+        evs = bjsim.chart_evs({"surrender": "late"}).set_index(["p_total", "p_soft", "p_pair", "dealer_up"])
+        self.assertEqual(len(evs), 370)
+        self.assertEqual(evs.loc[(16, False, True, 6)].idxmax(), "P")
+        self.assertEqual(evs.loc[(16, False, False, 10)].idxmax(), "R")
+        self.assertEqual(evs.loc[(11, False, False, 6)].idxmax(), "D")
+        self.assertTrue(math.isnan(bjsim.chart_evs()["R"].max()))
+        with self.assertRaises(ValueError):
+            bjsim.chart_evs({"decks": 0})
+
     def test_columns_have_roles(self):
         """[FR-IO-020]"""
         every = bjsim.columns("decisions")

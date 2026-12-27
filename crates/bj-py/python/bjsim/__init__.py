@@ -20,7 +20,7 @@ from typing import Any, Optional, Union
 
 from . import _bjsim
 
-__all__ = ["run", "RunResult", "Env", "ACTIONS", "columns"]
+__all__ = ["run", "RunResult", "Env", "ACTIONS", "columns", "chart_evs"]
 
 #: Action letters by code, as in the ``decisions`` table (H=0 ... R=4). That
 #: table also has codes for insurance, even money and early surrender (SPEC
@@ -40,6 +40,23 @@ def columns(table: str, role: Optional[str] = None) -> list[str]:
     if role is not None and role not in {r for _, r in pairs}:
         raise ValueError(f"unknown role {role!r}")
     return [name for name, r in pairs if role in (None, r)]
+
+
+def chart_evs(rules: Optional[dict[str, Any]] = None) -> pd.DataFrame:
+    """The EVs that `basic_computed` weighs, one row per chart cell. [FR-STRAT-011]
+
+    Columns ``p_total``, ``p_soft``, ``p_pair`` and ``dealer_up`` name the cell as
+    the decisions table does; a pair has a row of its own for when it may be
+    split. ``H``, ``S``, ``D``, ``P`` and ``R`` are per initial bet, and missing
+    where the action is never legal. Early surrender is put on the scale of the
+    others, which assume that the dealer has no blackjack.
+    """
+    import pandas as pd
+
+    cells = _bjsim.chart_evs(json.dumps(rules or {}))
+    names = ["p_total", "p_soft", "p_pair", "dealer_up", *ACTIONS]
+    table = pd.DataFrame([(*cell[:4], *cell[4]) for cell in cells], columns=names)
+    return table.astype({a: float for a in ACTIONS})
 
 
 class RunResult:

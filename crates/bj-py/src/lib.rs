@@ -66,6 +66,22 @@ fn column_roles(table: &str) -> PyResult<Vec<(&'static str, &'static str)>> {
     Ok(roles.into_iter().map(|(name, role)| (name, role.name())).collect())
 }
 
+/// `(total, soft, pair, dealer_up, [hit, stand, double, split, surrender])` for
+/// each cell of the computed basic strategy chart. [FR-STRAT-011]
+#[pyfunction]
+fn chart_evs(rules_json: &str) -> PyResult<Vec<(u8, bool, bool, u8, [Option<f64>; 5])>> {
+    let rules = parse_rules(rules_json)?;
+    rules.validate().map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let cells = bj_strategy::computed::compute_cell_evs(&rules);
+    Ok(cells
+        .into_iter()
+        .map(|c| {
+            let evs = [Some(c.evs.hit), Some(c.evs.stand), c.evs.double, c.split, c.evs.surrender];
+            (c.total, c.soft, c.pair, c.dealer_up, evs)
+        })
+        .collect())
+}
+
 fn toml_to_json(v: &toml::Value) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
 }
@@ -301,6 +317,7 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
 fn _bjsim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run_json, m)?)?;
     m.add_function(wrap_pyfunction!(column_roles, m)?)?;
+    m.add_function(wrap_pyfunction!(chart_evs, m)?)?;
     m.add_class::<NativeEnv>()?;
     Ok(())
 }
