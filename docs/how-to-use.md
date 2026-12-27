@@ -45,8 +45,8 @@ three quarters. The *cut card* marks that point.
 **Running count and true count.** bjsim counts cards with the *Hi-Lo* system:
 each 2 to 6 seen is +1, each ten, jack, queen, king or ace is −1, and 7 to 9 do
 not count. The sum is the *running count*. Divided by the decks still to be
-dealt it is the *true count*. A high one means that many high cards are left, which favors
-the player.
+dealt it is the *true count*. A high one means that many high cards are left,
+which favors the player.
 
 **EV (expected value).** The average result of a bet or a play if it were
 repeated forever, in units. An EV of −0.005 per unit bet is a loss of half a
@@ -799,8 +799,8 @@ The player won 0.76% of what was bet. The interval leaves out 0, so this player
 really has an edge, but it may be anything from 0.4% to 1.1%. It takes about
 60,000 rounds until the expected win is as large as one standard deviation of
 luck, and perhaps four times that. In one session of 500 rounds with 200 units,
-about one in 200 players went broke, and the money typically fell by 70 units
-from its high point on the way.
+about one in 200 players went broke, and the money fell by 70 units from
+its high point on average.
 
 **Compare** has a row for each pair of seats: the difference in return per
 initial bet, A minus B, its interval, and whether it is significant, meaning
@@ -810,10 +810,11 @@ intervals. With one seat the sheet is empty.
 
 **EV_seat0_book_card** and so on, one per seat: the average result per initial
 bet for each starting hand (rows) and up-card (columns), red for losses and
-green for wins. `Overall` takes a row's up-cards together. `H16` is hard 16, `S18` soft 18, `P8` a pair of eights, `BJ` a
-blackjack. It shows how good a *situation* is, not which play is best. The
-second grid, to the right, has the number of rounds behind each cell (`N 2` …).
-With few rounds a cell says little: its 95% interval is about ±2.3 ÷ √N units.
+green for wins. `Overall` takes a row's up-cards together. `H16` is hard 16,
+`S18` soft 18, `P8` a pair of eights, `BJ` a blackjack. It shows how good a
+*situation* is, not which play is best. The second grid, to the right, has the
+number of rounds behind each cell (`N 2` …). With few rounds a cell says little:
+its 95% interval is about ±2.3 ÷ √N units.
 
 **ActionEV_s0_…** appears for `explore` seats only: for each starting hand and
 up-card, the average result of each first play (`Hit EV` …), its 95% interval
@@ -822,17 +823,17 @@ up-card, the average result of each first play (`Hit EV` …), its 95% interval
 
 - `Best Action`: the play with the highest EV. A question mark after it means
   that the run cannot tell yet.
-- `Best Is Clear`: `Yes`, or why not. `Not ranked` means that the seat goes on too
-  badly after its first play for that play's result to say anything about good
-  play ([chapter 6](#their-options)). The other columns are then empty. `intervals overlap` means that another play
-  may be as good, and `few samples` that a legal play was made fewer than 100
-  times. Play more rounds to settle it. Some plays are so close that even many
-  millions do not.
+- `Best Is Clear`: `Yes`, or why not. `Not ranked` means that the seat goes on
+  too badly after its first play for that play's result to say anything about
+  good play ([chapter 6](#their-options)). The columns beside it are then empty.
+  `intervals overlap` means that another play may be as good, and `few samples`
+  that a legal play was made fewer than 100 times. Play more rounds to settle
+  it. Some plays are so close that even many millions do not.
 - `Matches Book Card`, `Matches Basic Computed`, `Matches Base Chart`: whether
   that chart's play is the best one. `No` means that another play did clearly
   better, `Unclear` that the run cannot tell. The base chart is the one the
   seat's `base` plays from, and its column is empty for a base without a chart,
-  such as `dealer_mimic`.
+  such as `perfect_counter`.
 
 With early surrender, `Decline Surrender` is the result of turning the offer down,
 whatever was played next.
@@ -840,14 +841,15 @@ whatever was played next.
 These are results of the plays the seat actually made, each followed by its base
 strategy. They can be compared within a row because an `explore` seat picks its
 first play at random. The highest EV is still only the best play for someone who
-goes on like the base, so do not read one off a row that is not ranked. Splitting the results of any other seat by its plays, for
-example from `hands`, compares hands that were chosen for a reason. With
-hundreds of rows, a rare `No` between two close plays can be luck.
+goes on like the base, so do not read one off a row that is not ranked.
+Splitting the results of any other seat by its plays, for example from `hands`,
+compares hands that were chosen for a reason. With hundreds of rows, a rare `No`
+between two close plays can be luck.
 
-**Count_buckets** has the average result per initial bet, its interval (±), the number of rounds
-and the mean bet by the true count at the start of the round, rounded to the
-nearest whole number. The first and last rows, −10 and +10, include everything
-beyond.
+**Count_buckets** has the average result per initial bet, its interval (±), the
+number of rounds and the mean bet by the true count at the start of the round,
+rounded to the nearest whole number. The first and last rows, −10 and +10,
+include everything beyond.
 
 **Sweep** has a row for each sweep point and seat: the swept values, then the
 results. Its `95% CI` columns are for the return per initial bet, unlike those of
@@ -955,9 +957,9 @@ print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet",
 ```
 
 `bjsim.run(path, rounds=, seed=, threads=, out=)` takes the same replacements as
-the command. As there, `out` must be a new or empty folder, so change the name, or
-delete the folder, before you run an example again. For events, set `events_jsonl_rounds` in the file. It returns a
-result with:
+the command. As there, `out` must be a new or empty folder, so change the name,
+or delete the folder, before you run an example again. For events, set
+`events_jsonl_rounds` in the file. It returns a result with:
 
 | Attribute | Meaning |
 |---|---|
@@ -1153,9 +1155,9 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
   card values.
 - `step(action)` takes `H`, `S`, `D`, `P`, `R` or a code from 0 to 4. The reward
   is the round's net in units, and 0 until the round is over; `obs` is then
-  `None`, and `info` has `hands` (for each hand its `cards`, `outcome`, `net` and
-  `bet`), `insurance_net`, `dealer_cards`, `dealer_total` and `dealer_blackjack`. An action that is not allowed
-  raises an error.
+  `None`, and `info` has `hands` (for each hand its `cards`, `outcome`, `net`
+  and `bet`), `insurance_net`, `dealer_cards`, `dealer_total` and
+  `dealer_blackjack`. An action that is not allowed raises an error.
 - Some rounds end before you are asked, such as on a dealer blackjack.
   `skipped_rounds` and `skipped_net` add them up. Leave them out and your
   average is wrong.
