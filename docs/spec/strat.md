@@ -465,6 +465,11 @@ the ignored release tests compare the two strategies' EVs decision by decision.
 They also measure speed: about 3,500 rounds per second on one thread at best,
 and 1,000–2,500 while other builds shared the machine.
 
+It is a costly neighbor for `oracle_shoe`, whose look-ahead asks it again on
+every line it tries. On a shared machine, six decks and H17, a table of the two
+played about 70 rounds per second under `round` and 35–55 under `shoe`. With
+`book_card` in its place it played about 12,000 and 1,700–4,200.
+
 The published split columns come from another approximation. Where splitting is
 the right play they agree within 0.001.
 
