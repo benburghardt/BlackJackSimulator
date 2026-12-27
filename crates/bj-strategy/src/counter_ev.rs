@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use bj_core::action::{Action, AllowedActions};
 use bj_core::card::NUM_VALUES;
-use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
+use bj_core::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
 use bj_core::view::DecisionView;
 
 use crate::insurance::InsuranceSetting;
@@ -660,7 +660,8 @@ fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules) -> SplitPolicy {
             best = hit;
             first[v as usize] = FirstPlay::Hit;
         }
-        if can_double_after_split(hand.hard, rules) && shoe.double(hand) > best {
+        let can_double = rules.double_after_split && rules.double_on.allows(hand.hard, hand.ace);
+        if can_double && shoe.double(hand) > best {
             first[v as usize] = FirstPlay::Double;
         }
         shoe.put_back(v as usize);
@@ -668,21 +669,10 @@ fn split_policy(shoe: &mut Shoe, pair_value: u8, rules: &Rules) -> SplitPolicy {
     SplitPolicy { first, later }
 }
 
-/// As `AllowedActions::compute` decides it.
-fn can_double_after_split(hard: u8, rules: &Rules) -> bool {
-    rules.double_after_split
-        && match rules.double_on {
-            DoubleOn::AnyTwo => true,
-            DoubleOn::NineToEleven => (9..=11).contains(&hard),
-            DoubleOn::TenEleven => (10..=11).contains(&hard),
-        }
-}
-
-/// Most hands the seat can reach by splitting this pair. Under the engine's
-/// rules split aces that cannot be hit stand at once, so they never resplit
-/// even with `resplit_aces`.
+/// Most hands the seat can reach by splitting this pair. Aces need
+/// `resplit_aces` to be split again, whether or not they can be hit.
 fn split_limit(pair_value: u8, hands: u8, rules: &Rules) -> u8 {
-    if pair_value == 1 && !(rules.resplit_aces && rules.hit_split_aces) {
+    if pair_value == 1 && !rules.resplit_aces {
         hands + 1
     } else {
         rules.max_split_hands

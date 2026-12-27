@@ -1,0 +1,84 @@
+//! Allocation test: with output off, simulating more rounds allocates no more
+//! memory. [NFR-ENGINE-001]
+//!
+//! The file holds one test because the allocator is global.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use bj_sim::{chunk::run_chunk, resolve::resolve_seats, ExperimentConfig};
+
+struct CountingAlloc;
+
+thread_local! {
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+}
+
+// SAFETY: defers to `System`; the counter is a const-initialized `Cell`, which
+// does not allocate. The default `realloc` and `alloc_zeroed` go through `alloc`.
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.with(|n| n.set(n.get() + 1));
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
+
+#[test]
+fn rounds_with_output_off_allocate_nothing() {
+    for surrender in ["late", "early_all"] {
+        let config = config(surrender);
+        let strategies = resolve_seats(&config).unwrap();
+        let allocs = |rounds| {
+            let before = ALLOCS.get();
+            run_chunk(&config.rules, &strategies, 1, 0, rounds, None, 1, None, None);
+            ALLOCS.get() - before
+        };
+        let setup = allocs(0);
+        assert_eq!(allocs(20_000) - setup, 0, "{surrender}: beyond the {setup} that set up a chunk");
+    }
+}
+
+fn config(surrender: &str) -> ExperimentConfig {
+    let text = r#"
+[experiment]
+name = "no_alloc"
+rounds = 1
+seed = 1
+
+[rules]
+surrender = "SURRENDER"
+resplit_aces = true
+even_money_offered = true
+
+[[seats]]
+strategy = "book_card"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "explore"
+base = "basic_computed"
+
+[[seats]]
+strategy = "illustrious_18"
+insurance = { p = 0.5 }
+
+[[seats]]
+strategy = "explore"
+base = "noisy"
+base_params = { base = "dealer_mimic", error_rate = 0.1 }
+scope = "all"
+
+[[seats]]
+strategy = "random"
+"#;
+    ExperimentConfig::from_toml(&text.replace("SURRENDER", surrender)).unwrap()
+}

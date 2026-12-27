@@ -1,10 +1,11 @@
 use crate::action::AllowedActions;
 use crate::card::{Card, NUM_VALUES};
+use crate::hand::HandCards;
 
 /// Read-only snapshot for a strategy's `decide()` call.
 #[derive(Debug, Clone)]
 pub struct DecisionView {
-    pub cards: Vec<Card>,
+    pub cards: HandCards,
     pub best_total: u8,
     pub hard_total: u8,
     pub is_soft: bool,
@@ -27,7 +28,7 @@ pub struct DecisionView {
 /// Read-only snapshot for insurance / even-money decisions.
 #[derive(Debug, Clone)]
 pub struct InsuranceView {
-    pub cards: Vec<Card>,
+    pub cards: HandCards,
     pub best_total: u8,
     pub is_blackjack: bool,
     pub dealer_up: Card,

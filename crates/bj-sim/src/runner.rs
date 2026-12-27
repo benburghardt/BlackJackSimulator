@@ -1,7 +1,7 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-
-use rayon::prelude::*;
 
 use crate::aggregator::SeatAccumulator;
 use crate::chunk::{run_chunk, ChunkResult};
@@ -28,6 +28,39 @@ pub struct ExperimentResult {
 /// Callback invoked after each chunk completes with collected rows.
 /// Arguments: (chunk_idx, hand_rows, decision_rows)
 pub type ChunkWriterFn = dyn Fn(u64, &[HandRow], &[DecisionRow]) -> Result<(), SimError> + Send + Sync;
+
+/// Merges chunk results in chunk order, whatever order they finish in.
+/// [NFR-RUN-002]
+struct OrderedMerge {
+    merged: ChunkResult,
+    next: u64,
+    /// Finished chunks whose predecessors are still running; about one per
+    /// thread, since chunks are handed out in order.
+    waiting: BTreeMap<u64, ChunkResult>,
+}
+
+impl OrderedMerge {
+    fn push(&mut self, chunk_idx: u64, result: ChunkResult) {
+        self.waiting.insert(chunk_idx, result);
+        while let Some(result) = self.waiting.remove(&self.next) {
+            self.merged.merge(&result);
+            self.next += 1;
+        }
+    }
+}
+
+impl ChunkResult {
+    fn merge(&mut self, other: &ChunkResult) {
+        for (a, b) in self.seat_accumulators.iter_mut().zip(&other.seat_accumulators) {
+            a.merge(b);
+        }
+        if let (Some(a), Some(b)) = (&mut self.excel_accumulators, &other.excel_accumulators) {
+            for (a, b) in a.iter_mut().zip(b) {
+                a.merge(b);
+            }
+        }
+    }
+}
 
 /// Run a complete experiment with rayon parallelism. [FR-RUN-006]
 ///
@@ -93,114 +126,93 @@ pub fn run_experiment(
     let write_error: Mutex<Option<SimError>> = Mutex::new(None);
 
     // Dispatch chunks in parallel. [FR-RUN-006]
-    // Each chunk resolves its own strategies to avoid Sync requirement.
-    let merged = pool.install(|| {
-        (0..num_chunks)
-            .into_par_iter()
-            .map_init(
-                || {
-                    // Per-thread: resolve strategies once per thread.
-                    seats
-                        .iter()
-                        .map(|seat| resolve_strategy(seat, rules).unwrap())
-                        .collect::<Vec<_>>()
-                },
-                |strategies, chunk_idx| {
-                    let rounds = if chunk_idx == num_full_chunks && remainder > 0 {
-                        remainder
-                    } else {
-                        chunk_rounds
-                    };
+    // Threads take the chunks in order and results are merged in chunk order:
+    // float sums depend on the order of merging, so letting the schedule decide
+    // it would change the last digits from run to run. [NFR-RUN-002]
+    let next_chunk = AtomicU64::new(0);
+    let empty = ChunkResult {
+        seat_accumulators: (0..num_seats).map(|_| SeatAccumulator::new()).collect(),
+        excel_accumulators: wants_excel
+            .then(|| is_explore.iter().map(|&is_exp| ExcelAccumulator::new(is_exp)).collect()),
+    };
+    let merger = Mutex::new(OrderedMerge { merged: empty, next: 0, waiting: BTreeMap::new() });
 
-                    // Create per-chunk excel accumulators when needed. [FR-IO-008]
-                    let mut excel_accs: Option<Vec<ExcelAccumulator>> = if wants_excel {
-                        Some(
-                            is_explore
-                                .iter()
-                                .map(|&is_exp| ExcelAccumulator::new(is_exp))
-                                .collect(),
-                        )
-                    } else {
-                        None
-                    };
+    pool.broadcast(|_| {
+        // Each thread resolves its own strategies to avoid a Sync requirement.
+        let strategies: Vec<_> =
+            seats.iter().map(|seat| resolve_strategy(seat, rules).unwrap()).collect();
 
-                    if wants_row_output {
-                        // Create collector for this chunk.
-                        let mut collector = RoundCollector::new(
-                            chunk_idx as u32,
-                            refs.clone().unwrap(),
-                            shoe_size,
-                        )
-                        .with_config_id(config_id);
+        loop {
+            let chunk_idx = next_chunk.fetch_add(1, Ordering::Relaxed);
+            if chunk_idx >= num_chunks {
+                break;
+            }
+            let rounds = if chunk_idx == num_full_chunks && remainder > 0 {
+                remainder
+            } else {
+                chunk_rounds
+            };
 
-                        let result = run_chunk(
-                            rules, strategies, seed, chunk_idx, rounds,
-                            Some(&mut collector), sample_every,
-                            excel_accs.as_mut(),
-                            refs.as_ref(),
-                        );
+            let result = {
+                // Create per-chunk excel accumulators when needed. [FR-IO-008]
+                let mut excel_accs: Option<Vec<ExcelAccumulator>> = if wants_excel {
+                    Some(
+                        is_explore
+                            .iter()
+                            .map(|&is_exp| ExcelAccumulator::new(is_exp))
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
 
-                        // Write collected rows via callback. [FR-IO-006]
-                        if let Some(writer) = chunk_writer {
-                            if let Err(e) = writer(chunk_idx, &collector.hand_rows, &collector.decision_rows) {
-                                let mut err = write_error.lock().unwrap();
-                                if err.is_none() {
-                                    *err = Some(e);
-                                }
+                if wants_row_output {
+                    // Create collector for this chunk.
+                    let mut collector = RoundCollector::new(
+                        chunk_idx as u32,
+                        refs.clone().unwrap(),
+                        shoe_size,
+                    )
+                    .with_config_id(config_id);
+
+                    let result = run_chunk(
+                        rules, &strategies, seed, chunk_idx, rounds,
+                        Some(&mut collector), sample_every,
+                        excel_accs.as_mut(),
+                        refs.as_ref(),
+                    );
+
+                    // Write collected rows via callback. [FR-IO-006]
+                    if let Some(writer) = chunk_writer {
+                        if let Err(e) = writer(chunk_idx, &collector.hand_rows, &collector.decision_rows) {
+                            let mut err = write_error.lock().unwrap();
+                            if err.is_none() {
+                                *err = Some(e);
                             }
                         }
+                    }
 
-                        ChunkResult {
-                            seat_accumulators: result.seat_accumulators,
-                            excel_accumulators: excel_accs,
-                        }
-                    } else {
-                        // No row output — but may still need excel accumulators. [NFR-IO-001]
-                        let result = run_chunk(
-                            rules, strategies, seed, chunk_idx, rounds, None, 1,
-                            excel_accs.as_mut(),
-                            refs.as_ref(),
-                        );
-                        ChunkResult {
-                            seat_accumulators: result.seat_accumulators,
-                            excel_accumulators: excel_accs,
-                        }
+                    ChunkResult {
+                        seat_accumulators: result.seat_accumulators,
+                        excel_accumulators: excel_accs,
                     }
-                },
-            )
-            .reduce(
-                || ChunkResult {
-                    seat_accumulators: (0..num_seats)
-                        .map(|_| SeatAccumulator::new())
-                        .collect(),
-                    excel_accumulators: if wants_excel {
-                        Some(
-                            is_explore
-                                .iter()
-                                .map(|&is_exp| ExcelAccumulator::new(is_exp))
-                                .collect(),
-                        )
-                    } else {
-                        None
-                    },
-                },
-                |mut a, b| {
-                    for (acc_a, acc_b) in
-                        a.seat_accumulators.iter_mut().zip(b.seat_accumulators.iter())
-                    {
-                        acc_a.merge(acc_b);
+                } else {
+                    // No row output — but may still need excel accumulators. [NFR-IO-001]
+                    let result = run_chunk(
+                        rules, &strategies, seed, chunk_idx, rounds, None, 1,
+                        excel_accs.as_mut(),
+                        refs.as_ref(),
+                    );
+                    ChunkResult {
+                        seat_accumulators: result.seat_accumulators,
+                        excel_accumulators: excel_accs,
                     }
-                    if let (Some(ref mut ea), Some(ref eb)) =
-                        (&mut a.excel_accumulators, &b.excel_accumulators)
-                    {
-                        for (ea_seat, eb_seat) in ea.iter_mut().zip(eb.iter()) {
-                            ea_seat.merge(eb_seat);
-                        }
-                    }
-                    a
-                },
-            )
+                }
+            };
+            merger.lock().unwrap().push(chunk_idx, result);
+        }
     });
+    let merged = merger.into_inner().unwrap().merged;
 
     // Check for write errors.
     if let Some(err) = write_error.into_inner().unwrap() {

@@ -379,3 +379,23 @@ fn explore_ranks_splitting_eights_against_a_six_first() {
         assert!(margin > 5.0 * error);
     }
 }
+
+/// Split aces that may be split again but not hit are offered Stand or Split;
+/// the strategies that weigh plays answer with one of them. `oracle_shoe` is
+/// compared with brute force on such hands instead. [FR-ENGINE-007]
+#[test]
+fn strategies_answer_a_resplit_ace_offer_legally() {
+    for seat in [
+        "strategy = \"illustrious_18\"",
+        "strategy = \"perfect_counter\"",
+        "strategy = \"oracle_hole\"",
+        "strategy = \"oracle_hole\"\nmode = \"exact\"",
+    ] {
+        let rows = decisions(4_000, "decks = 1\nresplit_aces = true", seat);
+        let offers: Vec<_> =
+            rows.iter().filter(|d| d.is_split_hand && d.allowed_mask == 0b01010).collect();
+        assert!(!offers.is_empty(), "{seat}");
+        assert!(offers.iter().all(|d| [1, 3].contains(&d.action)), "{seat}");
+        assert!(offers.iter().any(|d| d.action == 3), "{seat} never splits again");
+    }
+}

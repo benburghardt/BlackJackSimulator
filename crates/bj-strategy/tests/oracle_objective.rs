@@ -415,3 +415,63 @@ fn shoe_objective_equals_brute_force_beside_a_perfect_counter() {
     }
     assert!(multi_round > 100, "{multi_round}");
 }
+
+/// A shoe that ran out and was refilled ends with its round, and the next one
+/// is planned to its own cut card again, by an oracle still holding the old
+/// plan. [FR-STRAT-025] [FR-ENGINE-009]
+#[test]
+fn shoe_objective_equals_brute_force_on_the_shoe_after_a_refill() {
+    let (mut refills, mut multi_round) = (0, 0);
+    for seed in 0..1_100 {
+        let mut s = small_shoe(seed, shoe_oracle(0.0), |_| {});
+        if s.table.needs_shuffle() {
+            continue;
+        }
+        let (_, _, ran_out) = play_shoe(&mut s.table, &mut s.strategies, &mut s.rngs, s.seat);
+        if !ran_out {
+            continue;
+        }
+        refills += 1;
+        s.table.shuffle_and_burn(&mut SeatRng::seed_from_u64(seed), &mut ());
+        assert!(!s.table.needs_shuffle(), "seed {seed}: the cut card is back in its place");
+        let mut t = s.table.clone();
+        let step = t.begin_round(&mut ());
+        let best = brute_force(t, step, &mut s.strategies, &mut s.rngs, s.seat, Some(0.0));
+        let (net, rounds, _) = play_shoe(&mut s.table, &mut s.strategies, &mut s.rngs, s.seat);
+        assert!((net - best).abs() < 1e-9, "seed {seed}: played {net}, best {best}");
+        multi_round += (rounds > 1) as u32;
+    }
+    println!("{refills} refills, {multi_round} followed by more than one round");
+    assert!(refills > 50 && multi_round > 20, "{refills} {multi_round}");
+}
+
+/// Split aces that may be split again but not hit, in shoes with many aces.
+/// [FR-STRAT-025] [FR-STRAT-016] [FR-ENGINE-007]
+#[test]
+fn oracles_equal_brute_force_when_split_aces_can_only_be_split_again() {
+    let rules = Rules { resplit_aces: true, surrender: SurrenderRule::Late, ..Rules::default() };
+    let mut resplits = 0;
+    for seed in 0..300 {
+        let mut rng = SeatRng::seed_from_u64(seed);
+        let mut order: Vec<Card> =
+            (0..60).map(|_| Card::new(if rng.gen_bool(0.4) { 0 } else { rng.gen_range(1..13) })).collect();
+        (order[0], order[2]) = (Card::new(0), Card::new(0));
+        let shoe = Shoe::from_order(order).with_cut(9);
+        for (oracle, whole_shoe) in [(OracleShoeStrategy::new(), None), (shoe_oracle(0.0), Some(0.0))] {
+            let mut table = Table::with_shoe(rules.clone(), shoe.clone());
+            let mut oracle: Vec<Box<dyn Strategy>> = vec![Box::new(oracle)];
+            let mut rngs = [SeatRng::seed_from_u64(0)];
+            let mut t = table.clone();
+            let step = t.begin_round(&mut ());
+            let best = brute_force(t, step, &mut oracle, &mut rngs, 0, whole_shoe);
+            let step = table.begin_round(&mut ());
+            let mut net = finish_round(&mut table, step, &mut oracle, &mut rngs, 0);
+            resplits += (table.seat_hands(0).len() > 2) as u32;
+            if whole_shoe.is_some() {
+                net += play_shoe(&mut table, &mut oracle, &mut rngs, 0).0;
+            }
+            assert!((net - best).abs() < 1e-9, "seed {seed}, {whole_shoe:?}: played {net}, best {best}");
+        }
+    }
+    assert!(resplits > 30, "{resplits}");
+}

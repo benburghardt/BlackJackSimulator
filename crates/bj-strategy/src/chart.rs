@@ -43,7 +43,9 @@ impl CompiledChart {
     /// The one place charts are read: playing a seat and scoring other seats
     /// against a reference chart must not differ.
     pub fn action(&self, view: &DecisionView, das: bool) -> Action {
-        self.lookup(view).resolve(view.allowed, das)
+        let action = self.lookup(view).resolve(view.allowed, das);
+        // Hitting is barred only on a split ace, which then stands. [FR-ENGINE-007]
+        if view.allowed.is_allowed(action) { action } else { Action::Stand }
     }
 
     /// Look up the cell code for a given hand state.
@@ -244,7 +246,7 @@ mod tests {
             hand.push(c);
         }
         DecisionView {
-            cards: card_objs,
+            cards: card_objs.into(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),

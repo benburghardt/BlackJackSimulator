@@ -3,10 +3,15 @@ use smallvec::SmallVec;
 
 use crate::card::Card;
 
+/// The cards of one hand, stored inline. Twenty is the most a player can hold:
+/// ten aces, a two and eight aces make 20, and any further card ends the hand.
+/// [NFR-ENGINE-001]
+pub type HandCards = SmallVec<[Card; 20]>;
+
 /// A player or dealer hand. [FR-ENGINE-003]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hand {
-    pub cards: SmallVec<[Card; 8]>, // [NFR-ENGINE-001]
+    pub cards: HandCards,
     pub bet: f64,
     pub is_split_hand: bool,
     pub split_depth: u8,

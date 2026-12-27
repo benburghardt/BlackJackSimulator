@@ -1,6 +1,6 @@
 # ADR-0002 — Split EV approximation and total-dependent composition
 
-**Status:** accepted
+**Status:** superseded by [ADR-0010](0010-limits-of-the-ev-approximation.md)
 **Date:** 2026-12-14
 **Requirements:** FR-STRAT-011
 

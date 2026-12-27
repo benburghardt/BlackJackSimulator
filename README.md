@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M10 complete (Phase 2 visualizer: live tables, and replay of finished runs and event logs). M11 and M12 are in progress; M13–M15 are approved and not yet built. See [SPEC.md](SPEC.md) §13.
+**Status:** M1–M12 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections and the M12 strategies. M13–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -31,7 +31,7 @@ cargo build --release
 
 ```bash
 cargo test --workspace --exclude bj-viz                # all unit + scenario + property tests
-cargo test --release --workspace --exclude bj-viz -- --ignored   # allocation, throughput and slow cross-check tests
+cargo test --release --workspace --exclude bj-viz -- --ignored   # statistical validation, published charts and throughput; about 20 minutes
 cargo clippy --workspace --exclude bj-viz              # lint
 ```
 

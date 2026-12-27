@@ -160,6 +160,11 @@ values in §4.
 - Validation errors must be clear (e.g., incompatible rule combinations).
 - Chart cells that can't be played under active rules produce a warning and use
   the fallback, not an error.
+- The restricted `double_on` options count hard totals only: A-8 is a soft 19,
+  not a nine.
+- Split aces that may be resplit but not hit are offered Stand or Split on a
+  second ace. Any other second card, or an ace at the hand limit, stands
+  without a decision.
 
 **Acceptance:**
 - Each rule variant has at least one scenario test exercising it.
@@ -199,6 +204,7 @@ with a normal full shuffle.
 **Acceptance:**
 - 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
   round completes.
+- After the next full shuffle, shoes are dealt to the configured cut card again.
 - After a refill, per-value remaining counts equal the full shoe minus the
   face-up cards on the table.
 
@@ -238,7 +244,14 @@ an ace is then offered insurance, like any other hand.
 
 **Status:** active
 **Behavior:** The round loop uses `SmallVec` and reusable buffers. No heap
-allocation occurs during a round. Verified with a counting allocator in a test.
+allocation occurs during a round, with one exception: refilling an exhausted
+shoe mid-round (`FR-ENGINE-009`) allocates. That needs few decks, many seats or
+deep penetration. Verified with a counting allocator in a test, on shoes that do
+not run out.
+
+This covers the engine, the driver and the strategies that look a play up or
+draw it at random, `illustrious_18` included. `perfect_counter`, `oracle_hole`
+and `oracle_shoe` allocate working memory while they calculate a decision.
 
 ---
 

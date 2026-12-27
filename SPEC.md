@@ -1,14 +1,14 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M10 built; M11–M12 in progress; M13–M15 approved (Section 13)
+**Status:** M1–M12 built; M13–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Phase 1 and the Phase 2 visualizer (M1–M10) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Phase 1, the Phase 2 visualizer, the M11 corrections and the M12 strategies (M1–M12) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
 - Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
@@ -152,7 +152,7 @@ All rules live in a `Rules` struct, loaded from the `[rules]` section of the exp
 | `double_after_split` | bool | **true** | |
 | `max_split_hands` | int | **4** | 1 means splitting is not allowed |
 | `resplit_aces` | bool | **false** | |
-| `hit_split_aces` | bool | **false** | When false, split aces get exactly one card each and stand automatically |
+| `hit_split_aces` | bool | **false** | When false, split aces get exactly one card each and stand automatically, except that with `resplit_aces` a second ace may be split again or stood on |
 | `dealer_plays_if_all_resolved` | bool | **false** | When every player hand has busted, surrendered or had blackjack, the dealer does not draw. This affects how fast cards leave the shoe. |
 
 Validation errors must be clear, for example "`double_on = ten_eleven` together with a chart that doubles soft hands". Chart cells that cannot be played under the active rules are a **warning** and use the fallback, not an error.
@@ -532,7 +532,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M11 | Correctness: fix known data and rules bugs; replace the placeholder statistical tests | `FR-ENGINE-010`, `NFR-STRAT-004` and `NFR-RUN-003` are active, and the fixed requirements have tests |
 | M12 | Strategies: the missing Section 6 options and defaults, a real `basic_action` and `basic_computed` agreement, `validate` and `bench`, the Illustrious 18, the whole-shoe oracle and the perfect counter | `FR-ENGINE-011`, `FR-STRAT-017`..`026`, `FR-RUN-015`..`016` and `FR-IO-017`..`018` are active |
 | M13 | Betting and funds: bettors, table limits, bankroll sessions, risk results | Every `BET` requirement is active |
-| M14 | History and ML data: Excel summary, Parquet tables, example notebook, Gymnasium environment | `FR-IO-019`..`023` and `FR-RUN-017`..`019` are active, first proof included |
+| M14 | History and ML data: Excel summary, Parquet tables (declined early surrenders included), example notebook, Gymnasium environment | `FR-IO-019`..`023` and `FR-RUN-017`..`019` are active, first proof included |
 | M15 | Visualizer: strategy chart, bets, bankroll and bankroll chart, small fixes | `FR-VIZ-008`..`013` are active |
 
 M14 follows M13 because the table formats should change once, after the betting design is settled. Results from before the M11 fixes may change, and old runs need not stay replayable.

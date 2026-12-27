@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hand::Hand;
-use crate::rules::{DoubleOn, Rules, SurrenderRule};
+use crate::rules::{Rules, SurrenderRule};
 
 /// A player action during hand play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -97,9 +97,21 @@ impl AllowedActions {
         // Hit and stand are (almost) always available on a live hand.
         bits |= Self::HIT | Self::STAND;
 
-        // Split aces that can't be hit: they're automatically stood after one card.
+        // Split: exactly two cards of equal value, within split limit.
+        if hand.cards.len() == 2 && hand.is_pair() && rules.splitting_allowed() {
+            let within_limit = num_hands < rules.max_split_hands;
+            // Splitting an ace that came from a split needs `resplit_aces`.
+            let ace_resplit_ok =
+                hand.cards[0].value() != 1 || !hand.is_split_hand || rules.resplit_aces;
+            if within_limit && ace_resplit_ok {
+                bits |= Self::SPLIT;
+            }
+        }
+
+        // Split aces that can't be hit get one card: only standing is left, or
+        // splitting a second ace again. [FR-ENGINE-007]
         if hand.from_split_aces && !rules.hit_split_aces && hand.cards.len() >= 2 {
-            return AllowedActions(Self::STAND);
+            return AllowedActions(bits & (Self::STAND | Self::SPLIT));
         }
 
         // Double: only on first two cards, subject to DoubleOn restrictions.
@@ -107,36 +119,10 @@ impl AllowedActions {
             let can_double = if hand.is_split_hand && !rules.double_after_split {
                 false
             } else {
-                match rules.double_on {
-                    DoubleOn::AnyTwo => true,
-                    DoubleOn::NineToEleven => {
-                        (9..=11).contains(&hand.hard_total())
-                    }
-                    DoubleOn::TenEleven => {
-                        (10..=11).contains(&hand.hard_total())
-                    }
-                }
+                rules.double_on.allows(hand.hard_total(), hand.is_soft())
             };
             if can_double {
                 bits |= Self::DOUBLE;
-            }
-        }
-
-        // Split: exactly two cards of equal value, within split limit.
-        if hand.cards.len() == 2 && hand.is_pair() && rules.splitting_allowed() {
-            let within_limit = num_hands < rules.max_split_hands;
-            let ace_resplit_ok = if hand.cards[0].value() == 1 {
-                // Splitting aces
-                if hand.is_split_hand {
-                    rules.resplit_aces
-                } else {
-                    true
-                }
-            } else {
-                true
-            };
-            if within_limit && ace_resplit_ok {
-                bits |= Self::SPLIT;
             }
         }
 
@@ -156,6 +142,7 @@ impl AllowedActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::DoubleOn;
     use crate::card::{Card, ACE, FIVE, EIGHT, KING, SIX, TEN};
 
     fn make_hand(ranks: &[u8]) -> Hand {

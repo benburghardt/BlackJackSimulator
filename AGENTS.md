@@ -73,7 +73,7 @@ public API except on debug assertions for impossible states.
 
 ```bash
 cargo test --workspace --exclude bj-viz            # run all tests
-cargo test --release --workspace --exclude bj-viz -- --ignored  # allocation, throughput and slow cross-check tests (throughput needs --release)
+cargo test --release --workspace --exclude bj-viz -- --ignored  # statistical validation, published charts and throughput; about 20 minutes, needs --release
 cargo clippy --workspace --exclude bj-viz          # lint
 cargo build --release                              # release build (default members: no Tauri)
 

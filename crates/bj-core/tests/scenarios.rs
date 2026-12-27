@@ -4,7 +4,7 @@
 //! Coverage targets: every settlement row in §5.3, every rule variant in §4,
 //! and state machine edge cases.
 
-use bj_core::action::{Action, Decision};
+use bj_core::action::{Action, AllowedActions, Decision};
 use bj_core::card::*;
 use bj_core::event::{EventLog, Outcome};
 use bj_core::rules::*;
@@ -457,6 +457,59 @@ fn max_split_hands_respected() {
     assert_eq!(split_count, 3); // Split 3 times from 1 → 4 hands
 }
 
+/// `resplit_aces` on its own offers a second ace on a split ace as a new split,
+/// and nothing else but standing; any other second card still stands
+/// automatically, and so does an ace once the hand limit is reached.
+/// [FR-ENGINE-004] [FR-ENGINE-007]
+#[test]
+fn resplit_aces_without_hitting_split_aces() {
+    let shoe = || vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole (17)
+        c(ACE),   // hand 0: A-A, split again
+        c(NINE),  // hand 0: 20
+        c(ACE),   // hand 1: A-A, split again (3 -> 4 hands)
+        c(ACE),   // hand 1: A-A at the limit, stands on 12
+        c(FIVE),  // hand 2: 16
+        c(EIGHT), // hand 3: 19
+    ];
+    let mut rules = one_seat();
+    rules.resplit_aces = true;
+
+    let mut offered = Vec::new();
+    let result = play_round(shoe(), rules.clone(), |step| match step {
+        Step::NeedDecision { hand_idx, view, .. } => {
+            offered.push((*hand_idx, view.allowed.bits()));
+            Decision::Play(Action::Split)
+        }
+        _ => panic!("unexpected step"),
+    });
+    let split_or_stand = AllowedActions::SPLIT | AllowedActions::STAND;
+    assert_eq!(offered.len(), 3);
+    assert_eq!(offered[1..], [(0, split_or_stand), (1, split_or_stand)]);
+    let totals: Vec<u8> = result.seats[0]
+        .hands
+        .iter()
+        .map(|h| {
+            let hard: u8 = h.cards.iter().map(|c| c.value()).sum();
+            if hard <= 11 { hard + 10 } else { hard }
+        })
+        .collect();
+    assert_eq!(totals, [20, 12, 16, 19]);
+    assert_net(&result, 0, 0.0); // two hands beat 17, two lose
+
+    // Declining the resplit stands on A-A.
+    let mut decisions = 0;
+    let result = play_round(shoe(), rules, |_| {
+        decisions += 1;
+        Decision::Play(if decisions == 1 { Action::Split } else { Action::Stand })
+    });
+    assert_eq!(decisions, 2); // hand 1 draws a nine and is never asked
+    assert_eq!(result.seats[0].hands.len(), 2);
+}
+
 #[test]
 fn no_resplit_aces() {
     // P: A+A, splits. First hand gets A → A+A. Can't resplit (resplit_aces=false).
@@ -696,6 +749,31 @@ fn double_on_any_two() {
         Step::RoundComplete(_) => unreachable!(),
     });
     assert!(could_double);
+}
+
+/// A restricted `double_on` counts hard totals only: A-8 and A-9 are soft 19 and
+/// 20, not 9 and 10. [FR-ENGINE-007]
+#[test]
+fn restricted_doubles_leave_out_soft_hands() {
+    let can_double = |double_on, ranks: [u8; 2]| {
+        let rules = Rules { double_on, ..one_seat() };
+        let shoe = vec![c(ranks[0]), c(SEVEN), c(ranks[1]), c(TEN)];
+        match Table::with_shoe(rules, Shoe::from_order(shoe)).begin_round(&mut ()) {
+            Step::NeedDecision { view, .. } => view.allowed.is_allowed(Action::Double),
+            other => panic!("expected a decision, got {other:?}"),
+        }
+    };
+    for (ranks, nine, ten) in [
+        ([ACE, EIGHT], false, false),
+        ([ACE, NINE], false, false),
+        ([FOUR, FIVE], true, false),
+        ([FOUR, SIX], true, true),
+        ([FIVE, SIX], true, true),
+    ] {
+        assert!(can_double(DoubleOn::AnyTwo, ranks));
+        assert_eq!(can_double(DoubleOn::NineToEleven, ranks), nine, "{ranks:?}");
+        assert_eq!(can_double(DoubleOn::TenEleven, ranks), ten, "{ranks:?}");
+    }
 }
 
 #[test]
@@ -1611,4 +1689,88 @@ fn early_surrender_offer_is_distinguishable_from_play() {
     let step = table.apply(Decision::Play(Action::Hit), &mut ());
     assert_eq!(cards_at(&step), 3);
     assert!(!table.is_early_surrender_offer());
+}
+
+/// Play rounds of hitting and splitting everything, which empties small shoes,
+/// checking every reshuffle between rounds: it happens at the cut card or right
+/// after a round that ran the shoe dry, and never otherwise. Returns how many
+/// rounds ran dry and how many later shoes were dealt to the cut card.
+fn play_checking_cut_card(
+    table: &mut Table,
+    rng: &mut rand_xoshiro::Xoshiro256PlusPlus,
+    rounds: u32,
+) -> (u32, u32) {
+    let rules = table.rules().clone();
+    let cut = (rules.decks as f64 * 52.0 * rules.penetration) as usize;
+    let (mut ran_dry, mut full_shoes_after) = (0, 0);
+    let mut last_ran_dry = false;
+    for _ in 0..rounds {
+        let dealt = table.shoe().cards_dealt();
+        assert_eq!(
+            table.needs_shuffle(),
+            last_ran_dry || dealt >= cut,
+            "{} decks, {} seats: {dealt} dealt, cut card at {cut}, ran dry {last_ran_dry}",
+            rules.decks, rules.seats,
+        );
+        if table.needs_shuffle() {
+            full_shoes_after += (ran_dry > 0 && !last_ran_dry) as u32;
+            table.shuffle_and_burn(rng, &mut ());
+        }
+        let mut step = table.begin_round(&mut ());
+        last_ran_dry = loop {
+            step = match step {
+                Step::RoundComplete(result) => break result.shuffled,
+                Step::NeedDecision { view, .. } => {
+                    let split = view.allowed.is_allowed(Action::Split);
+                    table.apply(Decision::Play(if split { Action::Split } else { Action::Hit }), &mut ())
+                }
+                Step::NeedInsurance { .. } => table.apply(Decision::Insurance(false), &mut ()),
+                Step::NeedEvenMoney { .. } => table.apply(Decision::EvenMoney(false), &mut ()),
+            };
+        };
+        ran_dry += last_ran_dry as u32;
+    }
+    (ran_dry, full_shoes_after)
+}
+
+/// A shoe that ran dry mid-round leaves the penetration of later shoes alone.
+/// [FR-ENGINE-002] [FR-ENGINE-009]
+#[test]
+fn later_shoes_reach_the_cut_card_after_a_refill() {
+    use rand::SeedableRng;
+    for (decks, seats, penetration) in
+        [(1, 1, 0.9), (1, 3, 0.75), (1, 7, 0.5), (2, 7, 0.75), (6, 7, 0.95)]
+    {
+        let rules = Rules { decks, seats, penetration, ..Rules::default() };
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(7);
+        let mut table = Table::new(rules);
+        table.shuffle_and_burn(&mut rng, &mut ());
+        let (ran_dry, full_shoes) = play_checking_cut_card(&mut table, &mut rng, 5_000);
+        assert!(ran_dry > 0 && full_shoes > 0, "{decks} decks, {seats} seats: {ran_dry}, {full_shoes}");
+    }
+}
+
+/// A clone taken right after a refill keeps the refilled shoe's one-off early
+/// shuffle and the original cut card. [FR-ENGINE-009] [NFR-ENGINE-002]
+#[test]
+fn a_table_cloned_after_a_refill_keeps_its_cut_card() {
+    use rand::SeedableRng;
+    let rules = Rules { decks: 1, seats: 7, ..Rules::default() };
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(3);
+    let mut table = Table::new(rules);
+    table.shuffle_and_burn(&mut rng, &mut ());
+    while play_checking_cut_card(&mut table, &mut rng, 1).0 == 0 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut ());
+        }
+    }
+    let mut clone = table.clone();
+    for t in [&mut table, &mut clone] {
+        assert!(t.needs_shuffle());
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(4);
+        t.shuffle_and_burn(&mut rng, &mut ());
+        assert!(!t.needs_shuffle());
+        let (_, full_shoes) = play_checking_cut_card(t, &mut rng, 1_000);
+        assert!(full_shoes > 0);
+    }
 }

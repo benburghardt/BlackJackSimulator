@@ -1,5 +1,7 @@
 use super::*;
 use bj_core::card::Card;
+use bj_core::rules::DoubleOn;
+use bj_core::{Decision, Step, Table};
 
 fn six_decks_without(cards: &[u8]) -> Counts {
     let mut counts = [24; NUM_VALUES];
@@ -306,6 +308,10 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
         Rules { hole_card: HoleCardRule::Enhc, ..Rules::default() },
         Rules { hole_card: HoleCardRule::Enhc, enhc_lose: EnhcLose::OriginalBetOnly, ..Rules::default() },
         Rules { hit_split_aces: true, resplit_aces: true, ..Rules::default() },
+        // One card to each ace, unless it is another ace.
+        Rules { resplit_aces: true, ..Rules::default() },
+        Rules { resplit_aces: true, hole_card: HoleCardRule::Enhc, ..Rules::default() },
+        Rules { hit_split_aces: true, ..Rules::default() },
     ] {
         for (shoe_counts, pair, up) in shoes {
             for max_split_hands in 2..=4 {
@@ -326,7 +332,8 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
                     let start = shoe.key;
                     let policy = split_policy(&mut shoe, pair, &rules);
                     let mut best = f64::NEG_INFINITY;
-                    for limit in [hands + 1, split_limit(pair, hands, &rules)] {
+                    let most = if pair == 1 && !rules.resplit_aces { hands + 1 } else { max_split_hands };
+                    for limit in [hands + 1, most] {
                         let mut run = Enumeration::new(&rules, up);
                         run.split = Some((pair, limit, &policy, start));
                         best = best.max(run.over_holes(shoe_counts, |s, left| {
@@ -350,7 +357,62 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
             }
         }
     }
-    assert_eq!(checked, 5 * 7 * 6);
+    assert_eq!(checked, 8 * 7 * 6);
+}
+
+/// The evaluation splits as often as the table lets a seat that always does.
+/// [FR-STRAT-026] [FR-ENGINE-007]
+#[test]
+fn fr_strat_026_split_limit_is_the_engines() {
+    for pair in [1u8, 8] {
+        for (resplit_aces, hit_split_aces) in [(false, false), (false, true), (true, false), (true, true)] {
+            for max_split_hands in 2..=4 {
+                let rules = Rules { resplit_aces, hit_split_aces, max_split_hands, ..Rules::default() };
+                // The seat gets nothing but the pair's value; the dealer has 6, T.
+                let mut order = vec![Card::new(pair - 1); 40];
+                (order[1], order[3]) = (Card::new(5), Card::new(9));
+                let mut table = Table::with_shoe(rules.clone(), bj_core::Shoe::from_order(order));
+                let mut step = table.begin_round(&mut ());
+                let most = loop {
+                    step = match step {
+                        Step::RoundComplete(result) => break result.seats[0].hands.len() as u8,
+                        Step::NeedDecision { view, .. } => {
+                            let split = view.allowed.is_allowed(Action::Split);
+                            let action = if split { Action::Split } else { Action::Stand };
+                            table.apply(Decision::Play(action), &mut ())
+                        }
+                        _ => unreachable!("the dealer shows a six"),
+                    };
+                };
+                assert_eq!(split_limit(pair, 1, &rules), most, "{pair}s, {rules:?}");
+            }
+        }
+    }
+}
+
+/// A restricted doubling rule is for hard totals, so no split ace may double.
+/// [FR-STRAT-026] [FR-ENGINE-007]
+#[test]
+fn fr_strat_026_split_aces_double_only_if_any_two_cards_may() {
+    let doubles = |double_on| {
+        let rules = Rules { double_on, hit_split_aces: true, ..Rules::default() };
+        let ev = CounterEv::new(&rules);
+        let counts = six_decks_without(&[1, 1, 6]);
+        let mut odds = KeyMap::default();
+        let mut shoe = Shoe {
+            dealer: &ev.dealer,
+            odds: &mut odds,
+            counts,
+            total: 309,
+            key: composition_key(&counts),
+            up: 6,
+            not_hole: 0,
+        };
+        split_policy(&mut shoe, 1, &rules).first.iter().filter(|&&p| p == FirstPlay::Double).count()
+    };
+    assert!(doubles(DoubleOn::AnyTwo) > 0);
+    assert_eq!(doubles(DoubleOn::NineToEleven), 0);
+    assert_eq!(doubles(DoubleOn::TenEleven), 0);
 }
 
 /// Stand and double with a hidden hole card, and every play under ENHC.

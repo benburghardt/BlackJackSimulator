@@ -4,14 +4,15 @@ use bj_core::rules::{HoleCardRule, Rules};
 
 use crate::chart::CompiledChart;
 use crate::ev::{
-    best_action, dealer_dist, pair_cell_code, Composition, DealerCache, PlayerCache, PlayerState,
+    action_evs, dealer_dist, pair_cell_code, ActionEvs, Composition, DealerCache, PlayerCache,
+    PlayerState,
 };
 
 /// Compute a basic strategy chart from the given rules.
 ///
 /// For each dealer up-card and hand class, computes the optimal action using
-/// exact EV calculation against an infinite-deck approximation based on the
-/// full shoe minus the visible initial cards.
+/// EV calculation on the full shoe minus the visible initial cards. A hard total
+/// is averaged over the two-card hands that make it. [FR-STRAT-012]
 pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
     let mut chart = CompiledChart {
         id: "basic_computed".to_string(),
@@ -29,27 +30,21 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
             && (up_value == 1 || up_value == 10);
         let h17 = rules.dealer_hits_soft_17;
 
-        // --- Hard hands: 4–21 ---
-        for hard_total in 4u8..=21 {
-            let idx = (hard_total - 4) as usize;
+        // --- Pairs: value 1(A)–10 ---
+        for pair_value in 1u8..=10 {
+            let idx = (pair_value - 1) as usize;
 
-            // Canonical two-card decomposition: minimize gap.
-            let (c1, c2) = canonical_hard(hard_total);
             let mut comp = Composition::full_shoe(rules.decks);
-            comp.remove(c1 as usize);
-            comp.remove(c2 as usize);
+            comp.remove(pair_value as usize);
+            comp.remove(pair_value as usize);
             comp.remove(up_value as usize);
 
             let dd = dealer_dist(&comp, up_value, h17, peek_no_bj, &mut dealer_cache);
 
-            let player = PlayerState {
-                hard_total,
-                is_soft: false,
-                num_cards: 2,
-            };
             let mut player_cache = PlayerCache::new();
-            let (code, _) = best_action(player, &comp, up_value, &dd, rules, &mut player_cache);
-            chart.hard[idx][col] = code;
+            let code =
+                pair_cell_code(pair_value, &comp, up_value, &dd, rules, &mut player_cache);
+            chart.pairs[idx][col] = code;
         }
 
         // --- Soft hands: 12–21 (A + N where N = total - 11) ---
@@ -70,65 +65,59 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
                 num_cards: 2,
             };
             let mut player_cache = PlayerCache::new();
-            let (code, _) = best_action(player, &comp, up_value, &dd, rules, &mut player_cache);
-            chart.soft[idx][col] = code;
+            chart.soft[idx][col] =
+                action_evs(player, &comp, up_value, &dd, rules, &mut player_cache).best_code();
         }
 
-        // --- Pairs: value 1(A)–10 ---
-        for pair_value in 1u8..=10 {
-            let idx = (pair_value - 1) as usize;
+        // --- Hard hands: 4–20 (no two cards make a hard 21, which always stands) ---
+        for hard_total in 4u8..=20 {
+            let idx = (hard_total - 4) as usize;
+            let pairs = &chart.pairs;
+            let hands = hard_hands(hard_total, |v| pairs[(v - 1) as usize][col].is_split());
 
-            let mut comp = Composition::full_shoe(rules.decks);
-            comp.remove(pair_value as usize);
-            comp.remove(pair_value as usize);
-            comp.remove(up_value as usize);
+            // A chart has one cell for all of them, so average each action over
+            // the hands, weighted by how often each is dealt against this
+            // up-card (and, after a peek, by how often play then goes on).
+            let mut evs = ActionEvs::ZERO;
+            for (c1, c2) in hands {
+                let mut comp = Composition::full_shoe(rules.decks);
+                comp.remove(up_value as usize);
+                let mut weight = comp.prob(c1 as usize);
+                comp.remove(c1 as usize);
+                weight *= comp.prob(c2 as usize) * if c1 == c2 { 1.0 } else { 2.0 };
+                comp.remove(c2 as usize);
+                if weight == 0.0 {
+                    continue;
+                }
+                if peek_no_bj {
+                    weight *= 1.0 - comp.prob(if up_value == 1 { 10 } else { 1 });
+                }
 
-            let dd = dealer_dist(&comp, up_value, h17, peek_no_bj, &mut dealer_cache);
-
-            let mut player_cache = PlayerCache::new();
-            let code =
-                pair_cell_code(pair_value, &comp, up_value, &dd, rules, &mut player_cache);
-            chart.pairs[idx][col] = code;
+                let dd = dealer_dist(&comp, up_value, h17, peek_no_bj, &mut dealer_cache);
+                let player = PlayerState { hard_total, is_soft: false, num_cards: 2 };
+                let hand_evs =
+                    action_evs(player, &comp, up_value, &dd, rules, &mut PlayerCache::new());
+                evs.add_weighted(&hand_evs, weight);
+            }
+            chart.hard[idx][col] = evs.best_code();
         }
     }
 
     chart
 }
 
-/// Canonical two-card hard hand decomposition: two cards with minimal value gap.
-/// For hard totals ≤ 20, we split as evenly as possible using values 2–10.
-/// Returns (card1, card2) where card1 ≤ card2.
-fn canonical_hard(total: u8) -> (u8, u8) {
-    // For totals 4–20: split evenly with values 2–10
-    // Total 21: 10 + ace would be soft, so use 10 + hard approach
-    // We need two non-ace cards that sum to total (hard hand = no ace counted as 11)
-    if total <= 20 {
-        let half = total / 2;
-        let _other = total - half;
-        // Clamp to valid card values 2–10
-        let c1 = half.clamp(2, 10);
-        let c2 = total - c1;
-        if (2..=10).contains(&c2) {
-            return (c1.min(c2), c1.max(c2));
-        }
-        // If that doesn't work, try different splits
-        for a in 2u8..=10 {
-            let b = total.saturating_sub(a);
-            if (2..=10).contains(&b) {
-                return (a.min(b), a.max(b));
-            }
-        }
+/// The two-card hands `(c1, c2)`, `c1 <= c2`, that are played by a hard total's
+/// row: a pair that is split has a row of its own, unless it is the only way to
+/// make the total (hard 4).
+fn hard_hands(total: u8, is_split: impl Fn(u8) -> bool) -> Vec<(u8, u8)> {
+    let mut hands: Vec<(u8, u8)> = (2..=total / 2)
+        .map(|c1| (c1, total - c1))
+        .filter(|&(_, c2)| c2 <= 10)
+        .collect();
+    if hands.len() > 1 {
+        hands.retain(|&(c1, c2)| c1 != c2 || !is_split(c1));
     }
-    // Hard 21: 10 + ace (hard_total=11, treated as hard with ace=1 not counted as 11)
-    // But we want a true hard 21 without soft ace. Use 10+ace but mark as hard.
-    // Actually for hard 21, it must include an ace counted as 1: e.g., A+10+10
-    // But we only have 2 cards. Hard 21 with 2 cards = impossible without ace.
-    // A+T is soft 21 (blackjack). Let's use T+A with hard_total = 11.
-    // This edge case: hard 21 is really A(1)+T(10)+... multi-card.
-    // For the 2-card canonical decomposition, hard 21 doesn't exist naturally.
-    // We'll use 10+ace(1) = hard total 11, but the player state has hard_total=21.
-    // Best to just use 10+ace here; the player state is what matters.
-    (1, 10)
+    hands
 }
 
 #[cfg(test)]
@@ -137,19 +126,12 @@ mod tests {
     use crate::cell::CellCode;
 
     #[test]
-    fn canonical_hard_decomposition() {
-        // Hard 10: 5+5
-        let (a, b) = canonical_hard(10);
-        assert_eq!(a + b, 10);
-        assert!(a >= 2 && b <= 10);
-
-        // Hard 4: 2+2
-        let (a, b) = canonical_hard(4);
-        assert_eq!((a, b), (2, 2));
-
-        // Hard 20: 10+10
-        let (a, b) = canonical_hard(20);
-        assert_eq!((a, b), (10, 10));
+    fn hard_rows_cover_every_hand_they_play() {
+        assert_eq!(hard_hands(15, |_| true), [(5, 10), (6, 9), (7, 8)]);
+        assert_eq!(hard_hands(16, |v| v == 8), [(6, 10), (7, 9)]);
+        assert_eq!(hard_hands(8, |_| false), [(2, 6), (3, 5), (4, 4)]);
+        assert_eq!(hard_hands(4, |_| true), [(2, 2)]);
+        assert_eq!(hard_hands(20, |_| false), [(10, 10)]);
     }
 
     #[test]
@@ -171,6 +153,23 @@ mod tests {
         for col in 0..10 {
             assert_ne!(chart.hard[11 - 4][col], CellCode::S, "hard 11 col {col}");
         }
+    }
+
+    /// Restricted doubling is for hard totals only, so no soft cell doubles.
+    /// Two decks and H17 double soft 19 against a six when any two cards may.
+    /// [FR-STRAT-012]
+    #[test]
+    fn restricted_doubling_leaves_soft_cells_undoubled() {
+        use bj_core::rules::DoubleOn;
+        let doubles = |double_on| {
+            let rules =
+                Rules { decks: 2, dealer_hits_soft_17: true, double_on, ..Rules::default() };
+            let soft = compute_basic_chart(&rules).soft;
+            soft.iter().flatten().filter(|c| matches!(c, CellCode::Dh | CellCode::Ds)).count()
+        };
+        assert!(doubles(DoubleOn::AnyTwo) > 0);
+        assert_eq!(doubles(DoubleOn::NineToEleven), 0);
+        assert_eq!(doubles(DoubleOn::TenEleven), 0);
     }
 
     #[test]
