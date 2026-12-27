@@ -19,7 +19,7 @@ use crate::event_log::RecordedLog;
 use crate::live::{parse_single_table, LiveEvent, LiveTable, TableView};
 use crate::manifest::Manifest;
 use crate::model_file::check_unchanged;
-use crate::resolve::{chart_file, locate_charts};
+use crate::resolve::{bet_model_file, chart_file, locate_charts};
 
 /// Every round of a run, regenerated from its config in chunk order.
 /// [FR-IO-005] [FR-VIZ-007]
@@ -117,6 +117,9 @@ fn check_models(manifest: &Manifest, config: &ExperimentConfig) -> Result<(), Si
     for (recorded, seat) in manifest.seats.iter().zip(&config.seats) {
         if let (Some(model), Some(file)) = (&recorded.model, chart_file(seat)?) {
             check_unchanged(&file, &model.sha256)?;
+        }
+        if let (Some(model), Some(file)) = (&recorded.bet_model, bet_model_file(seat)) {
+            check_unchanged(file, &model.sha256)?;
         }
     }
     Ok(())

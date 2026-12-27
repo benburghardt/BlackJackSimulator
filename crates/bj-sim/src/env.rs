@@ -138,7 +138,7 @@ impl AgentEnv {
         }
 
         betting.validate()?;
-        let betting = Betting::new(betting, &seats)?;
+        let betting = Betting::new(betting, &seats, &rules)?;
 
         // Same derivation as chunk 0 of a run with this seed.
         let (mut shoe_rng, seat_rngs) = chunk_rngs(derive_chunk_seed(seed, 0), seats.len());

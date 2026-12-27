@@ -347,7 +347,7 @@ excel_summary = true
 
         text = (
             '[experiment]\nname = "d"\nrounds = 300\nseed = 1\nchunk_rounds = 100\n'
-            '[[seats]]\nstrategy = "random"\n[output]\nhands = "both"\ndecisions = "both"\n'
+            '[[seats]]\nstrategy = "random"\n[output]\nhands = "both"\ndecisions = "both"\nbets = "both"\n'
             '[sweep]\n"rules.decks" = [1, 2]\n'
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -360,6 +360,11 @@ excel_summary = true
                 role = field.metadata[b"bjsim.role"].decode()
                 self.assertIn(field.name, bjsim.columns("decisions", role=role))
             self.assertEqual(set(table["config_id"].to_pylist()), {0, 1})
+            # [FR-IO-030]
+            bets = ds.dataset([str(f) for f in res.bets_files]).to_table()
+            self.assertEqual(bets.column_names, bjsim.columns("bets"))
+            self.assertEqual(bets.num_rows, 600)
+            self.assertEqual(res.bets_path, res.output_dir)
             # A point's directory is a dataset too, with the CSV files beside it.
             first = pd.read_parquet(Path(res.points[0]["output_dir"]) / "hands")
             self.assertEqual(first["round_in_chunk"].max(), 99)

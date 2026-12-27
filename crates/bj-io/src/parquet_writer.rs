@@ -1,4 +1,4 @@
-//! Parquet file writers for hands and decisions tables. [FR-IO-001] [FR-IO-002] [FR-IO-006]
+//! Parquet file writers for the hands, decisions and bets tables. [FR-IO-001] [FR-IO-002] [FR-IO-006]
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,10 +8,10 @@ use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 
-use bj_sim::rows::{DecisionRow, HandRow};
+use bj_sim::rows::{BetRow, DecisionRow, HandRow};
 
 use crate::error::IoError;
-use crate::schema::{schema_of, Column, DECISIONS, HANDS};
+use crate::schema::{schema_of, Column, BETS, DECISIONS, HANDS};
 
 /// Write a batch of hand rows to a Parquet file with zstd compression. [FR-IO-001]
 pub fn write_hands_parquet(path: &Path, run_id: &str, rows: &[HandRow]) -> Result<(), IoError> {
@@ -21,6 +21,11 @@ pub fn write_hands_parquet(path: &Path, run_id: &str, rows: &[HandRow]) -> Resul
 /// Write a batch of decision rows to a Parquet file with zstd compression. [FR-IO-002]
 pub fn write_decisions_parquet(path: &Path, run_id: &str, rows: &[DecisionRow]) -> Result<(), IoError> {
     write(path, run_id, DECISIONS, rows)
+}
+
+/// Write a batch of bet rows to a Parquet file with zstd compression. [FR-IO-030]
+pub fn write_bets_parquet(path: &Path, run_id: &str, rows: &[BetRow]) -> Result<(), IoError> {
+    write(path, run_id, BETS, rows)
 }
 
 fn write<R>(path: &Path, run_id: &str, columns: &[Column<R>], rows: &[R]) -> Result<(), IoError> {

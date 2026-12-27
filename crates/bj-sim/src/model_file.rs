@@ -1,10 +1,12 @@
-//! Reading a trained model from its file. [FR-STRAT-028] [FR-STRAT-030]
+//! Reading trained models, of plays and of bets, from their files. [FR-STRAT-028] [FR-STRAT-030]
 
 use std::path::Path;
 use std::sync::Arc;
 
-use bj_strategy::trained::{ModelFile, ModelHeader};
-use bj_strategy::TrainedModel;
+use bj_strategy::trained::{ModelError, ModelHeader};
+use bj_strategy::trained_bettor;
+use bj_strategy::{trained, BetModel, TrainedModel};
+use serde::de::DeserializeOwned;
 
 use crate::error::SimError;
 
@@ -15,13 +17,26 @@ pub(crate) fn is_model_path(strategy: &str) -> bool {
 
 /// Read and check a model file.
 pub fn load_model(file: &str) -> Result<Arc<TrainedModel>, SimError> {
+    load(file, trained::FORMAT, TrainedModel::new)
+}
+
+/// The same for a bettor's model. [FR-BET-013]
+pub fn load_bet_model(file: &str) -> Result<Arc<BetModel>, SimError> {
+    load(file, trained_bettor::FORMAT, BetModel::new)
+}
+
+fn load<F: DeserializeOwned, M>(
+    file: &str,
+    format: &str,
+    check: fn(F, String, String) -> Result<M, ModelError>,
+) -> Result<Arc<M>, SimError> {
     let fail = |why: String| SimError::Model { file: file.into(), why };
     let bytes = read(file)?;
     let header: ModelHeader =
         serde_json::from_slice(&bytes).map_err(|e| fail(format!("not a trained model: {e}")))?;
-    header.check().map_err(|e| fail(e.to_string()))?;
-    let model: ModelFile = serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
-    let model = TrainedModel::new(model, file.into(), sha256(&bytes)).map_err(|e| fail(e.to_string()))?;
+    header.check(format).map_err(|e| fail(e.to_string()))?;
+    let model: F = serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+    let model = check(model, file.into(), sha256(&bytes)).map_err(|e| fail(e.to_string()))?;
     Ok(Arc::new(model))
 }
 

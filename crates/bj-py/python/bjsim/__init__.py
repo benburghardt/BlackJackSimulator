@@ -30,7 +30,7 @@ ACTIONS = ("H", "S", "D", "P", "R")
 
 
 def columns(table: str, role: Optional[str] = None) -> list[str]:
-    """Columns of the ``"hands"`` or ``"decisions"`` table, in order. [FR-IO-020]
+    """Columns of the ``"hands"``, ``"decisions"`` or ``"bets"`` table, in order. [FR-IO-020]
 
     ``role`` keeps those of one role: ``key``, ``feature``, ``action``,
     ``reference`` or ``outcome``. Only features may be inputs to a model that is
@@ -103,6 +103,15 @@ class RunResult:
     def decisions_files(self) -> list[Path]:
         """Like :attr:`hands_files`, for the decisions table."""
         return self._files("decisions")
+
+    @property
+    def bets_path(self) -> Optional[Path]:
+        return self._rows_path("bets")
+
+    @property
+    def bets_files(self) -> list[Path]:
+        """Like :attr:`hands_files`, for the bets table. [FR-IO-030]"""
+        return self._files("bets")
 
     def _files(self, table: str) -> list[Path]:
         if self.output_dir is None:

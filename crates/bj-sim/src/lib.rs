@@ -25,7 +25,7 @@ pub use config::{BankrollConfig, BettingConfig, ExperimentConfig, OutputConfig, 
 pub use error::SimError;
 pub use runner::{run_experiment, ExperimentResult, ChunkWriterFn};
 pub use manifest::Manifest;
-pub use rows::{HandRow, DecisionRow};
+pub use rows::{BetRow, HandRow, DecisionRow};
 pub use collector::RoundCollector;
 pub use reference::{FirstPlays, ReferenceCharts};
 pub use excel_aggregator::ExcelAccumulator;

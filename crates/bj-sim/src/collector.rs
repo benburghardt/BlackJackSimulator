@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use bj_core::action::Action;
+use bj_core::card::NUM_VALUES;
 use bj_core::table::{RoundResult, SeatResult, Stake};
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Rules;
 use bj_strategy::counter_ev::CounterEv;
+use bj_strategy::{BetLimits, RoundEv};
 
 use crate::reference::ReferenceCharts;
 use crate::rows::*;
@@ -20,9 +22,13 @@ pub struct RoundStart {
     pub running_count: i16,
     pub true_count: f32,
     pub cards_remaining: usize,
+    pub remaining_by_value: [u16; NUM_VALUES],
+    pub limits: BetLimits,
     /// Session within the chunk and round within the session; `None` without a
     /// bankroll. [FR-BET-006]
     pub session: Option<(u32, u32)>,
+    /// Rounds a session lasts at most.
+    pub session_rounds: Option<u32>,
 }
 
 /// One seat's decisions so far this round, enough to link them.
@@ -87,10 +93,11 @@ pub fn insurance_features(view: &InsuranceView, is_even_money: bool, stake: Stak
     }
 }
 
-/// Accumulates `HandRow` and `DecisionRow` vecs for one chunk.
+/// Accumulates `HandRow`, `DecisionRow` and `BetRow` vecs for one chunk.
 pub struct RoundCollector {
     pub hand_rows: Vec<HandRow>,
     pub decision_rows: Vec<DecisionRow>,
+    pub bet_rows: Vec<BetRow>,
 
     chunk_id: u32,
     config_id: u32,
@@ -98,16 +105,22 @@ pub struct RoundCollector {
     strategy_ids: Vec<Arc<str>>,
     table_sees_hidden: bool,
     wants_hands: bool,
+    wants_decisions: bool,
+    wants_bets: bool,
 
     // Per-round state:
     round: Option<RoundStart>,
     fold: u8,
     stakes: Vec<Stake>,
     trails: Vec<SeatTrail>,
+    /// What this round was worth before its deal.
+    round_value: Option<f32>,
 
     refs: ReferenceCharts,
     /// Values every legal action, when asked for. [FR-IO-022]
     counter_ev: Option<CounterEv>,
+    /// Values every round before its deal, when asked for. [FR-IO-030]
+    round_ev: Option<RoundEv>,
     shoe_size: usize,
 }
 
@@ -117,18 +130,23 @@ impl RoundCollector {
         Self {
             hand_rows: Vec::new(),
             decision_rows: Vec::new(),
+            bet_rows: Vec::new(),
             chunk_id,
             config_id: 0,
             chunk_seed: 0,
             strategy_ids: Vec::new(),
             table_sees_hidden: false,
             wants_hands: true,
+            wants_decisions: true,
+            wants_bets: false,
             round: None,
             fold: 0,
             stakes: Vec::new(),
             trails: Vec::new(),
+            round_value: None,
             refs,
             counter_ev: None,
+            round_ev: None,
             shoe_size,
         }
     }
@@ -151,6 +169,21 @@ impl RoundCollector {
         self
     }
 
+    /// Also fill `bet_rows`, with what each round is worth if given the rules, which
+    /// must be ones `RoundEv` takes. [FR-IO-030]
+    pub fn with_bets(mut self, value_under: Option<&Rules>) -> Self {
+        self.wants_bets = true;
+        self.round_ev = value_under.map(|rules| RoundEv::new(rules).expect("checked with the config"));
+        self
+    }
+
+    /// Leave `decision_rows` empty, and so `hand_rows` too, which are made from them.
+    pub fn without_decisions(mut self) -> Self {
+        self.wants_decisions = false;
+        self.wants_hands = false;
+        self
+    }
+
     /// Call before the chunk's first round. `table_sees_hidden` tells whether any
     /// seat sees the hole card or the shoe.
     pub fn begin_chunk(&mut self, chunk_seed: u64, strategy_ids: &[String], table_sees_hidden: bool) {
@@ -166,6 +199,7 @@ impl RoundCollector {
         // with a fresh shoe, so its rounds share cards with no other. [FR-IO-020]
         let unit = start.session.map_or(start.shoe_id, |(session, _)| session);
         self.fold = fold(self.chunk_seed, unit);
+        self.round_value = self.round_ev.as_mut().map(|ev| ev.value(&start.remaining_by_value) as f32);
         self.round = Some(start);
     }
 
@@ -202,6 +236,9 @@ impl RoundCollector {
         probability: f64,
         early_offer: bool,
     ) {
+        if !self.wants_decisions {
+            return;
+        }
         let code = |action| if early_offer { early_surrender_to_u8(action) } else { action_to_u8(action) };
         let evs = self.counter_ev.as_mut().map(|ev| {
             let values = ev.action_values(view);
@@ -244,6 +281,9 @@ impl RoundCollector {
         is_even_money: bool,
         probability: f64,
     ) {
+        if !self.wants_decisions {
+            return;
+        }
         // Neither reference chart takes either bet. [FR-IO-007] [FR-IO-017]
         let declined = insurance_to_u8(is_even_money, false);
         let evs = self.counter_ev.as_ref().map(|ev| {
@@ -299,6 +339,43 @@ impl RoundCollector {
         }
         if self.wants_hands {
             self.push_hands(start, result);
+        }
+        if self.wants_bets {
+            self.push_bets(start, result);
+        }
+    }
+
+    /// The bet rows of a round: none for a seat that sat it out. [FR-IO-030]
+    fn push_bets(&mut self, start: RoundStart, result: &RoundResult) {
+        let penetration_start = 1.0 - (start.cards_remaining as f32 / self.shoe_size as f32);
+        let bettors = || self.stakes.iter().enumerate().filter(|(_, stake)| stake.bet > 0.0);
+        let seats_active = bettors().count() as u8;
+        for (seat, stake) in bettors() {
+            self.bet_rows.push(BetRow {
+                config_id: self.config_id,
+                chunk_id: self.chunk_id,
+                shoe_id: start.shoe_id,
+                session_in_chunk: start.session.map(|(session, _)| session),
+                round_in_session: start.session.map(|(_, round)| round),
+                round_in_chunk: start.round_in_chunk,
+                seat: seat as u8,
+                fold: self.fold,
+                table_sees_hidden: self.table_sees_hidden,
+                strategy_id: self.strategy_ids[seat].clone(),
+                min_bet: start.limits.min,
+                max_bet: start.limits.max,
+                bankroll_start: finite(*stake, stake.bankroll),
+                rounds_left: start.session.zip(start.session_rounds).map(|((_, round), all)| all - round),
+                rc_start: start.running_count,
+                tc_start: start.true_count,
+                cards_remaining_start: start.cards_remaining as u16,
+                penetration_start,
+                remaining_by_rank: remaining_by_value_to_rank(&start.remaining_by_value),
+                seats_active,
+                initial_bet: stake.bet as f32,
+                round_ev: self.round_value,
+                net: result.seats[seat].total_net as f32,
+            });
         }
     }
 
@@ -490,7 +567,10 @@ mod tests {
             running_count: 0,
             true_count: 0.0,
             cards_remaining: 300,
+            remaining_by_value: [0; NUM_VALUES],
+            limits: BetLimits::default(),
             session: None,
+            session_rounds: None,
         });
         collector.set_stakes(&[Stake::UNIT]);
         assert!(collector.is_collecting());

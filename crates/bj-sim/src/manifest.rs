@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use bj_strategy::TrainedModel;
+use bj_strategy::{BetModel, TrainedModel};
 use serde::{Deserialize, Serialize};
 
 use crate::aggregator::Estimate;
@@ -87,6 +87,9 @@ pub struct ManifestSeat {
     /// [FR-STRAT-030]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ManifestModel>,
+    /// What its trained bettor bets by. [FR-BET-013]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bet_model: Option<ManifestModel>,
     pub mean_net: f64,
     pub std_dev: f64,
     pub ci_95_lower: f64,
@@ -119,7 +122,7 @@ pub struct ManifestSeat {
     pub sessions: Option<ManifestSessions>,
 }
 
-/// The trained model a seat played, itself or as the base of a wrapper.
+/// A trained model that a seat played, itself or as the base of a wrapper, or bet by.
 /// [FR-STRAT-030]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ManifestModel {
@@ -127,6 +130,12 @@ pub struct ManifestModel {
     pub file: String,
     /// Of the file's bytes.
     pub sha256: String,
+}
+
+impl From<&BetModel> for ManifestModel {
+    fn from(model: &BetModel) -> Self {
+        Self { name: model.name.clone(), file: model.file.clone(), sha256: model.sha256.clone() }
+    }
 }
 
 impl From<&TrainedModel> for ManifestModel {
@@ -175,6 +184,7 @@ impl Manifest {
                     strategy_id: result.strategy_ids[i].clone(),
                     params: config.seats[i].params.clone().into_iter().collect(),
                     model: result.models[i].clone(),
+                    bet_model: result.bet_models[i].clone(),
                     mean_net: acc.net.mean,
                     std_dev: acc.net.std_dev(),
                     ci_95_lower: acc.net.mean - ci_half,

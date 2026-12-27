@@ -13,7 +13,7 @@ use crate::excel_aggregator::ExcelAccumulator;
 use crate::manifest::ManifestModel;
 use crate::reference::{FirstPlays, ReferenceCharts};
 use crate::resolve::{resolve_seats, resolve_strategy};
-use crate::rows::{HandRow, DecisionRow};
+use crate::rows::{BetRow, DecisionRow, HandRow};
 
 /// Final result of an experiment run. [FR-RUN-006]
 #[derive(Debug, Clone)]
@@ -25,6 +25,8 @@ pub struct ExperimentResult {
     pub strategy_ids: Vec<String>,
     /// The trained model each seat plays, if any. [FR-STRAT-030]
     pub models: Vec<Option<ManifestModel>>,
+    /// The trained model each seat bets by, if any. [FR-BET-013]
+    pub bet_models: Vec<Option<ManifestModel>>,
     /// What each seat's results are compared with, present with `excel_accumulators`. [FR-IO-012]
     pub first_plays: Option<Vec<FirstPlays>>,
     /// Output directory, if output was written.
@@ -35,7 +37,7 @@ pub struct ExperimentResult {
 
 /// Callback invoked after each chunk completes with collected rows.
 /// Arguments: (chunk_idx, hand_rows, decision_rows)
-pub type ChunkWriterFn = dyn Fn(u64, &[HandRow], &[DecisionRow]) -> Result<(), SimError> + Send + Sync;
+pub type ChunkWriterFn = dyn Fn(u64, &[HandRow], &[DecisionRow], &[BetRow]) -> Result<(), SimError> + Send + Sync;
 
 /// Merges chunk results in chunk order, whatever order they finish in.
 /// [NFR-RUN-002]
@@ -89,7 +91,7 @@ pub fn run_experiment(
     let strategies = resolve_seats(config)?;
     let strategy_ids = strategies.iter().map(|s| s.id().to_string()).collect();
     let models = strategies.iter().map(|s| s.model().map(ManifestModel::from)).collect();
-    Betting::from_config(config)?;
+    let bet_models = Betting::from_config(config)?.models().map(|m| m.map(ManifestModel::from)).collect();
 
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
     let is_explore: Vec<bool> = config
@@ -202,6 +204,13 @@ pub fn run_experiment(
                     if config.output.counter_ev {
                         collector = collector.with_counter_ev(rules);
                     }
+                    // [FR-IO-030]
+                    if !config.output.bets.is_none() {
+                        collector = collector.with_bets(config.output.round_ev.then_some(rules));
+                        if config.output.hands.is_none() && config.output.decisions.is_none() {
+                            collector = collector.without_decisions();
+                        }
+                    }
 
                     let result = run_chunk(
                         rules, &strategies, &betting, seed, chunk_idx, rounds,
@@ -212,7 +221,7 @@ pub fn run_experiment(
 
                     // Write collected rows via callback. [FR-IO-006]
                     if let Some(writer) = chunk_writer {
-                        if let Err(e) = writer(chunk_idx, &collector.hand_rows, &collector.decision_rows) {
+                        if let Err(e) = writer(chunk_idx, &collector.hand_rows, &collector.decision_rows, &collector.bet_rows) {
                             let mut err = write_error.lock().unwrap();
                             if err.is_none() {
                                 *err = Some(e);
@@ -254,6 +263,7 @@ pub fn run_experiment(
         total_rounds: merged.rounds,
         strategy_ids,
         models,
+        bet_models,
         first_plays,
         output_dir: None, // Set by caller
         excel_accumulators: merged.excel_accumulators,
@@ -271,10 +281,12 @@ mod tests {
             dir: None,
             hands: OutputFormat::None,
             decisions: OutputFormat::None,
+            bets: OutputFormat::None,
             sample_every: 1,
             excel_summary: false,
             events_jsonl_rounds: 0,
             counter_ev: false,
+            round_ev: false,
         }
     }
 

@@ -5,12 +5,12 @@ use bj_strategy::{
     book_card, Bettor, CompiledChart, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, IllustriousStrategy, InsuranceSetting, KellyBettor, MartingaleBettor, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
-    SpreadBettor, Strategy, TrainedStrategy, WithInsurance,
+    SpreadBettor, Strategy, TrainedBettor, TrainedStrategy, WithInsurance,
 };
 
 use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
-use crate::model_file::{is_model_path, load_model};
+use crate::model_file::{is_model_path, load_bet_model, load_model};
 
 /// The built-in strategies with the options each reads. The path of a `.toml` chart
 /// or a `.json` trained model is a strategy too, and reads none. [FR-RUN-002]
@@ -103,7 +103,7 @@ fn reject_unplannable_bankroll(config: &ExperimentConfig) -> Result<(), SimError
     if get_f64_param(&seat.params, "round_cost", 0.0)? != 0.0 {
         return bad("cannot have a round_cost with a [bankroll]: its plan is for the most money");
     }
-    if resolve_bettor(seat, &config.betting)?.fixed_units().is_none() {
+    if resolve_bettor(seat, &config.betting, &config.rules)?.fixed_units().is_none() {
         return bad(
             "can play with a [bankroll] only with a \"flat\" bettor or choose_bets = true: its \
              plan must know every later bet",
@@ -114,8 +114,12 @@ fn reject_unplannable_bankroll(config: &ExperimentConfig) -> Result<(), SimError
 
 /// The bettor of a seat, by name or as a table with its settings, such as
 /// `{ type = "flat", units = 5 }`. Without one the seat bets the table minimum.
-/// [FR-BET-001] [FR-BET-002] [FR-BET-003] [FR-BET-004] [FR-BET-005]
-pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<dyn Bettor>, SimError> {
+/// [FR-BET-001] [FR-BET-002] [FR-BET-003] [FR-BET-004] [FR-BET-005] [FR-BET-013]
+pub fn resolve_bettor(
+    seat: &SeatConfig,
+    betting: &BettingConfig,
+    rules: &Rules,
+) -> Result<Box<dyn Bettor>, SimError> {
     let bad = |why: String| SimError::Strategy(format!("bettor: {why}"));
     let empty = toml::Table::new();
     let (kind, params) = match seat.params.get("bettor") {
@@ -144,6 +148,14 @@ pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<
     let number = |name: &str, default: f64| match params.get(name) {
         None => Ok(default),
         Some(v) => as_number(v).ok_or_else(|| bad(format!("{name} must be a number, got {v}"))),
+    };
+    let needs_bankroll = || match betting.bankroll {
+        Some(_) => Ok(()),
+        None => Err(bad(format!("{kind} bets a share of the bankroll, so it needs a [bankroll]"))),
+    };
+    let fraction = || match number("fraction", KellyBettor::default().fraction)? {
+        fraction if fraction <= 0.0 => Err(bad(format!("fraction must be above 0, got {fraction}"))),
+        fraction => Ok(fraction),
     };
     match kind {
         "flat" => {
@@ -179,18 +191,13 @@ pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<
         }
         "kelly" => {
             known(&["fraction", "base_edge", "edge_per_count"])?;
-            if betting.bankroll.is_none() {
-                return Err(bad("kelly bets a share of the bankroll, so it needs a [bankroll]".into()));
-            }
+            needs_bankroll()?;
             let default = KellyBettor::default();
             let kelly = KellyBettor {
-                fraction: number("fraction", default.fraction)?,
+                fraction: fraction()?,
                 base_edge: number("base_edge", default.base_edge)?,
                 edge_per_count: number("edge_per_count", default.edge_per_count)?,
             };
-            if kelly.fraction <= 0.0 {
-                return Err(bad(format!("fraction must be above 0, got {}", kelly.fraction)));
-            }
             if kelly.edge_per_count < 0.0 {
                 return Err(bad(format!("edge_per_count must not be negative, got {}", kelly.edge_per_count)));
             }
@@ -200,8 +207,19 @@ pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<
             known(&["units"])?;
             Ok(Box::new(MartingaleBettor::new(units()?, limits.max)))
         }
+        // [FR-BET-013]
+        "trained" => {
+            known(&["model", "fraction"])?;
+            needs_bankroll()?;
+            let Some(toml::Value::String(file)) = params.get("model") else {
+                return Err(bad("trained needs a 'model', the path of a .json file".into()));
+            };
+            let model = load_bet_model(file)?;
+            model.check_rules(rules).map_err(|e| SimError::Model { file: file.clone(), why: e.to_string() })?;
+            Ok(Box::new(TrainedBettor::new(model, fraction()?)))
+        }
         other => Err(bad(format!(
-            "unknown type {other:?}, expected \"flat\", \"spread\", \"kelly\" or \"martingale\""
+            "unknown type {other:?}, expected \"flat\", \"spread\", \"kelly\", \"martingale\" or \"trained\""
         ))),
     }
 }
@@ -258,7 +276,8 @@ fn is_file_path(strategy: &str) -> bool {
     strategy.ends_with(".toml") || is_model_path(strategy)
 }
 
-/// Replace each relative chart or model path, `base` strategies included, by the full path
+/// Replace each relative chart or model path, those of `base` strategies and bettors
+/// included, by the full path
 /// of the first of `folders` that has the file. For a program that is not run
 /// from the folder `bjsim run` was. [FR-VIZ-012]
 pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<(), SimError> {
@@ -289,6 +308,11 @@ pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<()
                 locate(base)?;
             }
             params = table.get_mut("base_params");
+        }
+        if let Some(toml::Value::Table(bettor)) = seat.params.get_mut("bettor") {
+            if let Some(toml::Value::String(model)) = bettor.get_mut("model") {
+                locate(model)?;
+            }
         }
     }
     Ok(())
@@ -323,6 +347,11 @@ pub fn chart_file(seat: &SeatConfig) -> Result<Option<String>, SimError> {
         seat = base_seat(&seat)?;
     }
     Ok(is_file_path(&seat.strategy).then_some(seat.strategy))
+}
+
+/// The model file a seat bets by. [FR-BET-013]
+pub(crate) fn bet_model_file(seat: &SeatConfig) -> Option<&str> {
+    seat.params.get("bettor")?.get("model")?.as_str()
 }
 
 /// A whole-shoe oracle plans rounds ahead, so every seat's answers must be

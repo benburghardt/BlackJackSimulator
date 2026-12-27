@@ -21,7 +21,7 @@ pub const FEATURE_VERSION: u32 = 1;
 const INPUTS: usize = 10;
 /// 1, the inputs, and the products of every two of them.
 pub const TERMS: usize = 1 + INPUTS + INPUTS * (INPUTS + 1) / 2;
-type Terms = [f64; TERMS];
+pub(crate) type Terms = [f64; TERMS];
 
 /// Larger weights than this could overflow, and no fit gives them.
 const MAX_WEIGHT: f64 = 1e6;
@@ -35,7 +35,7 @@ const SPLIT_CELLS: usize = 10 * 10;
 #[error("{0}")]
 pub struct ModelError(String);
 
-fn fail<T>(why: String) -> Result<T, ModelError> {
+pub(crate) fn fail<T>(why: String) -> Result<T, ModelError> {
     Err(ModelError(why))
 }
 
@@ -49,9 +49,9 @@ pub struct ModelHeader {
 }
 
 impl ModelHeader {
-    pub fn check(&self) -> Result<(), ModelError> {
-        if self.format != FORMAT {
-            return fail(format!("format is {:?}, expected {FORMAT:?}", self.format));
+    pub fn check(&self, format: &str) -> Result<(), ModelError> {
+        if self.format != format {
+            return fail(format!("format is {:?}, expected {format:?}", self.format));
         }
         for (what, version, known) in [
             ("format_version", self.format_version, FORMAT_VERSION),
@@ -140,7 +140,7 @@ fn split_cell(pair: u8, up: u8) -> usize {
 }
 
 /// The terms of the unseen cards, and how many there are.
-fn terms(counts: &[u16; NUM_VALUES]) -> (Terms, u32) {
+pub(crate) fn terms(counts: &[u16; NUM_VALUES]) -> (Terms, u32) {
     let unseen: u32 = counts[1..].iter().map(|&n| n as u32).sum();
     let n = unseen as f64;
     let mut x = [52.0 / n; INPUTS];
@@ -159,7 +159,7 @@ fn terms(counts: &[u16; NUM_VALUES]) -> (Terms, u32) {
     (terms, unseen)
 }
 
-fn dot(weights: &Terms, terms: &Terms) -> f64 {
+pub(crate) fn dot(weights: &Terms, terms: &Terms) -> f64 {
     // Several sums side by side, which the compiler can turn into vector code.
     const LANES: usize = 6;
     let mut sums = [0.0; LANES];
@@ -174,20 +174,7 @@ fn dot(weights: &Terms, terms: &Terms) -> f64 {
 impl TrainedModel {
     /// Check a file whose header was found to be good. [FR-STRAT-028]
     pub fn new(model: ModelFile, file: String, sha256: String) -> Result<Self, ModelError> {
-        let name_ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
-        if model.name.is_empty() || model.name.len() > 40 || !model.name.chars().all(name_ok) {
-            return fail(format!(
-                "name must be 1 to 40 lower-case letters, digits, '_' or '-', got {:?}",
-                model.name
-            ));
-        }
-        model.rules.validate().map_err(|e| ModelError(format!("rules: {e}")))?;
-        if matches!(model.rules.surrender, SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce) {
-            return fail(format!("format version {FORMAT_VERSION} has no values for early surrender"));
-        }
-        if model.min_unseen == 0 {
-            return fail("min_unseen must be at least 1".into());
-        }
+        check_name_and_rules(&model.name, &model.rules, model.min_unseen)?;
 
         let mut weights = Vec::new();
         let mut add = |given: Option<Vec<f64>>, what: &str| match given {
@@ -249,17 +236,7 @@ impl TrainedModel {
 
     /// Refuse a table the model was not trained for. [FR-STRAT-029]
     pub fn check_rules(&self, rules: &Rules) -> Result<(), ModelError> {
-        let table = |rules: &Rules| toml::Table::try_from(rules).expect("Rules serializes");
-        let (own, active) = (table(&self.rules), table(rules));
-        let differ: Vec<String> = own
-            .iter()
-            .filter(|(rule, value)| *rule != "seats" && active.get(*rule) != Some(value))
-            .map(|(rule, value)| format!("{rule} = {value}, not {}", active[rule]))
-            .collect();
-        if differ.is_empty() {
-            return Ok(());
-        }
-        fail(format!("it was trained for other rules than this table's: {}", differ.join("; ")))
+        check_rules(&self.rules, rules)
     }
 
     /// The value of a play in a hand, if there was data to learn it from.
@@ -327,7 +304,38 @@ impl TrainedModel {
     }
 }
 
-fn checked_weights(given: &[f64], what: &str) -> Result<Terms, ModelError> {
+/// What every model file must have right, whatever it predicts. [FR-STRAT-028]
+pub(crate) fn check_name_and_rules(name: &str, rules: &Rules, min_unseen: u32) -> Result<(), ModelError> {
+    let name_ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+    if name.is_empty() || name.len() > 40 || !name.chars().all(name_ok) {
+        return fail(format!("name must be 1 to 40 lower-case letters, digits, '_' or '-', got {name:?}"));
+    }
+    rules.validate().map_err(|e| ModelError(format!("rules: {e}")))?;
+    if matches!(rules.surrender, SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce) {
+        return fail(format!("format version {FORMAT_VERSION} has no values for early surrender"));
+    }
+    if min_unseen == 0 {
+        return fail("min_unseen must be at least 1".into());
+    }
+    Ok(())
+}
+
+/// Every rule but the number of seats must be the one trained for.
+pub(crate) fn check_rules(trained: &Rules, active: &Rules) -> Result<(), ModelError> {
+    let table = |rules: &Rules| toml::Table::try_from(rules).expect("Rules serializes");
+    let (own, active) = (table(trained), table(active));
+    let differ: Vec<String> = own
+        .iter()
+        .filter(|(rule, value)| *rule != "seats" && active.get(*rule) != Some(value))
+        .map(|(rule, value)| format!("{rule} = {value}, not {}", active[rule]))
+        .collect();
+    if differ.is_empty() {
+        return Ok(());
+    }
+    fail(format!("it was trained for other rules than this table's: {}", differ.join("; ")))
+}
+
+pub(crate) fn checked_weights(given: &[f64], what: &str) -> Result<Terms, ModelError> {
     let weights: Terms = given
         .try_into()
         .map_err(|_| ModelError(format!("{what}: expected {TERMS} weights, got {}", given.len())))?;

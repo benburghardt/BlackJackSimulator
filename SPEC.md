@@ -339,6 +339,16 @@ A value, in initial bets, is the sum of 66 **terms** times their weights. With *
 
 If any legal action has no weights, `basic_computed` makes the decision.
 
+### 6.8 Trained bettors
+`bettor = { type = "trained", model = "FILE.json" }` bets by a model of the next round (`FR-BET-012`, `FR-BET-013`). `notebooks/train_bettor.py` writes the file. Its header, `min_unseen` and `training` are as in Section 6.7, with `format` `"bjsim-bettor"`, and it has two more fields:
+
+| Field | Holds |
+|---|---|
+| `edge` | Weights of the round's expected net |
+| `variance` | Weights of the variance of its net |
+
+Both are per unit of the initial bet, and sums over the 66 terms of Section 6.7 for the cards unseen before the deal, the burned one among them. The edge assumes a player that plays and insures as `perfect_counter` does and can pay for every double and split. The bet is `fraction` × bankroll × edge ÷ variance, rounded down to whole units and moved into the table limits. It is the table minimum if the edge is not positive or fewer than `min_unseen` cards are unseen.
+
 ---
 
 ## 7. EV calculator (`bj-strategy::ev`)
@@ -519,6 +529,25 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 | `Config` | The resolved manifest. |
 
 Charts in Excel are optional. The tables come first.
+
+### 9.5 `bets` table: one row per bet
+What a seat knew when it bet, and how the round went (`FR-IO-030`). Written to `bets/` and `bets_csv/` with `bets = "parquet" | "csv" | "both"`; about 17 MB of Parquet for a million rounds of one seat. Roles and units are as in §9.1.
+
+| Column | Type | Role | Notes |
+|---|---|---|---|
+| `run_id`, `config_id`, `chunk_id`, `shoe_id`, `session_in_chunk`, `round_in_session`, `round_in_chunk`, `seat` | as in `hands` | key | `chunk_id`, `round_in_chunk` and `seat` identify a row, and join it to the other tables |
+| `fold` | u8 | key | As in `hands` |
+| `table_sees_hidden` | bool | key | As in `hands` |
+| `min_bet`, `max_bet` | u32 | feature | The table limits |
+| `bankroll_start` | f64 | feature | The seat's money before the bet. Null without a bankroll |
+| `rounds_left` | u32 | feature | Rounds the session can still last, this one included. Null without a bankroll |
+| `rc_start`, `tc_start`, `cards_remaining_start`, `penetration_start` | as in `hands` | feature | |
+| `remaining_by_rank` | fixed list\<u16\>[10] | feature | Unseen cards by value before the deal, ace first. The burn card counts as unseen |
+| `seats_active` | u8 | feature | Seats that bet |
+| `strategy_id` | string | action | Who plays the round. The bettor is in the manifest's `params` |
+| `initial_bet` | f32 | action | The bet |
+| `round_ev` | f32 | reference | What the round is worth to the perfect counter before its deal, per initial bet. Null unless `round_ev` is on |
+| `net` | f32 | outcome | The seat's net of the round, with splits, doubles and insurance |
 
 ---
 

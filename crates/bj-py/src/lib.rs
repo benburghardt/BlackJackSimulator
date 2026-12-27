@@ -58,11 +58,11 @@ fn run_json(
     Ok(json.to_string())
 }
 
-/// `(name, role)` of each column of `"hands"` or `"decisions"`. [FR-IO-020]
+/// `(name, role)` of each column of `"hands"`, `"decisions"` or `"bets"`. [FR-IO-020]
 #[pyfunction]
 fn column_roles(table: &str) -> PyResult<Vec<(&'static str, &'static str)>> {
     let roles = bj_io::schema::column_roles(table)
-        .ok_or_else(|| PyValueError::new_err(format!("no table {table:?}; use \"hands\" or \"decisions\"")))?;
+        .ok_or_else(|| PyValueError::new_err(format!("no table {table:?}; use \"hands\", \"decisions\" or \"bets\"")))?;
     Ok(roles.into_iter().map(|(name, role)| (name, role.name())).collect())
 }
 

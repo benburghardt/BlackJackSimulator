@@ -166,6 +166,9 @@ pub fn run_chunk(
                     true_count: table.counter().true_count(table.shoe().cards_remaining()),
                     cards_remaining: table.shoe().cards_remaining(),
                     session: betting.session_position(),
+                    remaining_by_value: *table.shoe().remaining_by_value(),
+                    limits: betting.limits(),
+                    session_rounds: betting.session_rounds(),
                 });
             } else {
                 coll.skip_round();

@@ -9,7 +9,7 @@ use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::config::OutputConfig;
 use bj_sim::manifest::ManifestSweepParam;
 use bj_sim::{
-    expand_sweep, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError, SweepPoint,
+    expand_sweep, BetRow, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError, SweepPoint,
 };
 
 use crate::error::IoError;
@@ -310,7 +310,7 @@ fn holds_a_run(dir: &Path) -> std::io::Result<bool> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let found = match &*name {
             "manifest.json" | "sweep.json" | "events.jsonl" | "summary.xlsx" => true,
-            "hands" | "hands_csv" | "decisions" | "decisions_csv" if path.is_dir() => {
+            "hands" | "hands_csv" | "decisions" | "decisions_csv" | "bets" | "bets_csv" if path.is_dir() => {
                 let mut files = path.read_dir()?;
                 files.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("part-")))
             }
@@ -347,9 +347,11 @@ fn make_chunk_writer(dir: &Path, output: &OutputConfig, run_id: &str) -> Result<
     let hands_csv = table_dir("hands_csv", output.hands.wants_csv())?;
     let decisions = table_dir("decisions", output.decisions.wants_parquet())?;
     let decisions_csv = table_dir("decisions_csv", output.decisions.wants_csv())?;
+    let bets = table_dir("bets", output.bets.wants_parquet())?;
+    let bets_csv = table_dir("bets_csv", output.bets.wants_csv())?;
     let run_id = run_id.to_string();
 
-    Ok(Box::new(move |chunk_idx: u64, hand_rows: &[HandRow], decision_rows: &[DecisionRow]| {
+    Ok(Box::new(move |chunk_idx: u64, hand_rows: &[HandRow], decision_rows: &[DecisionRow], bet_rows: &[BetRow]| {
         let part = |dir: &Path, extension: &str| dir.join(format!("part-{chunk_idx:06}.{extension}"));
         let write = || -> Result<(), IoError> {
             // [FR-IO-001]
@@ -368,6 +370,15 @@ fn make_chunk_writer(dir: &Path, output: &OutputConfig, run_id: &str) -> Result<
                 }
                 if let Some(d) = &decisions_csv {
                     csv_writer::write_decisions_csv(&part(d, "csv"), &run_id, decision_rows)?;
+                }
+            }
+            // [FR-IO-030]
+            if !bet_rows.is_empty() {
+                if let Some(d) = &bets {
+                    parquet_writer::write_bets_parquet(&part(d, "parquet"), &run_id, bet_rows)?;
+                }
+                if let Some(d) = &bets_csv {
+                    csv_writer::write_bets_csv(&part(d, "csv"), &run_id, bet_rows)?;
                 }
             }
             Ok(())
@@ -435,20 +446,20 @@ excel_summary = true
     }
 
     // [FR-RUN-011] [FR-IO-023] [FR-IO-006] Merged points and runs stay
-    // distinguishable in both tables, and each format has its own directory.
+    // distinguishable in every table, and each format has its own directory.
     #[test]
     fn rows_carry_their_run_and_config_id() {
         use arrow::array::{Array, StringArray, UInt32Array};
         let tmp = tempfile::tempdir().unwrap();
         let text = sweep_text(tmp.path())
-            .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"")
+            .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"\nbets = \"both\"")
             .replace("excel_summary = true", "");
         let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
         assert!(out.run_id.len() > 20);
         assert_eq!(out.sweep_index()["run_id"], out.run_id);
         for p in &out.points {
             assert_eq!(p.manifest.run_id, out.run_id);
-            for table in ["hands", "decisions"] {
+            for table in ["hands", "decisions", "bets"] {
                 let dir = p.output_dir.as_ref().unwrap();
                 for (dir, extension) in [(dir.join(table), "parquet"), (dir.join(format!("{table}_csv")), "csv")] {
                     let names: Vec<_> = dir.read_dir().unwrap().map(|f| f.unwrap().path()).collect();
@@ -529,7 +540,7 @@ excel_summary = true
         }
 
         // What an interrupted run leaves counts too: rows without a manifest.
-        for part in ["hands/part-000000.parquet", "decisions_csv/part-000003.csv", "point-002/decisions/part-000001.parquet"] {
+        for part in ["hands/part-000000.parquet", "decisions_csv/part-000003.csv", "point-002/decisions/part-000001.parquet", "bets/part-000000.parquet", "bets_csv/part-000000.csv"] {
             let tmp = tempfile::tempdir().unwrap();
             let file = tmp.path().join(part);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -545,7 +556,7 @@ excel_summary = true
         assert_eq!(std::fs::read(tmp.path().join("notes.txt")).unwrap(), b"mine");
     }
 
-    /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002]
+    /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002] [FR-IO-030]
     #[test]
     fn parquet_and_csv_hold_the_same_rows() {
         use arrow::array::{Array, ArrayRef, AsArray};
@@ -575,10 +586,10 @@ excel_summary = true
             let text_of = format!(
                 "[experiment]\nname = \"same\"\nrounds = 400\nseed = 2\n[rules]\nsurrender = \"early_all\"\n{money}\
                  [[seats]]\nstrategy = \"random\"\nbettor = \"spread\"\n\
-                 [output]\ndir = \"{dir}\"\nhands = \"both\"\ndecisions = \"both\"\ncounter_ev = true\n"
+                 [output]\ndir = \"{dir}\"\nhands = \"both\"\ndecisions = \"both\"\nbets = \"both\"\ncounter_ev = true\n"
             );
             run_experiment_text(&text_of, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
-            for table in ["hands", "decisions"] {
+            for table in ["hands", "decisions", "bets"] {
                 let file = std::fs::File::open(tmp.path().join(table).join("part-000000.parquet")).unwrap();
                 let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
                     .unwrap()
