@@ -2,7 +2,7 @@
 
 **Domain code:** `VIZ`
 **Owns:** The Phase 2 desktop visualizer: playing live tables, finished runs and event logs, and drawing them.
-**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md) · [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md) · [ADR-0007](../decisions/0007-replay-by-regeneration.md) · [ADR-0012](../decisions/0012-chart-cells-from-events-and-seat-charts.md)
 
 ## Context
 
@@ -10,8 +10,8 @@ The visualizer is a Tauri desktop app that links the engine directly and
 drives `Table` through the same state machine the simulator uses
 (`FR-ENGINE-004`), so what it shows is what the simulator computes. M9 covers
 live stepping; M10 adds replaying finished runs and event logs, and moving
-backwards or straight to a round. M15 adds the strategy chart, bets and
-bankroll.
+backwards or straight to a round. M15 adds the strategy chart, and later bets
+and bankroll.
 
 ## Vocabulary
 
@@ -166,13 +166,35 @@ the rounds in it. Both stop at their last event and say so.
 
 ### FR-VIZ-008 — Viewer shows the strategy chart with the current cell highlighted
 
-**Status:** draft
+**Status:** active
 **Behavior:** When a seat that plays from a chart decides, its full chart
-is shown with the cell used highlighted.
+is shown with the cell used highlighted. The chart shown follows the play, or
+stays on a seat the user picks.
 
 **Constraints:**
 - A seat without a chart shows "no chart", and a play that departs
   from the highlighted cell is marked as a departure.
+- The highlight and the departure mark can be read without color.
+- `noisy` and `explore` show the chart of the strategy they wrap, and
+  `illustrious_18` its basic strategy chart, so their errors, random plays and
+  deviations are departures.
+- The cell is the one the engine's own lookup reads (`FR-STRAT-003`): a pair
+  that is not split highlights its total.
+- The cell comes from events, the rules and the seat's chart, never from the
+  strategy (`FR-VIZ-004`). An event log from before logs held charts
+  (`FR-IO-016`) says that its charts are unknown.
+- Declining early surrender has no event of its own. A seat that declines it
+  against its chart is marked at the hand's first play. If the dealer turns out
+  to have blackjack there is no such play, and the departure is not shown.
+
+**Acceptance:**
+- For every play, under each surrender rule and through wrappers, the cell and
+  the chart's action equal those of the view the engine gave the strategy.
+- A seat that plays a chart directly never departs from it.
+- An event log shows the same charts, cells and departures as its run.
+
+**Depends on:** `FR-VIZ-004`, `FR-STRAT-003`, `FR-ENGINE-006`
+**Decision:** [ADR-0012](../decisions/0012-chart-cells-from-events-and-seat-charts.md)
 
 ---
 
@@ -202,17 +224,35 @@ is shown with the cell used highlighted.
 
 ### FR-VIZ-011 — Viewer shows the insurance result
 
-**Status:** draft
+**Status:** active
 **Behavior:** Once insurance settles, the seat shows what it won or lost, not
-only whether it was taken.
+only whether it was taken. It settles when the dealer peeks.
+
+**Acceptance:**
+- A seat's hand results and insurance result add up to its round net.
 
 ---
 
 ### FR-VIZ-012 — Experiments naming charts by relative path open in the viewer
 
-**Status:** draft
+**Status:** active
 **Behavior:** A seat whose strategy is a chart file given by relative path
 plays the same chart in the viewer as under `bjsim run`.
+
+**Constraints:**
+- `bjsim run` starts such a path in the folder it is run from. The viewer is
+  seldom started there, and is not told where an opened file is. It looks in
+  its own folder and then in each folder above that.
+- If none has the chart, the viewer says where it looked and asks for the folder
+  `bjsim` is run in. It then looks only there.
+- The chart file in use is shown by its full path, since another folder can hold
+  a different chart under the same relative path.
+- This covers experiments and manifests, and a chart that is the base of `noisy`
+  or `explore`. An event log holds its charts (`FR-IO-016`).
+
+**Acceptance:**
+- An experiment or manifest with relative chart paths plays the same rounds as
+  one with full paths.
 
 **Depends on:** `FR-VIZ-001`, `FR-RUN-002`
 
@@ -220,10 +260,17 @@ plays the same chart in the viewer as under `bjsim run`.
 
 ### FR-VIZ-013 — Event log keeps earlier events after stepping back
 
-**Status:** draft
+**Status:** active
 **Behavior:** After stepping back, including just after a jump, the event log
-lists the events leading up to the position shown. Today stepping back after a
-jump leaves it blank.
+lists the events leading up to the position shown.
+
+**Constraints:**
+- It lists the last 200 events. After a jump to another chunk it starts at that
+  chunk's first event, since those before it were not played.
+
+**Acceptance:**
+- Moving back or jumping lists the same events as stepping forward to the same
+  position, within a chunk.
 
 **Depends on:** `FR-VIZ-006`
 

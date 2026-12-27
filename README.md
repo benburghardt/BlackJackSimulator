@@ -124,7 +124,9 @@ cargo run --release --bin bjsim -- run experiments/example.toml --out my_run --e
 
 Plays a table one event at a time, forwards or backwards, or jumps to a round
 by chunk and round number. It opens an experiment (`.toml`), a finished run
-(its `manifest.json`) or an event log (`events.jsonl`).
+(its `manifest.json`) or an event log (`events.jsonl`). Beside the table it
+shows the strategy chart of the seat that is playing, with the cell used and any
+departure from it marked.
 
 ```bash
 npm --prefix crates/bj-viz/ui install    # once

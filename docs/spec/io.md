@@ -250,8 +250,10 @@ small N: a round takes a few kilobytes.
 
 **Constraints:**
 - The file can be replayed without the run that wrote it: its first line holds
-  a format version, the rules and each seat's strategy; every other line is one
-  event with its chunk and round.
+  a format version, the rules, each seat's strategy and the chart it plays from
+  (null without one, `FR-VIZ-008`); every other line is one event with its chunk
+  and round.
+- Logs written before charts were added still open.
 - Asking for events alone is enough to create the output directory.
 - The simulation loop does no extra work for it.
 

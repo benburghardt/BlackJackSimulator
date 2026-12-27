@@ -158,9 +158,14 @@ crate is needed.
 `src/main.rs` holds one `Player` (from `bj_sim::replay`) behind the Tauri
 commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
-play timer.
+play timer. The strategy chart and the event list are panels in the right-hand
+column, which has room for more; what a seat has or bets belongs in its box.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md)
+The webview hands over a file's name and text, never its location. That is why
+relative chart paths are searched for, from the app's folder upwards, or in a
+folder the user gives (`FR-VIZ-012`).
+
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md)
 
 ## Key flows
 
@@ -237,9 +242,11 @@ Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-01
    empty, it moves the engine one `Step` (shuffle if needed and begin a round,
    or ask a seat's strategy and `apply`), which queues every event that step
    emitted
-3. Each event is applied to `TableView`; the view and the events go to the UI
+3. Each event is applied to `TableView`; the view and the events go to the UI.
+   The seats' charts went there once, on opening; the view only names a cell
 4. Stepping back or jumping restores a checkpoint of the source and the view,
-   taken every 100 rounds, and steps forward from there
+   taken every 100 rounds, and steps forward from there. A checkpoint also holds
+   the 200 events before it, so the event list is whole again after the move
 
 **Non-obvious:** An experiment opened in the viewer deals chunk 0 without end,
 while the same experiment's manifest moves on to chunk 1 when the chunk is
@@ -254,7 +261,14 @@ from events too: a face-down hole card leaves the shoe at once but is counted
 at reveal, and a mid-round `Shuffle` (shoe refill) restarts the count from the
 cards visible on the table.
 
-Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016`
+**Non-obvious:** A chart is fixed for a table, like the rules, so it is given to
+`TableView` when it is made. The strategy says which chart it plays
+(`Strategy::chart`, which wrappers forward) and an event log's header holds it.
+The cell of each play is then worked out from the cards and the allowed actions
+in the `PlayerDecision` event
+([ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md)).
+
+Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-008`, `FR-VIZ-011`..`FR-VIZ-013`, `FR-IO-016`
 
 ## Data model
 

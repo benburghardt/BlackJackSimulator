@@ -144,7 +144,10 @@ as observers.
 **Constraints:**
 - No allocation in the hot path for event emission.
 - Events must contain enough information to replay any round visually (Phase 2).
-- Each decision emits exactly one decision event, and every settled hand,
+- A play decision's event carries the actions that were allowed, as the bitmask
+  of `AllowedActions` (`FR-VIZ-008`).
+- Each decision emits exactly one decision event, except that declining early
+  surrender emits none, and every settled hand,
   including one settled by even money, emits exactly one `Settle`.
 
 ---
