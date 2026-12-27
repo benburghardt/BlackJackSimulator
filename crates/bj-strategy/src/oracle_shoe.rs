@@ -4,7 +4,7 @@ use bj_core::action::{Action, Decision};
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::{Step, Table};
 
-use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use crate::strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 /// Oracle that knows the exact shoe order and searches its own decision tree
 /// via table cloning. At most one per table (enforced by the config loader).
@@ -49,7 +49,7 @@ fn best_net_for_oracle(
     step: Step,
 ) -> f64 {
     match step {
-        Step::NeedDecision { seat, view, .. } => {
+        Step::NeedDecision { seat, mut view, .. } => {
             if seat == oracle_seat {
                 let mut best = f64::NEG_INFINITY;
                 for &action in &TIE_BREAK_ORDER {
@@ -68,24 +68,27 @@ fn best_net_for_oracle(
                 }
                 best
             } else {
+                view.hole_card = visible_hole_card(&*strategies[seat], &table);
                 let action = strategies[seat].decide(&view, &mut seat_rngs[seat]);
                 let next = table.apply(Decision::Play(action), &mut ());
                 best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
             }
         }
-        Step::NeedInsurance { seat, view } => {
+        Step::NeedInsurance { seat, mut view } => {
             let take = if seat == oracle_seat {
                 dealer_has_blackjack_from_view(&view, &table)
             } else {
+                view.hole_card = visible_hole_card(&*strategies[seat], &table);
                 strategies[seat].insurance(&view, &mut seat_rngs[seat])
             };
             let next = table.apply(Decision::Insurance(take), &mut ());
             best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
         }
-        Step::NeedEvenMoney { seat, view } => {
+        Step::NeedEvenMoney { seat, mut view } => {
             let take = if seat == oracle_seat {
                 dealer_has_blackjack_from_view(&view, &table)
             } else {
+                view.hole_card = visible_hole_card(&*strategies[seat], &table);
                 strategies[seat].even_money(&view, &mut seat_rngs[seat])
             };
             let next = table.apply(Decision::EvenMoney(take), &mut ());

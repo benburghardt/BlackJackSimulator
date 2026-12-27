@@ -13,7 +13,7 @@ pub mod basic_computed;
 pub mod oracle_hole;
 pub mod oracle_shoe;
 
-pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng};
+pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng, visible_hole_card};
 pub use cell::CellCode;
 pub use chart::{CompiledChart, ChartStrategy};
 pub use loader::book_card;

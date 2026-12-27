@@ -1,6 +1,7 @@
 // [FR-STRAT-001] [NFR-STRAT-001]
 
 use bj_core::action::Action;
+use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
@@ -43,6 +44,18 @@ impl<T: Strategy + Clone + 'static> CloneStrategy for T {
 impl Clone for Box<dyn Strategy> {
     fn clone(&self) -> Self {
         self.clone_box()
+    }
+}
+
+/// The hole card, for a strategy whose privileges let it see one. Play and
+/// oracle look-ahead both use this, so a seat gets the same view in either.
+/// [NFR-STRAT-003] [FR-STRAT-025]
+pub fn visible_hole_card(strategy: &dyn Strategy, table: &Table) -> Option<Card> {
+    let privs = strategy.privileges();
+    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
+        table.dealer_hole_card()
+    } else {
+        None
     }
 }
 

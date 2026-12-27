@@ -3,7 +3,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
-use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 use bj_strategy::chart::CompiledChart;
 
 use crate::aggregator::SeatAccumulator;
@@ -30,11 +30,8 @@ pub(crate) fn wire_privileges(
     seat: usize,
     hole_card: &mut Option<Card>,
 ) {
-    let privs = strats[seat].privileges();
-    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
-        *hole_card = table.dealer_hole_card();
-    }
-    if privs.contains(Privileges::SHOE_ORDER) {
+    *hole_card = visible_hole_card(&*strats[seat], table);
+    if strats[seat].privileges().contains(Privileges::SHOE_ORDER) {
         let ctx = OracleContext {
             table: table.clone(),
             strategies: strats.to_vec(),
