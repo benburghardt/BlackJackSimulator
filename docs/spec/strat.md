@@ -35,13 +35,13 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
 | `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
 | `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
-| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
-| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
-| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
-| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
-| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
-| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
-| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | active |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | active |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
@@ -275,54 +275,52 @@ that only print a message.
 
 ### FR-STRAT-017 — Each seat can set insurance to never, always or a probability
 
-**Status:** draft
+**Status:** active
 
 A seat's insurance setting is `"never"`, `"always"` or `{ p = 0.x }` (SPEC
 §6.5) and overrides what its strategy would do. Without it, every strategy
 declines insurance except the oracles, `random` (`FR-STRAT-019`) and the
 count-based strategies below.
 
+Strategies that weigh declining early surrender against what follows count the
+insurance the setting will take (`FR-STRAT-025`, `FR-STRAT-026`).
+
 It does not govern even money, and giving a seat both `insurance` and
 `p_insurance` is an error at load.
 
 ### FR-STRAT-018 — explore scope is the first decision or every decision
 
-**Status:** draft
+**Status:** active
 
 `scope = "all"` randomizes every play of the round. The data for discovering
 basic strategy uses it (`FR-IO-020`).
 
 `scope = "first_decision"`, the default, randomizes only the first
 play on the original two cards, then follows `base`, on split hands too. This
-narrows today's behavior (`FR-STRAT-008`), which also randomizes the first
-play of each split hand, and matches the one sample per round that Action_EV
-takes (D-014).
+matches the one sample per round that Action_EV takes (D-014).
 
 ### FR-STRAT-019 — random takes insurance half the time unless told otherwise
 
-**Status:** draft
+**Status:** active
 
-`p_insurance` defaults to 0.5 in an experiment file (SPEC §6.5). Today an
-omitted value means 0.
+`p_insurance` defaults to 0.5 in an experiment file (SPEC §6.5).
 
 ### FR-STRAT-020 — dealer_mimic follows the table's soft-17 rule unless told otherwise
 
-**Status:** draft
+**Status:** active
 
-`hit_soft_17` defaults to the table's `dealer_hits_soft_17` (SPEC §6.5). Today
-an omitted value means false, whatever the table does.
+`hit_soft_17` defaults to the table's `dealer_hits_soft_17` (SPEC §6.5).
 
 ### FR-STRAT-021 — noisy and explore can configure their base strategy
 
-**Status:** draft
+**Status:** active
 
 Parameters for the base strategy of `noisy` or `explore` can be given in the
-experiment file and reach it. Today they are dropped and the base always runs
-with its defaults.
+experiment file and reach it.
 
 ### FR-STRAT-022 — A chart used under rules it does not apply to gives a warning
 
-**Status:** draft
+**Status:** active
 
 A chart file's `applies_to` (SPEC §6.2) is compared with the active rules, and
 each mismatch gives a warning naming the rule and both values. The run
@@ -330,7 +328,7 @@ continues.
 
 ### FR-STRAT-023 — Loading a chart reports the rows filled in by default
 
-**Status:** draft
+**Status:** active
 
 When a chart file leaves rows out, the user is told which rows took the
 defaults of `FR-STRAT-003`.
@@ -371,8 +369,8 @@ training data.
   the plan with the highest average per round.
 
 **Constraints:**
-- `shoe` is the headline oracle in comparisons, by the owner's choice, including the shipped
-  value-of-information experiments (`FR-RUN-014`).
+- `shoe` is the headline oracle in comparisons, by the owner's choice,
+  including the shipped value-of-information experiments (`FR-RUN-014`).
 - `shoe` is the ceiling per shoe, not strictly per round, so results report
   both net per round and net per shoe. A shoe cut short by the end of a chunk
   is left out of the per-shoe figure.
@@ -383,8 +381,9 @@ training data.
   plan expected.
 - An unknown objective is rejected at load. So is `shoe` at a table with a
   `random`, `noisy` or `explore` seat, or any other whose answers do not follow
-  from its view alone. The oracle's own seat counts: `noisy` or `explore` around
-  a `shoe` oracle is rejected too. The limit of one oracle per table stays.
+  from its view alone, such as one with `insurance = { p = 0.x }`. The oracle's
+  own seat counts: `noisy` or `explore` around a `shoe` oracle is rejected too.
+  The limit of one oracle per table stays.
 - `round_cost` is 0 or more, and is rejected without `shoe`.
 - Under either objective, the look-ahead gives other seats the same view they
   get in play, hole card included for a seat allowed to see it.
@@ -420,7 +419,8 @@ card together (`FR-ENGINE-002`).
 - Each card drawn while evaluating is removed from the composition. After a
   peek, both the player's draws and the dealer's hand are conditioned on the
   dealer not having blackjack. Early surrender is weighed before the peek,
-  where declining it keeps the right to a worthwhile insurance bet.
+  where declining it keeps the right to a worthwhile insurance bet, or to
+  whatever the seat's own setting does instead (`FR-STRAT-017`).
 - It takes insurance exactly when the chance of a ten is above 1/3, and even
   money when (1 − p) × blackjack payout is below 1, where p is the chance of a
   dealer blackjack.

@@ -1,7 +1,7 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M10 built; M11–M15 approved (Section 13)
+**Status:** M1–M10 built; M11–M12 in progress; M13–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
@@ -146,7 +146,7 @@ All rules live in a `Rules` struct, loaded from the `[rules]` section of the exp
 | `hole_card` | enum | **`us_peek`**, `enhc` | US: the dealer peeks for blackjack when showing A or 10. ENHC: the dealer takes the second card after the players act. |
 | `enhc_lose` | enum | **`all`**, `original_bet_only` | ENHC only: whether doubled and split bets are lost to a dealer blackjack |
 | `insurance_offered` | bool | **true** | Pays 2:1; offered when the dealer shows an ace (US peek) |
-| `even_money_offered` | bool | **false** | Decided by the owner on 2026-12-26; the code still defaults to true (`FR-ENGINE-011`) |
+| `even_money_offered` | bool | **false** | Decided by the owner on 2026-12-26 (`FR-ENGINE-011`) |
 | `surrender` | enum | **`none`**, `late`, `early_all`, `early_except_ace` | Late: allowed only after the dealer peeks without blackjack. Early: allowed before the peek. |
 | `double_on` | enum | **`any_two`**, `nine_to_eleven`, `ten_eleven` | Hard totals only for the restricted options |
 | `double_after_split` | bool | **true** | |

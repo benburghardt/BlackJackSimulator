@@ -242,10 +242,10 @@ order.
 
 ### FR-IO-017 — basic_action records what basic_computed would do
 
-**Status:** draft
+**Status:** active
 
 Each decision row's `basic_action` is what `basic_computed` would choose in
-that state under the run's rules. Today the column repeats `book_action`.
+that state under the run's rules.
 
 **Acceptance:** Where the two charts differ, the columns differ.
 
@@ -253,10 +253,10 @@ that state under the run's rules. Today the column repeats `book_action`.
 
 ### FR-IO-018 — Overview reports agreement with basic_computed
 
-**Status:** draft
+**Status:** active
 
 Overview shows each seat's agreement rate with `basic_computed` beside its
-agreement with `book_card` (SPEC §9.4). Today the cell reads "N/A".
+agreement with `book_card` (SPEC §9.4).
 
 **Depends on:** `FR-STRAT-012`
 

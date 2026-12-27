@@ -35,7 +35,7 @@
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
 | `FR-ENGINE-010` | A player blackjack never gets a play decision | active |
-| `FR-ENGINE-011` | Even money is offered only when the rules turn it on | draft |
+| `FR-ENGINE-011` | Even money is offered only when the rules turn it on | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
@@ -100,13 +100,13 @@
 | `FR-VIZ-007`       | Viewer replays a finished run or an event log | active |
 | `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
 | `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
-| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
-| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
-| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
-| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
-| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
-| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
-| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | active |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | active |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
@@ -116,8 +116,8 @@
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | draft |
-| `FR-IO-017` | basic_action records what basic_computed would do | draft |
-| `FR-IO-018` | Overview reports agreement with basic_computed | draft |
+| `FR-IO-017` | basic_action records what basic_computed would do | active |
+| `FR-IO-018` | Overview reports agreement with basic_computed | active |
 | `FR-IO-019` | Output tables record bets and sessions | draft |
 | `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
 | `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
