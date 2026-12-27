@@ -361,9 +361,9 @@ How this is measured:
   actions within 0.01 units of each other, per initial bet. At that size,
   missing 5% of decisions costs at most 0.0005 units per decision.
 
-**Notes:** An earlier attempt with 200M rounds matched as many decisions but missed
-one by more than 0.01 units: splitting sixes made by an earlier split, against a
-two. The method then changed to value a split the same before and after an earlier
+**Notes:** Two earlier runs of 200M rounds matched 99.6% and 99.8%, but the second
+missed one decision by more than 0.01 units: splitting sixes made by an earlier
+split, against a two. The method then changed to value a split the same before and after an earlier
 one. A pilot of 400M rounds, with the calculator's EV gaps, gave the size.
 
 Met on 2026-12-27 by `notebooks/discover_basic_strategy.py --full`, run
