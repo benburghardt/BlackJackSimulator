@@ -9,6 +9,9 @@ description = "Python bindings for the bjsim blackjack strategy simulator"
 requires-python = ">=3.9"
 dependencies = ["pandas>=2"]
 
+[project.optional-dependencies]
+parquet = ["pyarrow"]  # to read the hands and decisions tables
+
 [tool.maturin]
 python-source = "python"
 module-name = "bjsim._bjsim"

@@ -69,6 +69,10 @@ fn fingerprint(result: &bj_sim::ExperimentResult) -> Vec<u64> {
             out.push(bucket as u64);
             welford(&mut out, w);
         }
+        for w in e.count_bets.values() {
+            welford(&mut out, w);
+        }
+        out.extend(e.pairs.iter().flat_map(|p| p.sums()).map(f64::to_bits));
         for w in e.action_ev.iter().flat_map(|t| t.iter().flatten().flatten()) {
             welford(&mut out, w);
         }

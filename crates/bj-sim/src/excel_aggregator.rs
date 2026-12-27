@@ -112,6 +112,33 @@ impl ExcelAccumulator {
         }
     }
 
+    /// EV of each action in a cell of `action_ev`, by action code.
+    ///
+    /// Early surrender is chosen before the peek, while a seat that declines it
+    /// only gets to play when the dealer has no blackjack. So that all are over the
+    /// same rounds, the plays' EVs there include their share of the rounds that a
+    /// blackjack ended. [FR-IO-012]
+    pub fn action_evs(&self, class: usize, dealer_up: usize) -> [Option<f64>; NUM_ACTIONS] {
+        let Some(cell) = self.action_ev.as_ref().map(|t| &t[class][dealer_up]) else {
+            return [None; NUM_ACTIONS];
+        };
+        const SURRENDER: usize = NUM_ACTIONS - 1;
+        let total = |acc: &WelfordAccumulator| acc.count as f64 * acc.mean;
+        let declined = &cell[DECLINED];
+        let ended = declined.count as f64 - cell[..SURRENDER].iter().map(|a| a.count as f64).sum::<f64>();
+        let ended_net = total(declined) - cell[..SURRENDER].iter().map(total).sum::<f64>();
+        std::array::from_fn(|action| {
+            let acc = &cell[action];
+            let ev = match declined.count {
+                n if n > 0 && action != SURRENDER => {
+                    (acc.mean * (n as f64 - ended) + ended_net) / n as f64
+                }
+                _ => acc.mean,
+            };
+            (acc.count > 0).then_some(ev)
+        })
+    }
+
     /// Merge another accumulator into this one.
     pub fn merge(&mut self, other: &ExcelAccumulator) {
         for (row_self, row_other) in self.situation_net.iter_mut().zip(other.situation_net.iter()) {

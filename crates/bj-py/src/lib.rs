@@ -45,6 +45,7 @@ fn run_json(
         })
         .collect();
     let json = serde_json::json!({
+        "run_id": outcome.run_id,
         "name": outcome.name,
         "is_sweep": outcome.is_sweep,
         "keys": outcome.keys,
@@ -54,6 +55,14 @@ fn run_json(
         "warnings": outcome.warnings,
     });
     Ok(json.to_string())
+}
+
+/// `(name, role)` of each column of `"hands"` or `"decisions"`. [FR-IO-020]
+#[pyfunction]
+fn column_roles(table: &str) -> PyResult<Vec<(&'static str, &'static str)>> {
+    let roles = bj_io::schema::column_roles(table)
+        .ok_or_else(|| PyValueError::new_err(format!("no table {table:?}; use \"hands\" or \"decisions\"")))?;
+    Ok(roles.into_iter().map(|(name, role)| (name, role.name())).collect())
 }
 
 fn toml_to_json(v: &toml::Value) -> serde_json::Value {
@@ -233,6 +242,7 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
 #[pymodule]
 fn _bjsim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run_json, m)?)?;
+    m.add_function(wrap_pyfunction!(column_roles, m)?)?;
     m.add_class::<NativeEnv>()?;
     Ok(())
 }

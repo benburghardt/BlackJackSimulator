@@ -399,6 +399,44 @@ fn counter_evs_cover_the_legal_actions() {
     assert!(ExperimentConfig::from_toml(text).unwrap_err().to_string().contains("decisions"));
 }
 
+/// The workbook compares surrendering early with plays over the same rounds.
+#[test]
+fn action_evs_count_the_blackjacks_a_declined_offer_risks() {
+    // [FR-IO-012]
+    use bj_sim::excel_aggregator::{dealer_up_col, start_class_index, DECLINED};
+    let evs = |surrender: &str| {
+        let mut c = config(400_000, &format!("surrender = \"{surrender}\""), "", &["strategy = \"explore\"\nbase = \"book_card\"\nbettor = { type = \"flat\", units = 4 }"]);
+        c.output.excel_summary = true;
+        run_experiment(&c, None).unwrap().excel_accumulators.unwrap().remove(0)
+    };
+    let (early, late) = (evs("early_all"), evs("late"));
+    let mut compared = 0;
+    for class in ["H15", "H16", "H12"].map(|c| start_class_index(c).unwrap()) {
+        for (up, blackjack) in [(10, 4.0 / 52.0), (1, 16.0 / 52.0), (6, 0.0)] {
+            let up = dealer_up_col(up);
+            let cell = &early.action_ev.as_ref().unwrap()[class][up];
+            let values = early.action_evs(class, up);
+            assert_eq!(values[SURRENDER as usize], Some(-0.5));
+            // Weighted by how often each play was chosen, they give the EV of declining.
+            let plays = &cell[..SURRENDER as usize];
+            let n: f64 = plays.iter().map(|a| a.count as f64).sum();
+            let mean: f64 = plays.iter().zip(values).map(|(a, v)| a.count as f64 / n * v.unwrap_or(0.0)).sum();
+            assert!((mean - cell[DECLINED].mean).abs() < 1e-9);
+            // Late surrender gives the plays' EVs after the peek; before it, they
+            // lose the bet to a blackjack.
+            let after = late.action_ev.as_ref().unwrap()[class][up].clone();
+            for action in 0..SURRENDER as usize {
+                let (Some(before), a) = (values[action], &after[action]) else { continue };
+                let expected = (1.0 - blackjack) * a.mean - blackjack;
+                let se = (a.sample_variance() / a.count as f64 * 2.5).sqrt();
+                assert!((before - expected).abs() < 4.5 * se, "{class} {up} {action}: {before} {expected}");
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared >= 27);
+}
+
 /// Rounds that share cards or a bankroll share a fold, in every run that deals them.
 #[test]
 fn folds_keep_shoes_and_sessions_whole() {

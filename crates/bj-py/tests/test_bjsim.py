@@ -3,6 +3,7 @@
     python -m unittest discover -s crates/bj-py/tests -v
 """
 
+import importlib.util
 import math
 import tempfile
 import unittest
@@ -16,14 +17,31 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def first_sheet(path):
-    """Cell values of a workbook's first sheet, by address."""
+    return sheet_cells(path, 1)
+
+
+def sheet_table(path, name):
+    """A sheet's rows as dicts by column header; empty cells are left out."""
+    with zipfile.ZipFile(path) as z:
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        names = [s.get("name") for s in ElementTree.fromstring(z.read("xl/workbook.xml")).iter(ns + "sheet")]
+    rows = {}
+    for address, value in sheet_cells(path, names.index(name) + 1).items():
+        column = address.rstrip("0123456789")
+        rows.setdefault(int(address[len(column):]), {})[column] = value
+    header = rows.pop(1)
+    return [{header[c]: v for c, v in row.items()} for _, row in sorted(rows.items())]
+
+
+def sheet_cells(path, number):
+    """Cell values of a workbook's nth sheet, by address."""
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     with zipfile.ZipFile(path) as z:
         strings = [
             "".join(t.text or "" for t in si.iter(ns + "t"))
             for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml"))
         ]
-        sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        sheet = ElementTree.fromstring(z.read(f"xl/worksheets/sheet{number}.xml"))
     cells = {}
     for c in sheet.iter(ns + "c"):
         v = c.find(ns + "v")
@@ -89,6 +107,136 @@ excel_summary = true
         self.assertEqual(float(overview["X2"]), 1.0)
         self.assertEqual(float(overview["W3"]), 1.0)
         self.assertTrue(0.85 < float(overview["X3"]) < 1.0, overview["X3"])
+
+    def test_workbook_reports_betting(self):
+        """[FR-IO-021] [FR-IO-010] [FR-IO-013] [FR-IO-015]"""
+        text = """
+[experiment]
+name = "bets"
+rounds = 20000
+seed = 1
+chunk_rounds = 2000
+[betting]
+dollars_per_unit = 10
+%s
+[[seats]]
+strategy = "basic_computed"
+bettor = "spread"
+[[seats]]
+strategy = "basic_computed"
+bettor = { type = "flat", units = 2 }
+[output]
+excel_summary = true
+"""
+        near = self.assertAlmostEqual
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bets.toml"
+            for name, bankroll in (("free", ""), ("sessions", "[bankroll]\nunits = 60\nsession_rounds = 200")):
+                path.write_text(text % bankroll)
+                res = bjsim.run(path, out=str(Path(tmp) / name))
+                betting = sheet_table(res.summary_path, "Betting")
+                sweep = sheet_table(res.summary_path, "Sweep")
+                seats = res.summary
+                for i, (sheet, line) in enumerate(zip(betting, sweep)):
+                    s = seats.iloc[i]
+                    for column, key in (
+                        ("Return/Initial Bet", "return_per_initial_bet"), ("N0", "n0"), ("SCORE", "score"),
+                        ("Risk of Ruin", "risk_of_ruin"), ("Mean Drawdown", "mean_drawdown"),
+                    ):
+                        for suffix, ending in (("", ""), (" CI Lower", "_ci_95_lower"), (" CI Upper", "_ci_95_upper")):
+                            value = s[key + ending]
+                            self.assertEqual(column + suffix in sheet, not math.isnan(value), column)
+                            if not math.isnan(value):
+                                near(float(sheet[column + suffix]), value, 9)
+                    near(float(sheet["Mean Initial Bet"]), s["mean_initial_bet"], 9)
+                    near(float(sheet["Mean Net ($)"]), 10 * s["mean_net"], 9)
+                    near(float(line["Return/Initial Bet"]), s["return_per_initial_bet"], 9)
+                    near(float(line["95% CI Lower"]), s["return_per_initial_bet_ci_95_lower"], 9)
+                    near(float(line["95% CI Upper"]), s["return_per_initial_bet_ci_95_upper"], 9)
+                    self.assertEqual("Risk of Ruin" in line, name == "sessions")
+
+                [pair] = sheet_table(res.summary_path, "Compare")
+                near(
+                    float(pair["Return Diff (A−B)"]),
+                    seats["return_per_initial_bet"][0] - seats["return_per_initial_bet"][1], 9,
+                )
+                width = lambda low, high: float(high) - float(low)
+                apart = math.hypot(*(
+                    width(s["return_per_initial_bet_ci_95_lower"], s["return_per_initial_bet_ci_95_upper"])
+                    for _, s in seats.iterrows()
+                ))
+                # They share the dealer's cards, so their difference is surer.
+                self.assertLess(width(pair["CI Lower"], pair["CI Upper"]), 0.95 * apart)
+
+                buckets = {b["TC Bucket"]: b for b in sheet_table(res.summary_path, "Count_buckets")}
+                near(float(buckets["0"]["S0 Mean Bet"]), 1.0)
+                if name == "free":
+                    near(float(buckets["4"]["S0 Mean Bet"]), 6.0, delta=2.0)
+                    near(float(buckets["4"]["S1 Mean Bet"]), 2.0)
+
+    def test_columns_have_roles(self):
+        """[FR-IO-020]"""
+        every = bjsim.columns("decisions")
+        roles = {r: bjsim.columns("decisions", role=r) for r in ("key", "feature", "action", "reference", "outcome")}
+        self.assertEqual(sorted(every), sorted(sum(roles.values(), [])))
+        self.assertTrue(all(c.startswith("out_") for c in roles["outcome"]))
+        self.assertIn("remaining_by_rank", roles["feature"])
+        with self.assertRaises(ValueError):
+            bjsim.columns("decisions", role="label")
+        with self.assertRaises(ValueError):
+            bjsim.columns("shoes")
+
+    def test_row_files_and_run_id(self):
+        """[FR-IO-006] [FR-IO-023]"""
+        import pandas as pd
+
+        text = (
+            '[experiment]\nname = "f"\nrounds = 300\nseed = 1\nchunk_rounds = 100\n'
+            '[[seats]]\nstrategy = "random"\n[output]\nhands = "%s"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "f.toml"
+            path.write_text(text % "both")
+            both = bjsim.run(path, out=str(Path(tmp) / "both"))
+            self.assertEqual([f.suffix for f in both.hands_files], [".parquet"] * 3)
+            self.assertEqual(len(list(both.hands_path.iterdir())), 3)
+            self.assertEqual(both.decisions_files, [])
+            self.assertIsNone(both.decisions_path)
+            path.write_text(text % "csv" + '[sweep]\n"rules.decks" = [1, 2]\n')
+            swept = bjsim.run(path, out=str(Path(tmp) / "swept"))
+            self.assertEqual(len(swept.hands_files), 6)
+            rows = pd.concat(pd.read_csv(f) for f in swept.hands_files)
+            self.assertEqual(set(rows["run_id"]), {swept.run_id})
+            self.assertEqual({p["manifest"]["run_id"] for p in swept.points}, {swept.run_id})
+            self.assertRegex(swept.manifest["git_commit"], "^([0-9a-f]{40}(-dirty)?|unknown)$")
+
+    @unittest.skipUnless(importlib.util.find_spec("pyarrow"), "needs the parquet extra")
+    def test_tables_load_as_datasets(self):
+        """[FR-IO-006] [FR-IO-020]"""
+        import pandas as pd
+        import pyarrow.dataset as ds
+
+        text = (
+            '[experiment]\nname = "d"\nrounds = 300\nseed = 1\nchunk_rounds = 100\n'
+            '[[seats]]\nstrategy = "random"\n[output]\nhands = "both"\ndecisions = "both"\n'
+            '[sweep]\n"rules.decks" = [1, 2]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "d.toml"
+            path.write_text(text)
+            res = bjsim.run(path, out=str(Path(tmp) / "out"))
+            table = ds.dataset([str(f) for f in res.decisions_files]).to_table()
+            self.assertEqual(table.column_names, bjsim.columns("decisions"))
+            for field in table.schema:
+                role = field.metadata[b"bjsim.role"].decode()
+                self.assertIn(field.name, bjsim.columns("decisions", role=role))
+            self.assertEqual(set(table["config_id"].to_pylist()), {0, 1})
+            # A point's directory is a dataset too, with the CSV files beside it.
+            first = pd.read_parquet(Path(res.points[0]["output_dir"]) / "hands")
+            self.assertEqual(first["round_in_chunk"].max(), 99)
+            self.assertAlmostEqual(
+                (first["net"].astype(float) + first["insurance_net"]).sum() / 300, res.summary["mean_net"][0], 9
+            )
 
     def test_bad_path_raises(self):
         with self.assertRaises(RuntimeError):

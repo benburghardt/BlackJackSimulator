@@ -189,6 +189,11 @@ impl PairAccumulator {
         self.xx += other.xx;
     }
 
+    /// The sums themselves, for comparing two runs.
+    pub fn sums(&self) -> [f64; 4] {
+        [self.yy, self.yx, self.xy, self.xx]
+    }
+
     /// The ratio of `a` less that of `b`. Seats at one table share the dealer's
     /// cards and tend to win together, which makes their difference surer than two
     /// separate runs would.
