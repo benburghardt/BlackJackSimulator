@@ -26,7 +26,7 @@ pub use runner::{run_experiment, ExperimentResult, ChunkWriterFn};
 pub use manifest::Manifest;
 pub use rows::{HandRow, DecisionRow};
 pub use collector::RoundCollector;
-pub use reference::ReferenceCharts;
+pub use reference::{FirstPlays, ReferenceCharts};
 pub use excel_aggregator::ExcelAccumulator;
 pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
 pub use env::{AgentEnv, AgentObs, EnvStep};

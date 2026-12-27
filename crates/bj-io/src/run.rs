@@ -212,12 +212,13 @@ pub fn run_experiment_text(
                 file.flush()?;
             }
             if !expansion.is_sweep && wants_excel {
-                if let Some(ea) = &result.excel_accumulators {
+                if let (Some(ea), Some(first_plays)) = (&result.excel_accumulators, &result.first_plays) {
                     excel_writer::write_summary(
                         &d.join("summary.xlsx"),
                         &manifest,
                         &result.seat_accumulators,
                         ea,
+                        first_plays,
                         &point.config_toml,
                     )?;
                 }

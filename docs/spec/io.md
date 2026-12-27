@@ -195,15 +195,19 @@ significance matches the CI bounds.
 Grid of mean net per initial bet by (start_class × dealer_up), one sheet per seat. Green–red
 conditional formatting centered on 0. Each seat-round is one sample, in the
 cell of the seat's two dealt cards; a split counts there with the total net of
-all its hands. Insurance is left out.
+all its hands. Insurance is left out. A second grid beside the first, in the
+same layout, holds the number of samples in each cell.
 
-**Acceptance:** Grid layout matches chart card; formatting visible in Excel.
+**Acceptance:** Grid layout matches chart card; formatting visible in Excel;
+means and sample counts match the `hands` rows.
 
 ### FR-IO-012 — `ActionEV_s<i>_<strategy>` sheet for explore seats
 
 **Status:** active
 
-Per-(situation, action) mean net per initial bet for explore seats only. Not
+Per-(situation, action) mean net per initial bet for explore seats only, with
+its 95% CI and number of samples, the best action, and whether the plays of
+`book_card`, `basic_computed` and the seat's own base chart match it. Not
 generated for non-explore seats. Samples are those of `FR-IO-011`, by the seat's
 first play decision, so split EVs appear in the pair rows. Rounds in which the
 seat made no play count only where it declined early surrender.
@@ -213,13 +217,21 @@ seat made no play count only where it declined early surrender.
   played when the dealer has no blackjack. Where early surrender was offered,
   the other actions' EVs therefore include their share of the rounds a dealer
   blackjack ended, so all are over the same rounds. "Decline Surrender" is the
-  mean result of declining, whatever was played next.
+  mean result of declining, whatever was played next. The CIs take in the
+  uncertainty of that share.
+- A best action is only called clear when every legal action has at least 100
+  samples and the CI of the best lies above all others. Otherwise it is marked
+  as unclear, with the reason. A chart's play matches only a clear best action,
+  and fails to match once some action's CI lies above its own.
+- The base chart's column is empty when the base strategy has no chart.
+- The actions of a cell can be compared because an explore seat picks its first
+  play at random. The sheet says so.
 
 **Depends on:** `FR-IO-011`
 
 **Acceptance:** Only present when an explore seat exists. EVs under early
 surrender equal those under late surrender adjusted for the chance of a dealer
-blackjack.
+blackjack. EVs, CIs and sample counts match the `hands` rows.
 
 ### FR-IO-013 — Count_buckets sheet with return by true-count bucket
 

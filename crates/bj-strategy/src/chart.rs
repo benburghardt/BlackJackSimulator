@@ -151,6 +151,18 @@ impl CompiledChart {
         CellRef { table: ChartTable::Hard, row: (total - 4) as usize, col }
     }
 
+    /// The first play on two cards of these values, with a chart column for the
+    /// up-card. [FR-IO-012]
+    pub fn first_play(&self, values: [u8; 2], col: usize, rules: &Rules) -> Action {
+        let allowed = allowed_on_two_cards(&values, col, rules);
+        let mut hand = Hand::new();
+        for value in values {
+            hand.push(Card::new(value - 1));
+        }
+        let up = Card::new(if col == 9 { 0 } else { col as u8 + 1 });
+        self.action_at(self.locate_hand(&hand, up, allowed), allowed, rules.double_after_split)
+    }
+
     /// One message per play the chart asks for in cells where these rules never
     /// allow it, naming the cells. They play their fallback. `Ph` without
     /// double-after-split is not one of them: it says what to do then.
@@ -217,8 +229,9 @@ fn hard_hand(total: u8) -> Vec<u8> {
     }
 }
 
-/// What the engine allows as the first play on a hand of these card values.
-fn allowed_on_two_cards(values: &[u8], col: usize, rules: &Rules) -> AllowedActions {
+/// What the engine allows as the first play on a hand of these card values. An
+/// early surrender offer and the play after it count as one.
+pub fn allowed_on_two_cards(values: &[u8], col: usize, rules: &Rules) -> AllowedActions {
     let mut hand = Hand::new();
     for &value in values {
         hand.push(Card::new(value - 1));

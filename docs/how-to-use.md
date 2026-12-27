@@ -441,11 +441,14 @@ bjsim strategy diff book_card basic_computed --rules experiments/example.toml
 
 - `show` takes `book_card` or a chart file. Rows are your hand, columns the
   dealer's up-card, 2 to T (ten) and A.
-- `compute` writes the best chart for the rules in an experiment file. The file
-  must not have a `[sweep]`.
+- `compute` writes the best chart for a set of rules to the file named by `-o`
+  (or `--output`). `--rules` takes an experiment file, or a file with only the
+  rules that differ from the [defaults](#rules), such as the one line
+  `decks = 2`, with or without `[rules]` above it. An experiment that sweeps over
+  rules has no single answer, so it is refused.
 - `diff` lists the cells that differ, as `hard 16  vs T: H → Rh`. Either side is
   `book_card`, `basic_computed` or a chart file. `--rules` is needed for
-  `basic_computed`.
+  `basic_computed`, and takes the same files.
 
 With one or two decks a few computed cells are slightly off the best play; see
 [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md).
@@ -757,13 +760,35 @@ intervals. With one seat the sheet is empty.
 **EV_seat0_book_card** and so on, one per seat: the average result per initial
 bet for each starting hand (rows) and up-card (columns), red for losses and
 green for wins. `H16` is hard 16, `S18` soft 18, `P8` a pair of eights, `BJ` a
-blackjack. It shows how good a *situation* is, not which play is best. Rare
-cells rest on few rounds.
+blackjack. It shows how good a *situation* is, not which play is best. The
+second grid, to the right, has the number of rounds behind each cell (`N 2` …).
+With few rounds a cell says little: its error is about 2.3 ÷ √N units.
 
 **ActionEV_s0_…** appears for `explore` seats only: for each starting hand and
-up-card, the average result of each first play (`Hit EV` …) and how many rounds
-are behind it (`Hit N` …). The highest EV is the best play, if there are enough
-rounds. A cell's error is about 1.2 ÷ √N units, or twice that for doubles.
+up-card, the average result of each first play (`Hit EV` …), its 95% interval
+(`Hit CI±` …, so the EV give or take this) and the number of rounds behind it
+(`Hit N` …). Then come:
+
+- `Best Action`: the play with the highest EV. A question mark after it means
+  that the run cannot tell yet.
+- `Best Is Clear`: `Yes`, or why not. `intervals overlap` means that another play
+  may be as good, and `few samples` that a legal play was made fewer than 100
+  times. Play more rounds to settle it. Some plays are so close that even many
+  millions do not.
+- `Matches Book Card`, `Matches Basic Computed`, `Matches Base Chart`: whether
+  that chart's play is the best one. `No` means that another play did clearly
+  better, `Unclear` that the run cannot tell. The base chart is the one the
+  seat's `base` plays from, and its column is empty for a base without a chart,
+  such as `dealer_mimic`.
+
+With early surrender, `Decline Surrender` is the result of turning the offer down,
+whatever was played next.
+
+These are results of the plays the seat actually made, each followed by its base
+strategy. They can be compared within a row because an `explore` seat picks its
+first play at random. Splitting the results of any other seat by its plays, for
+example from `hands`, compares hands that were chosen for a reason. With
+hundreds of rows, a rare `No` between two close plays can be luck.
 
 **Count_buckets** has the average result, its interval (±), the number of rounds
 and the mean bet by the true count at the start of the round, rounded to the
@@ -1203,14 +1228,14 @@ Seats are numbered from 1 here.
 | `kelly bets a share of the bankroll, so it needs a [bankroll]` | Add a `[bankroll]` section |
 | `counter_ev adds columns to the decisions table, so it needs decisions` | Set `decisions = "parquet"` |
 | `needs a table it can predict` | `oracle_shoe` with `objective = "shoe"` cannot sit with `random`, `noisy` or `explore` |
-| `config has a [sweep] section; expand it with sweep::expand_sweep first` | `strategy compute` and `diff` need an experiment file without `[sweep]` |
-| `missing field ...` or ``unknown field `rules` `` from `strategy compute` | A file with only a few rules is not enough. Give a complete experiment file |
+| `the [sweep] of this experiment varies rules....` | `strategy compute` and `diff` need one set of rules. Put it in a file of its own, such as one line `decks = 2`, and give that to `--rules` |
+| `rules: unknown field ...` or ``unexpected `...` outside [rules]`` from `strategy compute` | A misspelled rule. The names are in [chapter 5](#rules) |
 | `the chart of basic_computed depends on the rules` | Write it with `strategy compute`, then show that file |
 | `chunk ... is out of range`, `round index ... is out of range` | The message names the last valid one. With a bankroll, chunks can end early |
 | Replay refuses an old run | It was made before the way of shuffling changed. Run the experiment again |
 | Warnings about a chart: `made for ...`, `rows filled in by default` | The run went on. Check that the chart fits the table's rules |
 | `ModuleNotFoundError: No module named 'bjsim'` | Use `.venv/Scripts/python`, not the system's Python |
-| `bjsim.gym needs gymnasium`, or pandas asks for `pyarrow` | Install the extras: `.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym]"`. Do not install a package called `bjsim` from the internet |
+| `bjsim.gym needs gymnasium`, or pandas asks for `pyarrow` | Install the extras, from the repository's folder: `.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym]"`. Do not install a package called `bjsim` from the internet |
 | N0 and SCORE are empty | They only exist for a player who wins |
 | Two runs give the same numbers | They have the same seed. Change it with `--seed` |
 
