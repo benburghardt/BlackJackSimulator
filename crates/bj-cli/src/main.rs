@@ -138,6 +138,7 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
         }
     })
     .with_context(|| format!("running {}", config_path.display()))?;
+    print_warnings(&outcome.warnings);
 
     let first = &outcome.points[0].manifest.experiment;
     eprintln!(
@@ -258,6 +259,13 @@ fn replay(
     Ok(())
 }
 
+/// [FR-STRAT-022] [FR-STRAT-023]
+fn print_warnings(warnings: impl IntoIterator<Item = impl std::fmt::Display>) {
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
+}
+
 fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_strategy::CompiledChart> {
     match id_or_path {
         "book_card" => Ok(bj_strategy::book_card()),
@@ -271,8 +279,11 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
             // Try as a file path.
             let path = PathBuf::from(id_or_path);
             if path.exists() {
-                bj_strategy::loader::load_chart_file(&path)
-                    .with_context(|| format!("loading chart from {}", path.display()))
+                let file = bj_strategy::loader::read_chart_file(&path)
+                    .with_context(|| format!("loading chart from {}", path.display()))?;
+                let warnings = file.warnings(rules);
+                print_warnings(warnings.iter().map(|w| format!("chart {id_or_path}: {w}")));
+                Ok(file.chart)
             } else {
                 anyhow::bail!(
                     "unknown strategy ID {:?} and no file found at that path",

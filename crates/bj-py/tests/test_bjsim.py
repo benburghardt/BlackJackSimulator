@@ -145,6 +145,21 @@ class EnvTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bjsim.Env(seats=[{"strategy": "agent"}, {"strategy": "oracle_shoe"}])
 
+    def test_chart_warnings(self):
+        """[FR-STRAT-022] [FR-STRAT-023]"""
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = Path(tmp) / "s17.toml"
+            chart.write_text('[meta]\napplies_to = { dealer_hits_soft_17 = false }\n')
+            seats = [{"strategy": "agent"}, {"strategy": chart.as_posix()}]
+            with self.assertWarnsRegex(UserWarning, "dealer_hits_soft_17 = true"):
+                bjsim.Env(rules={"dealer_hits_soft_17": True}, seats=seats)
+            config = Path(tmp) / "run.toml"
+            config.write_text(
+                f'[experiment]\nname = "w"\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = "{chart.as_posix()}"\n'
+            )
+            with self.assertWarnsRegex(UserWarning, "filled in by default: hard 4"):
+                bjsim.run(config)
+
     def test_noisy_neighbour_params(self):
         env = bjsim.Env(
             seats=[{"strategy": "noisy", "params": {"base": "book_card", "error_rate": 0.1}},

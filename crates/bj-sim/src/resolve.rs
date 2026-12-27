@@ -2,7 +2,7 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreScope,
+    book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleShoeStrategy, RandomStrategy, Strategy, WithInsurance,
 };
@@ -59,6 +59,28 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         ));
     }
     Ok(strategies)
+}
+
+/// What to tell the user about the chart files the seats play from, each
+/// message once. [FR-STRAT-022] [FR-STRAT-023]
+pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>, SimError> {
+    let mut out = Vec::new();
+    for seat in seats {
+        let mut seat = seat.clone();
+        while matches!(seat.strategy.as_str(), "noisy" | "explore") {
+            seat = base_seat(&seat)?;
+        }
+        if !seat.strategy.ends_with(".toml") {
+            continue;
+        }
+        for warning in read_chart_file(Path::new(&seat.strategy))?.warnings(Some(rules)) {
+            let warning = format!("chart {}: {warning}", seat.strategy);
+            if !out.contains(&warning) {
+                out.push(warning);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]

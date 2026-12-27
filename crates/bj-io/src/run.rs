@@ -36,6 +36,9 @@ pub struct RunOutcome {
     pub output_dir: Option<PathBuf>,
     /// `summary.xlsx`, if one was written.
     pub summary_path: Option<PathBuf>,
+    /// What the user should know about the run's chart files, each message
+    /// once. [FR-STRAT-022] [FR-STRAT-023]
+    pub warnings: Vec<String>,
 }
 
 impl RunOutcome {
@@ -103,6 +106,15 @@ pub fn run_experiment_text(
     } else {
         None
     };
+
+    let mut warnings = Vec::new();
+    for point in &expansion.points {
+        for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+    }
 
     let total = expansion.points.len();
     let mut outcomes = Vec::with_capacity(total);
@@ -182,6 +194,7 @@ pub fn run_experiment_text(
         points: outcomes,
         output_dir: base_dir.clone(),
         summary_path: None,
+        warnings,
     };
 
     if let Some(b) = &base_dir {
@@ -395,6 +408,41 @@ excel_summary = true
         }
         assert_eq!(logs.len(), 4);
         assert_ne!(logs[0], logs[1]);
+    }
+
+    // [FR-STRAT-022] [FR-STRAT-023]
+    #[test]
+    fn chart_warnings_reach_the_outcome_and_the_run_goes_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chart = tmp.path().join("s17.toml");
+        std::fs::write(&chart, "[meta]\nid = \"s17\"\napplies_to = { dealer_hits_soft_17 = false }\n").unwrap();
+        let chart = chart.display().to_string().replace('\\', "/");
+        let text = format!(
+            r#"
+[experiment]
+name = "warn"
+rounds = 200
+seed = 3
+[[seats]]
+strategy = "{chart}"
+[[seats]]
+strategy = "noisy"
+base = "explore"
+base_params = {{ base = "{chart}" }}
+[sweep]
+"rules.dealer_hits_soft_17" = [false, true]
+"rules.decks" = [1, 2]
+"#
+        );
+        let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        assert_eq!(out.points.len(), 4);
+        assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
+        assert!(out.warnings.iter().all(|w| w.contains(&chart)));
+        assert!(out.warnings[0].contains("hard 4, "));
+        assert!(out.warnings[1].contains("dealer_hits_soft_17 = true"));
+        let text = text.replace(&format!("strategy = \"{chart}\""), "strategy = \"book_card\"").replace(&chart, "book_card");
+        let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        assert!(out.warnings.is_empty());
     }
 
     // [FR-RUN-010]
