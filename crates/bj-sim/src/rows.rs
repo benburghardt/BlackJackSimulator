@@ -1,19 +1,28 @@
 //! Row structs for per-hand and per-decision data output. [FR-IO-001] [FR-IO-002]
 
+use std::sync::Arc;
+
 use bj_core::action::Action;
 use bj_core::event::Outcome;
 
-/// One row per player hand (split hands each get their own row). SPEC §9.1
+/// One row per player hand (split hands each get their own row). What each column
+/// means is in SPEC §9.1. `run_id` is added by the writer. [FR-IO-023]
 #[derive(Debug, Clone)]
 pub struct HandRow {
-    /// Sweep point this row belongs to; 0 for a run without a sweep.
     pub config_id: u32,
     pub chunk_id: u32,
-    pub round_in_chunk: u32,
     pub shoe_id: u32,
+    /// `None` without a bankroll, as are the other optional money columns.
+    /// [FR-IO-019]
+    pub session_in_chunk: Option<u32>,
+    pub round_in_session: Option<u32>,
+    pub round_in_chunk: u32,
     pub seat: u8,
-    pub strategy_id: String,
     pub hand_idx: u8,
+    pub fold: u8,
+    pub strategy_id: Arc<str>,
+    pub initial_bet: f32,
+    pub bankroll_start: Option<f64>,
     pub split_depth: u8,
     pub p_card1: u8,
     pub p_card2: u8,
@@ -47,36 +56,91 @@ pub struct HandRow {
     pub seats_active: u8,
 }
 
-/// One row per decision point. SPEC §9.2
-#[derive(Debug, Clone)]
+/// What a decision was about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DecisionKind {
+    #[default]
+    Play,
+    Insurance,
+    EvenMoney,
+    /// The offer before the peek: surrender, or decline and play on. [FR-IO-019]
+    EarlySurrender,
+}
+
+impl DecisionKind {
+    /// Its name in the tables.
+    pub fn name(self) -> &'static str {
+        match self {
+            DecisionKind::Play => "play",
+            DecisionKind::Insurance => "insurance",
+            DecisionKind::EvenMoney => "even_money",
+            DecisionKind::EarlySurrender => "early_surrender",
+        }
+    }
+}
+
+/// The perfect counter's EV of each legal action, in initial bets; all `None`
+/// unless asked for. [FR-IO-022]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ActionEvs {
+    pub hit: Option<f32>,
+    pub stand: Option<f32>,
+    pub double: Option<f32>,
+    pub split: Option<f32>,
+    pub surrender: Option<f32>,
+    /// Declining insurance, even money or early surrender.
+    pub decline: Option<f32>,
+    /// Taking insurance or even money.
+    pub take: Option<f32>,
+}
+
+/// One row per decision point. What each column means is in SPEC §9.2. The
+/// `out_` columns are known only once the round is over. `run_id` is added by the
+/// writer. [FR-IO-020] [FR-IO-023]
+#[derive(Debug, Clone, Default)]
 pub struct DecisionRow {
-    /// Sweep point this row belongs to; 0 for a run without a sweep.
     pub config_id: u32,
     pub chunk_id: u32,
+    pub shoe_id: u32,
+    pub session_in_chunk: Option<u32>,
     pub round_in_chunk: u32,
     pub seat: u8,
-    pub hand_idx: u8,
     pub decision_idx: u8,
-    pub strategy_id: String,
+    pub prev_decision_idx: Option<u8>,
+    pub hand_idx: u8,
+    pub fold: u8,
+    pub strategy_id: Arc<str>,
+    pub table_sees_hidden: bool,
+    pub decision_kind: DecisionKind,
     pub p_total: u8,
     pub p_soft: bool,
     pub p_pair: bool,
     pub p_num_cards: u8,
     pub p_cards: Vec<u8>,
-    pub dealer_up: u8,
     pub is_split_hand: bool,
     pub split_depth: u8,
-    pub allowed_mask: u8,
-    pub action: u8,
-    pub book_action: u8,
-    pub basic_action: u8,
+    pub num_hands: u8,
+    pub dealer_up: u8,
+    /// Bit k is set when the action with code k is legal.
+    pub allowed_mask: u16,
+    pub initial_bet: f32,
+    pub bankroll_start: Option<f64>,
+    pub extra_bets: Option<f32>,
     pub rc: i16,
     pub tc: f32,
     pub cards_remaining: u16,
     pub remaining_by_rank: [u16; 10],
-    // Backfilled after round completes:
-    pub hand_net: f32,
-    pub round_seat_net: f32,
+    pub action: u8,
+    pub action_prob: f32,
+    pub book_action: u8,
+    pub basic_action: u8,
+    pub evs: ActionEvs,
+    pub out_reward: f32,
+    pub out_return: f32,
+    pub out_terminal: bool,
+    pub out_round_done: bool,
+    pub out_hand_net: f32,
+    pub out_seat_net: f32,
 }
 
 /// Map an Action to a u8 enum code.
@@ -104,6 +168,23 @@ pub fn insurance_to_u8(is_even_money: bool, taken: bool) -> u8 {
 /// `first_action` and `book_first_action` of a hand that made no play decision,
 /// such as a blackjack or a hand the dealer's blackjack ended. [FR-IO-001]
 pub const NO_ACTION: u8 = 9;
+
+/// `action` of an early surrender offer that was declined. [FR-IO-019]
+pub const EARLY_SURRENDER_DECLINED: u8 = 10;
+
+/// Code of the answer to an early surrender offer: anything but `Surrender`
+/// declines it. [FR-IO-019]
+pub fn early_surrender_to_u8(action: Action) -> u8 {
+    match action {
+        Action::Surrender => action_to_u8(Action::Surrender),
+        _ => EARLY_SURRENDER_DECLINED,
+    }
+}
+
+/// `allowed_mask` where the choice is not between plays. [FR-IO-020]
+pub const INSURANCE_MASK: u16 = 1 << 5 | 1 << 6;
+pub const EVEN_MONEY_MASK: u16 = 1 << 7 | 1 << 8;
+pub const EARLY_SURRENDER_MASK: u16 = 1 << 4 | 1 << EARLY_SURRENDER_DECLINED;
 
 /// Map an Action to its single-character code.
 pub fn action_to_char(action: Action) -> char {

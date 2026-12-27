@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::aggregator::Estimate;
@@ -8,6 +10,14 @@ use crate::runner::ExperimentResult;
 /// Experiment manifest for JSON output. [FR-RUN-007]
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
+    /// The same in every row of the run, and at every point of a sweep. Empty when
+    /// the run was not started by `bj_io::run`. [FR-IO-023]
+    #[serde(default)]
+    pub run_id: String,
+    /// The commit the simulator was built from, with `-dirty` after it if its
+    /// sources had been changed since, or `unknown`. [FR-RUN-019]
+    #[serde(default = "unknown_commit")]
+    pub git_commit: String,
     pub experiment: ManifestExperiment,
     pub timing: ManifestTiming,
     pub seats: Vec<ManifestSeat>,
@@ -18,6 +28,10 @@ pub struct Manifest {
     /// Original TOML config text, stored for replay. [FR-IO-005]
     #[serde(default)]
     pub config_toml: String,
+}
+
+fn unknown_commit() -> String {
+    "unknown".into()
 }
 
 /// One swept key at a sweep point. Value is the TOML rendering. [FR-RUN-011]
@@ -57,6 +71,10 @@ pub struct ManifestTiming {
 pub struct ManifestSeat {
     pub index: usize,
     pub strategy_id: String,
+    /// The seat's options as configured, which with `strategy_id` say how it
+    /// chose its actions. [FR-IO-020]
+    #[serde(default)]
+    pub params: BTreeMap<String, toml::Value>,
     pub mean_net: f64,
     pub std_dev: f64,
     pub ci_95_lower: f64,
@@ -127,6 +145,7 @@ impl Manifest {
                 ManifestSeat {
                     index: i,
                     strategy_id: result.strategy_ids[i].clone(),
+                    params: config.seats[i].params.clone().into_iter().collect(),
                     mean_net: acc.net.mean,
                     std_dev: acc.net.std_dev(),
                     ci_95_lower: acc.net.mean - ci_half,
@@ -154,6 +173,8 @@ impl Manifest {
             .collect();
 
         Manifest {
+            run_id: String::new(),
+            git_commit: unknown_commit(),
             experiment: ManifestExperiment {
                 name: config.name.clone(),
                 seed: config.seed,

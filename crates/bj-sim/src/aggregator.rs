@@ -151,9 +151,57 @@ impl RatioAccumulator {
         if self.count < 2 || self.x <= 0.0 {
             return None;
         }
-        let (n, ratio) = (self.count as f64, self.y / self.x);
-        let squares = (self.yy - 2.0 * ratio * self.xy + ratio * ratio * self.xx).max(0.0);
-        Some(1.96 * (squares * n / (n - 1.0)).sqrt() / self.x)
+        let n = self.count as f64;
+        Some(1.96 * (self.residual_squares() * n / (n - 1.0)).sqrt() / self.x)
+    }
+
+    /// Sum of squares of y - ratio * x.
+    fn residual_squares(&self) -> f64 {
+        let ratio = self.y / self.x;
+        (self.yy - 2.0 * ratio * self.xy + ratio * ratio * self.xx).max(0.0)
+    }
+}
+
+/// How the results of two seats at one table move together, from the samples their
+/// `RatioAccumulator`s take. [FR-IO-010]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PairAccumulator {
+    yy: f64,
+    yx: f64,
+    xy: f64,
+    xx: f64,
+}
+
+impl PairAccumulator {
+    /// One sample of (y, x) per seat.
+    #[inline]
+    pub fn push(&mut self, a: (f64, f64), b: (f64, f64)) {
+        self.yy += a.0 * b.0;
+        self.yx += a.0 * b.1;
+        self.xy += a.1 * b.0;
+        self.xx += a.1 * b.1;
+    }
+
+    pub fn merge(&mut self, other: &PairAccumulator) {
+        self.yy += other.yy;
+        self.yx += other.yx;
+        self.xy += other.xy;
+        self.xx += other.xx;
+    }
+
+    /// The ratio of `a` less that of `b`. Seats at one table share the dealer's
+    /// cards and tend to win together, which makes their difference surer than two
+    /// separate runs would.
+    pub fn difference(&self, a: &RatioAccumulator, b: &RatioAccumulator) -> Option<Estimate> {
+        if a.x <= 0.0 || b.x <= 0.0 {
+            return None;
+        }
+        let (ra, rb, n) = (a.y / a.x, b.y / b.x, a.count as f64);
+        let product = self.yy - rb * self.yx - ra * self.xy + ra * rb * self.xx;
+        let squares = a.residual_squares() / (a.x * a.x) + b.residual_squares() / (b.x * b.x)
+            - 2.0 * product / (a.x * b.x);
+        let half = (a.count >= 2).then(|| 1.96 * (squares.max(0.0) * n / (n - 1.0)).sqrt());
+        Some(Estimate::new(ra - rb, half))
     }
 }
 
@@ -285,9 +333,15 @@ impl SeatAccumulator {
         }
     }
 
+    /// Net and initial bets of each independent sample: a round, or with a
+    /// bankroll a session. [FR-BET-009]
+    pub fn bet_samples(&self) -> &RatioAccumulator {
+        if self.sessions.count() > 0 { &self.sessions.per_bet } else { &self.per_bet }
+    }
+
     /// Total net over total initial bets. [FR-BET-009]
     pub fn return_per_initial_bet(&self) -> Option<Estimate> {
-        let sample = if self.sessions.count() > 0 { &self.sessions.per_bet } else { &self.per_bet };
+        let sample = self.bet_samples();
         (self.per_bet.count > 0)
             .then(|| Estimate::new(self.net.mean / self.mean_initial_bet(), sample.ci_95_half()))
     }
@@ -415,6 +469,35 @@ mod tests {
         a.merge(&b);
         assert_eq!(a.count, 1);
         assert!((a.mean - 5.0).abs() < 1e-10);
+    }
+
+    // [FR-IO-010]
+    #[test]
+    fn pair_difference_uses_what_the_seats_share() {
+        let nets = [(1.0, 1.0), (-1.0, -1.0), (1.5, -1.0), (-1.0, -2.0), (0.0, 1.0), (2.0, 1.0)];
+        let (mut a, mut b) = (RatioAccumulator::default(), RatioAccumulator::default());
+        let (mut left, mut right) = (PairAccumulator::default(), PairAccumulator::default());
+        let mut paired = WelfordAccumulator::new();
+        for (i, (x, y)) in nets.into_iter().enumerate() {
+            a.push(x, 1.0);
+            b.push(y, 1.0);
+            if i < 2 { &mut left } else { &mut right }.push((x, 1.0), (y, 1.0));
+            paired.push(x - y);
+        }
+        left.merge(&right);
+        // With one unit bet by both, it is the interval of the paired differences.
+        let d = left.difference(&a, &b).unwrap();
+        assert!((d.value - paired.mean).abs() < 1e-12);
+        assert!((d.ci_95_upper.unwrap() - d.value - paired.ci_95_half()).abs() < 1e-12);
+        // A seat that always bets and wins twice as much has the same return.
+        let mut twice = RatioAccumulator::default();
+        let mut pair = PairAccumulator::default();
+        for (x, _) in nets {
+            twice.push(2.0 * x, 2.0);
+            pair.push((x, 1.0), (2.0 * x, 2.0));
+        }
+        let d = pair.difference(&a, &twice).unwrap();
+        assert!(d.value.abs() < 1e-12 && d.ci_95_upper.unwrap() < 1e-7);
     }
 
     #[test]

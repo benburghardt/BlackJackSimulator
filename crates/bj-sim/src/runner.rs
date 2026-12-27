@@ -181,6 +181,9 @@ pub fn run_experiment(
                         shoe_size,
                     )
                     .with_config_id(config_id);
+                    if config.output.counter_ev {
+                        collector = collector.with_counter_ev(rules);
+                    }
 
                     let result = run_chunk(
                         rules, &strategies, &betting, seed, chunk_idx, rounds,
@@ -251,6 +254,7 @@ mod tests {
             sample_every: 1,
             excel_summary: false,
             events_jsonl_rounds: 0,
+            counter_ev: false,
         }
     }
 

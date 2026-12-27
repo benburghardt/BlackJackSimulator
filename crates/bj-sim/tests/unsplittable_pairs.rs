@@ -4,6 +4,7 @@
 use bj_core::{AllowedActions, Rules};
 use bj_sim::chunk::run_chunk;
 use bj_sim::collector::RoundCollector;
+use bj_sim::rows::DecisionKind;
 use bj_sim::excel_aggregator::ExcelAccumulator;
 use bj_sim::{Betting, ReferenceCharts};
 use bj_strategy::{book_card, ChartStrategy, Strategy};
@@ -27,8 +28,8 @@ fn book_card_agrees_with_itself_when_pairs_cannot_be_split() {
     assert_eq!(seat.book_agreements, seat.book_comparisons);
 
     let mut nines = 0;
-    for row in coll.decision_rows.iter().filter(|r| r.allowed_mask != 0) {
-        assert_eq!(row.allowed_mask & AllowedActions::SPLIT, 0);
+    for row in coll.decision_rows.iter().filter(|r| r.decision_kind == DecisionKind::Play) {
+        assert_eq!(row.allowed_mask & AllowedActions::SPLIT as u16, 0);
         assert_eq!(row.action, row.book_action);
         if row.p_cards == [9, 9] {
             nines += 1;
