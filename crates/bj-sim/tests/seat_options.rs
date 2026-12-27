@@ -4,7 +4,7 @@ use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, start_class_index};
 use bj_sim::resolve::resolve_seats;
 use bj_sim::{
-    run_experiment, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError,
+    run_experiment, AgentEnv, DecisionRow, ExperimentConfig, ReferenceCharts, RoundCollector, SimError,
 };
 
 const HIT: u8 = 0;
@@ -53,6 +53,80 @@ fn share_hit(rows: &[DecisionRow], which: impl Fn(&DecisionRow) -> bool) -> f64 
 
 fn soft_17(r: &DecisionRow) -> bool {
     r.p_soft && r.p_total == 17
+}
+
+// [FR-STRAT-017]
+#[test]
+fn insurance_setting_overrides_any_strategy() {
+    let seats = [
+        "strategy = \"book_card\"",
+        "strategy = \"basic_computed\"",
+        "strategy = \"dealer_mimic\"",
+        "strategy = \"random\"",
+        "strategy = \"noisy\"\nbase = \"book_card\"\nerror_rate = 0.5",
+        "strategy = \"explore\"\nbase = \"random\"",
+        "strategy = \"oracle_hole\"",
+    ];
+    for seat in seats {
+        for (setting, low, high) in
+            [("\"never\"", 0.0, 0.0), ("\"always\"", 1.0, 1.0), ("{ p = 0.25 }", 0.15, 0.35), ("{ p = 1 }", 1.0, 1.0)]
+        {
+            let rows = decisions(6_000, "", &format!("{seat}\ninsurance = {setting}"));
+            let share = share_taken(&rows, 6);
+            assert!((low..=high).contains(&share), "{seat} with {setting} took {share}");
+        }
+    }
+}
+
+// [FR-STRAT-017] The shoe oracle must still get its look-ahead through the setting.
+#[test]
+fn insurance_setting_works_on_the_shoe_oracle() {
+    let seat = "strategy = \"oracle_shoe\"";
+    let with = decisions(1_500, "", &format!("{seat}\ninsurance = \"always\""));
+    let without = decisions(1_500, "", seat);
+    assert_eq!(share_taken(&with, 6), 1.0);
+    let plays = |rows: &[DecisionRow]| -> Vec<_> {
+        rows.iter().filter(|r| r.allowed_mask != 0).map(|r| (r.round_in_chunk, r.action)).collect()
+    };
+    assert_eq!(plays(&with), plays(&without));
+}
+
+// [FR-STRAT-017]
+#[test]
+fn insurance_setting_does_not_govern_even_money() {
+    for (setting, taken) in [("\"always\"", 1.0), ("\"never\"", 0.0)] {
+        let rows = decisions(20_000, EVEN_MONEY, &format!("strategy = \"book_card\"\ninsurance = {setting}"));
+        assert_eq!((share_taken(&rows, 6), share_taken(&rows, 8)), (taken, 0.0));
+        let rows = decisions(20_000, EVEN_MONEY, &format!("strategy = \"random\"\ninsurance = {setting}"));
+        let even_money = share_taken(&rows, 8);
+        assert!((0.3..0.7).contains(&even_money), "random took {even_money}");
+    }
+}
+
+// [FR-STRAT-017]
+#[test]
+fn bad_insurance_settings_are_rejected() {
+    for setting in ["\"sometimes\"", "true", "0.5", "{ p = 1.5 }", "{ p = -0.1 }", "{ q = 0.5 }", "{ p = 0.5, q = 1 }", "{}"] {
+        let e = load_error(&format!("strategy = \"book_card\"\ninsurance = {setting}"));
+        assert!(e.contains("insurance"), "{e}");
+    }
+    for seat in [
+        "strategy = \"random\"\np_insurance = 0.5\ninsurance = \"never\"",
+        "strategy = \"noisy\"\nbase = \"random\"\nbase_params = { p_insurance = 0.5 }\ninsurance = \"never\"",
+    ] {
+        let e = load_error(seat);
+        assert!(e.contains("p_insurance") && e.contains("both"), "{e}");
+    }
+    // One place for one setting.
+    let e = load_error("strategy = \"noisy\"\nbase = \"book_card\"\nbase_params = { insurance = \"never\" }");
+    assert!(e.contains("seat"), "{e}");
+}
+
+// [FR-STRAT-017] The caller plays the agent seat, which always declines (D-010).
+#[test]
+fn agent_seat_rejects_an_insurance_setting() {
+    let config = config("", "strategy = \"agent\"\ninsurance = \"always\"");
+    assert!(AgentEnv::new(config.rules, config.seats, 1).is_err());
 }
 
 #[test]

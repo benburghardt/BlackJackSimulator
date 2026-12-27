@@ -102,6 +102,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `dealer_mimic` | Hit-below-17 strategy | `strategy`, `bj-core::{action, view}` | know about charts |
 | `random` | Uniform random strategy | `strategy`, `bj-core::action` | know about charts |
 | `noisy` | Error-rate wrapper strategy | `strategy`, `random` | know about charts |
+| `insurance` | A seat's insurance setting over any strategy | `strategy` | answer even money |
 | `explore` | Random plays within a scope, base strategy otherwise | `strategy`, `random` | know about charts |
 | `show` | Chart grid formatting | `chart` | mutate anything |
 | `ev` | EV calculator: composition, dealer dist, player EVs | `cell`, `bj-core::rules` | know about charts or file I/O |

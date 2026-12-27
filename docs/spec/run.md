@@ -40,6 +40,9 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 - `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
 - `"explore"` → `ExploreStrategy` (requires `base`; reads `scope`)
 
+Any seat can also give `insurance` (`FR-STRAT-017`), beside its strategy's own
+params and not inside `base_params`. The agent seat of `FR-RUN-013` cannot.
+
 `noisy` and `explore` pass the table `base_params` to their base strategy
 (`FR-STRAT-021`): `{ base = "random", base_params = { p_insurance = 0.2 } }`.
 

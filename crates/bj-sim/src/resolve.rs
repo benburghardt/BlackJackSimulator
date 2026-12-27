@@ -3,8 +3,8 @@ use std::path::Path;
 use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreScope,
-    ExploreStrategy, NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
-    Strategy,
+    ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    OracleShoeStrategy, RandomStrategy, Strategy, WithInsurance,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
@@ -66,6 +66,15 @@ pub fn resolve_strategy(
     seat: &SeatConfig,
     rules: &Rules,
 ) -> Result<Box<dyn Strategy>, SimError> {
+    let strategy = resolve_unwrapped(seat, rules)?;
+    Ok(match insurance_setting(seat)? {
+        Some(setting) => Box::new(WithInsurance::new(strategy, setting)),
+        None => strategy,
+    })
+}
+
+/// The seat's strategy, before its `insurance` setting is applied.
+fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strategy>, SimError> {
     let das = rules.double_after_split;
 
     match seat.strategy.as_str() {
@@ -135,6 +144,39 @@ pub fn resolve_strategy(
     }
 }
 
+/// A seat's `insurance`: `"never"`, `"always"` or `{ p = 0.x }`. [FR-STRAT-017]
+fn insurance_setting(seat: &SeatConfig) -> Result<Option<InsuranceSetting>, SimError> {
+    let setting = match seat.params.get("insurance") {
+        None => return Ok(None),
+        Some(toml::Value::String(s)) if s == "never" => InsuranceSetting::Never,
+        Some(toml::Value::String(s)) if s == "always" => InsuranceSetting::Always,
+        Some(toml::Value::Table(t)) if t.len() == 1 && t.contains_key("p") => {
+            let p = get_probability(&t.clone().into_iter().collect(), "p", 0.0)
+                .map_err(|e| SimError::Strategy(format!("insurance: {e}")))?;
+            InsuranceSetting::Probability(p)
+        }
+        Some(other) => {
+            return Err(SimError::Strategy(format!(
+                "insurance must be \"never\", \"always\" or {{ p = 0.x }}, got {other}"
+            )))
+        }
+    };
+    if sets_p_insurance(&seat.params) {
+        return Err(SimError::Strategy(
+            "a seat sets both 'insurance' and 'p_insurance'; give only one".into(),
+        ));
+    }
+    Ok(Some(setting))
+}
+
+/// Whether a seat's params, or those of a strategy it wraps, set `p_insurance`.
+fn sets_p_insurance<'a>(params: impl IntoIterator<Item = (&'a String, &'a toml::Value)>) -> bool {
+    params.into_iter().any(|(key, value)| match value {
+        toml::Value::Table(base) if key == "base_params" => sets_p_insurance(base),
+        _ => key == "p_insurance",
+    })
+}
+
 /// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
 /// `base_params` table. [FR-STRAT-021]
 fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
@@ -142,6 +184,11 @@ fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
         SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
     })?;
     let params = match seat.params.get("base_params") {
+        Some(toml::Value::Table(t)) if t.contains_key("insurance") => {
+            return Err(SimError::Strategy(
+                "'insurance' belongs on the seat, not in 'base_params'".into(),
+            ))
+        }
         Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
         Some(other) => {
             return Err(SimError::Strategy(format!("param 'base_params' must be a table, got {other}")))

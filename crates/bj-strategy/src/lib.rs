@@ -1,6 +1,7 @@
 pub mod strategy;
 pub mod cell;
 pub mod chart;
+pub mod insurance;
 pub mod loader;
 pub mod dealer_mimic;
 pub mod random;
@@ -21,6 +22,7 @@ pub use dealer_mimic::DealerMimic;
 pub use random::RandomStrategy;
 pub use noisy::NoisyStrategy;
 pub use explore::{ExploreScope, ExploreStrategy};
+pub use insurance::{InsuranceSetting, WithInsurance};
 pub use basic_computed::BasicComputedStrategy;
 pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
 pub use oracle_shoe::OracleShoeStrategy;
