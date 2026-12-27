@@ -21,6 +21,10 @@ pub enum SimError {
     #[error("chart load error: {0}")]
     ChartLoad(#[from] bj_strategy::loader::ChartLoadError),
 
+    // [FR-VIZ-012]
+    #[error("chart file {chart} was not found in {}", folders.join(", "))]
+    ChartNotFound { chart: String, folders: Vec<String> },
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

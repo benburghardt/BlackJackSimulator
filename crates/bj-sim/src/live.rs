@@ -5,18 +5,19 @@
 //! log can be drawn by the same code. Neither knows about Tauri.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 use serde::{Deserialize, Serialize};
 
-use bj_core::rules::HoleCardRule;
+use bj_core::rules::{HoleCardRule, SurrenderRule};
 use bj_core::card::NUM_RANKS;
 use bj_core::{
-    settle, Action, Card, DealTarget, Decision, GameEvent, Hand, HiLoCounter, Observer, Outcome,
+    settle, Action, AllowedActions, Card, DealTarget, Decision, GameEvent, Hand, HiLoCounter, Observer, Outcome,
     RoundResult, Rules, Step, Table,
 };
-use bj_strategy::{SeatRng, Strategy};
+use bj_strategy::{CellRef, ChartTable, CompiledChart, SeatRng, Strategy};
 
 use crate::chunk::wire_privileges;
 use crate::config::ExperimentConfig;
@@ -117,6 +118,11 @@ impl LiveTable {
         self.last_result.as_ref()
     }
 
+    /// The chart each seat plays from, if it has one. [FR-VIZ-008]
+    pub fn charts(&self) -> Vec<Option<CompiledChart>> {
+        self.strats.iter().map(|s| s.chart().cloned()).collect()
+    }
+
     /// The next event, playing the table forward as far as needed. [FR-VIZ-002]
     pub fn next_event(&mut self) -> LiveEvent {
         while self.queue.is_empty() {
@@ -165,6 +171,19 @@ impl LiveTable {
     }
 }
 
+/// What a seat's chart says about one of its plays. [FR-VIZ-008]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChartPlay {
+    /// The cell the hand is played from.
+    pub cell: CellRef,
+    /// What that cell gives here, its fallback included.
+    pub action: Action,
+    /// The seat did something else.
+    pub departs: bool,
+    /// The hand is a pair, but is played by its total.
+    pub pair_by_total: bool,
+}
+
 /// One player hand as a viewer draws it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct HandView {
@@ -173,6 +192,8 @@ pub struct HandView {
     pub soft: bool,
     /// Decisions taken on this hand, in order.
     pub actions: Vec<Action>,
+    /// For each of `actions`, what the chart says; `None` without a chart.
+    pub chart_plays: Vec<Option<ChartPlay>>,
     pub outcome: Option<Outcome>,
     pub net: Option<f64>,
 }
@@ -184,13 +205,18 @@ impl HandView {
     }
 
     fn recompute(&mut self) {
-        let mut hand = Hand::new();
-        for &c in &self.cards {
-            hand.push(c);
-        }
+        let hand = hand_of(&self.cards);
         self.total = hand.best_total();
         self.soft = hand.is_soft();
     }
+}
+
+fn hand_of(cards: &[Card]) -> Hand {
+    let mut hand = Hand::new();
+    for &c in cards {
+        hand.push(c);
+    }
+    hand
 }
 
 /// One seat as a viewer draws it.
@@ -201,10 +227,13 @@ pub struct SeatView {
     pub insured: Option<bool>,
     /// `Some` once the seat was offered even money.
     pub even_money: Option<bool>,
-    /// Set at the round's end when the seat was insured.
+    /// What insurance won or lost, once the dealer's peek settles it. `None`
+    /// for a seat that did not take it. [FR-VIZ-011]
     pub insurance_net: Option<f64>,
     /// Hands plus insurance; set at the round's end.
     pub total_net: Option<f64>,
+    /// The hand that made the seat's last play this round.
+    pub last_hand: Option<usize>,
 }
 
 /// What a viewer draws, rebuilt from `GameEvent`s alone. [FR-VIZ-004]
@@ -215,9 +244,12 @@ pub struct TableView {
     /// Face-up dealer cards, in the order they were dealt or revealed.
     pub dealer: Vec<Card>,
     pub dealer_total: u8,
+    pub dealer_soft: bool,
     /// A face-down hole card is on the table.
     pub hole_hidden: bool,
     pub seats: Vec<SeatView>,
+    /// The seat that played last, in this round or an earlier one.
+    pub last_seat: Option<usize>,
     /// The round shown has ended; the next deal starts a new one.
     pub round_over: bool,
     /// Shuffles seen so far, including mid-round refills of an empty shoe.
@@ -233,6 +265,13 @@ pub struct TableView {
     total_cards: usize,
     #[serde(skip)]
     enhc: bool,
+    #[serde(skip)]
+    surrender: SurrenderRule,
+    #[serde(skip)]
+    das: bool,
+    /// Each seat's chart. Not an event, but fixed for the table like the rules.
+    #[serde(skip)]
+    charts: Vec<Option<Arc<CompiledChart>>>,
     #[serde(skip)]
     started: bool,
     /// The hand a split decision was taken on, until its `Split` event.
@@ -250,8 +289,10 @@ impl TableView {
             round: 0,
             dealer: Vec::new(),
             dealer_total: 0,
+            dealer_soft: false,
             hole_hidden: false,
             seats: vec![SeatView::default(); num_seats],
+            last_seat: None,
             round_over: true,
             shuffles: 0,
             running_count: 0,
@@ -260,9 +301,19 @@ impl TableView {
             counter: HiLoCounter::new(),
             total_cards,
             enhc: rules.hole_card == HoleCardRule::Enhc,
+            surrender: rules.surrender,
+            das: rules.double_after_split,
+            charts: vec![None; num_seats],
             started: false,
             pending_split: None,
         }
+    }
+
+    /// Compare each seat's plays with its chart, by seat. [FR-VIZ-008]
+    pub fn with_charts(mut self, charts: Vec<Option<Arc<CompiledChart>>>) -> Self {
+        assert_eq!(charts.len(), self.seats.len(), "one entry per seat");
+        self.charts = charts;
+        self
     }
 
     /// Fails, leaving the view unchanged, only on an event the engine would
@@ -302,10 +353,15 @@ impl TableView {
             GameEvent::InsuranceOffered { .. } | GameEvent::EvenMoneyOffered { .. } => {}
             GameEvent::InsuranceTaken { seat, taken } => self.seats[seat as usize].insured = Some(taken),
             GameEvent::EvenMoneyTaken { seat, taken } => self.seats[seat as usize].even_money = Some(taken),
-            GameEvent::Peek { .. } => {}
-            GameEvent::PlayerDecision { seat, hand_idx, action } => {
+            GameEvent::Peek { blackjack } => self.settle_insurance(blackjack),
+            GameEvent::PlayerDecision { seat, hand_idx, action, allowed } => {
                 let (s, h) = (seat as usize, hand_idx as usize);
-                self.hand_mut(s, h).actions.push(action);
+                let chart_play = self.chart_play(s, h, action, allowed);
+                let hand = self.hand_mut(s, h);
+                hand.actions.push(action);
+                hand.chart_plays.push(chart_play);
+                self.seats[s].last_hand = Some(h);
+                self.last_seat = Some(s);
                 if action == Action::Split {
                     self.pending_split = Some((s, h));
                 }
@@ -404,6 +460,7 @@ impl TableView {
         self.round_over = false;
         self.dealer.clear();
         self.dealer_total = 0;
+        self.dealer_soft = false;
         self.hole_hidden = false;
         self.pending_split = None;
         for seat in &mut self.seats {
@@ -413,27 +470,57 @@ impl TableView {
 
     fn finish_round(&mut self) {
         self.round_over = true;
-        let dealer_bj = self.dealer.len() >= 2 && {
-            let mut first_two = Hand::new();
-            first_two.push(self.dealer[0]);
-            first_two.push(self.dealer[1]);
-            first_two.is_blackjack()
-        };
         for seat in &mut self.seats {
-            let insurance = (seat.insured == Some(true)).then(|| settle::settle_insurance(dealer_bj));
             let hands: f64 = seat.hands.iter().filter_map(|h| h.net).sum();
-            seat.insurance_net = insurance;
-            seat.total_net = Some(hands + insurance.unwrap_or(0.0));
+            seat.total_net = Some(hands + seat.insurance_net.unwrap_or(0.0));
         }
+    }
+
+    /// Insurance is offered only before a peek, which decides it. [FR-VIZ-011]
+    fn settle_insurance(&mut self, dealer_blackjack: bool) {
+        for seat in self.seats.iter_mut().filter(|s| s.insured == Some(true)) {
+            seat.insurance_net = Some(settle::settle_insurance(dealer_blackjack));
+        }
+    }
+
+    /// What the seat's chart says about a play about to be made. [FR-VIZ-008]
+    fn chart_play(&self, seat: usize, hand_idx: usize, action: Action, allowed: AllowedActions) -> Option<ChartPlay> {
+        let chart = self.charts[seat].as_ref()?;
+        let up = *self.dealer.first()?;
+        let hands = &self.seats[seat].hands;
+        let view = hands.get(hand_idx).filter(|h| !h.cards.is_empty())?;
+        if allowed == AllowedActions::EMPTY {
+            return None;
+        }
+        // Early surrender is a question of its own, and declining it has no
+        // event. So the first play of a hand that was asked also answers it.
+        let asked_early = match self.surrender {
+            SurrenderRule::EarlyAll => true,
+            SurrenderRule::EarlyExceptAce => up.value() != 1,
+            SurrenderRule::Late | SurrenderRule::None => false,
+        };
+        let first_play = hands.len() == 1 && view.actions.is_empty();
+        let allowed = if asked_early && first_play {
+            AllowedActions::new(allowed.bits() | AllowedActions::SURRENDER)
+        } else {
+            allowed
+        };
+        let hand = hand_of(&view.cards);
+        let cell = chart.locate_hand(&hand, up, allowed);
+        let chart_action = chart.action_at(cell, allowed, self.das);
+        Some(ChartPlay {
+            cell,
+            action: chart_action,
+            departs: chart_action != action,
+            pair_by_total: hand.is_pair() && cell.table != ChartTable::Pairs,
+        })
     }
 
     fn dealer_push(&mut self, card: Card) {
         self.dealer.push(card);
-        let mut hand = Hand::new();
-        for &c in &self.dealer {
-            hand.push(c);
-        }
+        let hand = hand_of(&self.dealer);
         self.dealer_total = hand.best_total();
+        self.dealer_soft = hand.is_soft();
     }
 
     fn hand_mut(&mut self, seat: usize, hand_idx: usize) -> &mut HandView {
@@ -649,6 +736,197 @@ mod tests {
             assert!(checks > 3000, "{hole_card}: {checks} checks");
             assert!(refills > 0, "{hole_card}: the shoe never refilled mid-round");
         }
+    }
+
+    fn view_with_charts(live: &LiveTable) -> TableView {
+        let charts = live.charts().into_iter().map(|c| c.map(Arc::new)).collect();
+        TableView::new(live.strats.len(), live.table.rules()).with_charts(charts)
+    }
+
+    #[test]
+    fn chart_plays_match_what_the_seat_was_asked() {
+        // [FR-VIZ-008] The cell and action rebuilt from events are those of the
+        // view the engine gave the strategy, wrapped strategies included.
+        let seats = r#"
+            [[seats]]
+            strategy = "book_card"
+            [[seats]]
+            strategy = "basic_computed"
+            insurance = "always"
+            [[seats]]
+            strategy = "noisy"
+            base = "basic_computed"
+            error_rate = 0.4
+            [[seats]]
+            strategy = "explore"
+            base = "noisy"
+            base_params = { base = "book_card", error_rate = 0.4 }
+            scope = "all"
+            [[seats]]
+            strategy = "illustrious_18"
+            [[seats]]
+            strategy = "random"
+            [[seats]]
+            strategy = "noisy"
+            base = "dealer_mimic"
+            error_rate = 0.2
+        "#;
+        let (mut early_declined, mut by_total, mut surrender_or_split) = (0, 0, 0);
+        for rules in [
+            "surrender = 'late'\ndouble_after_split = true",
+            "surrender = 'early_all'\ndouble_after_split = false\ndealer_hits_soft_17 = true",
+            "surrender = 'early_except_ace'\ndouble_after_split = true\nmax_split_hands = 2",
+            "surrender = 'none'\ndouble_after_split = false\nmax_split_hands = 1\nhole_card = 'enhc'",
+            "surrender = 'late'\nhit_split_aces = true\nresplit_aces = true\ndouble_on = 'ten_eleven'",
+        ] {
+            let text = format!(
+                "[experiment]\nname = 'chart_test'\nrounds = 3000\nseed = 5\n[rules]\n{rules}\n{seats}"
+            );
+            let mut live = live_table(&text).unwrap();
+            let charts = live.charts();
+            let has_chart: Vec<bool> = charts.iter().map(|c| c.is_some()).collect();
+            assert_eq!(has_chart, [true, true, true, true, true, false, false]);
+            let das = live.table.rules().double_after_split;
+            let mut view = view_with_charts(&live);
+
+            // What each seat's chart said when it was last asked, and whether a
+            // surrender it said to take early was declined.
+            let mut asked = vec![None; charts.len()];
+            let mut declined = vec![false; charts.len()];
+            let mut departures = vec![0; charts.len()];
+            while live.round < 3000 {
+                if let (true, Some(Step::NeedDecision { seat, view: q, .. })) =
+                    (live.queue.is_empty(), &live.step)
+                {
+                    let answer = charts[*seat].as_ref().map(|c| (c.lookup(q), c.action(q, das)));
+                    if !declined[*seat] {
+                        asked[*seat] = answer;
+                    }
+                    declined[*seat] |= live.table.is_early_surrender_offer()
+                        && matches!(answer, Some((_, Action::Surrender)));
+                }
+                // Not `next_event`, which runs on when a declined offer emits nothing.
+                if live.queue.is_empty() {
+                    live.advance();
+                    continue;
+                }
+                let e = live.next_event().event;
+                view.apply(&e).unwrap();
+                match e {
+                    GameEvent::PlayerDecision { seat, hand_idx, action, .. } => {
+                        let s = seat as usize;
+                        let hand = &view.seats[s].hands[hand_idx as usize];
+                        assert_eq!((view.last_seat, view.seats[s].last_hand), (Some(s), Some(hand_idx as usize)));
+                        assert_eq!(hand.actions.len(), hand.chart_plays.len());
+                        let play = hand.chart_plays.last().unwrap();
+                        assert_eq!(play.is_some(), has_chart[s]);
+                        if let Some(play) = play {
+                            let chart = charts[s].as_ref().unwrap();
+                            assert_eq!(asked[s], Some((chart.cell(play.cell), play.action)));
+                            assert_eq!(play.departs, play.action != action);
+                            departures[s] += play.departs as u32;
+                            early_declined += (declined[s] && action != Action::Surrender) as u32;
+                            by_total += play.pair_by_total as u32;
+                            surrender_or_split += (chart.cell(play.cell) == bj_strategy::CellCode::Rp) as u32;
+                        }
+                        declined[s] = false;
+                    }
+                    GameEvent::RoundEnd => declined.fill(false),
+                    _ => {}
+                }
+            }
+            assert_eq!(departures[..2], [0, 0], "{rules}: a plain chart never departs from itself");
+            assert!(departures[2..5].iter().all(|&d| d > 20), "{rules}: {departures:?}");
+        }
+        assert!(early_declined > 20 && by_total > 20, "{early_declined} {by_total}");
+        assert!(surrender_or_split > 0);
+    }
+
+    #[test]
+    fn chart_play_names_the_cell() {
+        // [FR-VIZ-008]
+        let rules = Rules { seats: 1, ..Rules::default() };
+        let chart = bj_strategy::book_card();
+        let all = AllowedActions::HIT | AllowedActions::STAND | AllowedActions::DOUBLE;
+        let play = |cards: [u8; 2], up: u8, allowed: u8, action: Action| {
+            let mut view = TableView::new(1, &rules).with_charts(vec![Some(Arc::new(chart.clone()))]);
+            let deals = [(DealTarget::Seat(0), cards[0]), (DealTarget::DealerUp, up), (DealTarget::Seat(0), cards[1])];
+            for (to, rank) in deals {
+                view.apply(&GameEvent::Deal { to, card: Card::new(rank) }).unwrap();
+            }
+            view.apply(&GameEvent::PlayerDecision {
+                seat: 0,
+                hand_idx: 0,
+                action,
+                allowed: AllowedActions::new(allowed),
+            })
+            .unwrap();
+            view.seats[0].hands[0].chart_plays[0].clone()
+        };
+        let at = |table, row, col| CellRef { table, row, col };
+        use bj_core::card::{ACE, EIGHT, FIVE, SEVEN, SIX, TEN};
+
+        // Hard 16 against a ten, hit as the chart says and then not.
+        let hit = play([TEN, SIX], TEN, all, Action::Hit).unwrap();
+        assert_eq!((hit.cell, hit.departs, hit.pair_by_total), (at(ChartTable::Hard, 12, 8), false, false));
+        assert!(play([TEN, SIX], TEN, all, Action::Stand).unwrap().departs);
+        // Soft 18 against an ace, and a pair that is split.
+        assert_eq!(play([ACE, SEVEN], ACE, all, Action::Hit).unwrap().cell, at(ChartTable::Soft, 6, 9));
+        let eights = play([EIGHT, EIGHT], SIX, all | AllowedActions::SPLIT, Action::Split).unwrap();
+        assert_eq!((eights.cell, eights.departs), (at(ChartTable::Pairs, 7, 4), false));
+        // Fives are played as a ten, and eights as a sixteen when they cannot split.
+        let fives = play([FIVE, FIVE], SIX, all | AllowedActions::SPLIT, Action::Double).unwrap();
+        assert_eq!((fives.cell, fives.pair_by_total), (at(ChartTable::Hard, 6, 4), true));
+        assert_eq!(play([EIGHT, EIGHT], SIX, all, Action::Stand).unwrap().cell, at(ChartTable::Hard, 12, 4));
+        // A log from before events said what was allowed.
+        assert_eq!(play([TEN, SIX], TEN, 0, Action::Hit), None);
+    }
+
+    #[test]
+    fn insurance_result_is_shown_from_the_peek_on() {
+        // [FR-VIZ-011] And what each seat shows adds up to its round net.
+        let mut live = live_table(MIXED).unwrap();
+        let mut view = TableView::new(live.strats.len(), live.table.rules());
+        let (mut won, mut lost) = (0, 0);
+        while live.round < 2000 {
+            let e = live.next_event().event;
+            view.apply(&e).unwrap();
+            if let GameEvent::Peek { blackjack } = e {
+                for seat in &view.seats {
+                    let expected = (seat.insured == Some(true)).then_some(if blackjack { 1.0 } else { -0.5 });
+                    assert_eq!(seat.insurance_net, expected);
+                    won += (expected == Some(1.0)) as u32;
+                    lost += (expected == Some(-0.5)) as u32;
+                }
+            }
+            if matches!(e, GameEvent::RoundEnd) {
+                for (seat, result) in view.seats.iter().zip(&live.last_result().unwrap().seats) {
+                    let hands: f64 = seat.hands.iter().map(|h| h.net.unwrap()).sum();
+                    let shown = hands + seat.insurance_net.unwrap_or(0.0);
+                    assert_eq!(seat.total_net, Some(shown));
+                    assert!((shown - result.total_net).abs() < 1e-12);
+                    assert_eq!(seat.insurance_net.is_some(), result.insured);
+                }
+            }
+        }
+        assert!(won > 10 && lost > 10, "{won} won, {lost} lost");
+    }
+
+    #[test]
+    fn dealer_soft_total_is_marked() {
+        // [FR-VIZ-004]
+        use bj_core::card::{ACE, SIX, TEN};
+        let mut view = TableView::new(1, &Rules::default());
+        let deal = |to, rank| GameEvent::Deal { to, card: Card::new(rank) };
+        view.apply(&deal(DealTarget::DealerUp, ACE)).unwrap();
+        view.apply(&deal(DealTarget::DealerHole, SIX)).unwrap();
+        view.apply(&GameEvent::HoleCardRevealed { card: Card::new(SIX) }).unwrap();
+        assert_eq!((view.dealer_total, view.dealer_soft), (17, true));
+        view.apply(&GameEvent::DealerDraw { card: Card::new(TEN) }).unwrap();
+        assert_eq!((view.dealer_total, view.dealer_soft), (17, false));
+        view.apply(&GameEvent::RoundEnd).unwrap();
+        view.apply(&deal(DealTarget::Seat(0), ACE)).unwrap();
+        assert!(!view.dealer_soft);
     }
 
     #[test]

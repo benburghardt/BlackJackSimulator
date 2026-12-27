@@ -27,6 +27,6 @@ pub use reference::ReferenceCharts;
 pub use excel_aggregator::ExcelAccumulator;
 pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
 pub use env::{AgentEnv, AgentObs, EnvStep};
-pub use live::{LiveEvent, LiveTable, TableView};
-pub use replay::{Frame, Player, RunReplay};
+pub use live::{ChartPlay, LiveEvent, LiveTable, TableView};
+pub use replay::{Frame, Player, RunReplay, SeatChart, SeatInfo};
 pub use event_log::write_event_log;

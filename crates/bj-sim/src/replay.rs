@@ -2,17 +2,22 @@
 //! directions. Shared by `bjsim replay`, the event-log writer and the Phase 2
 //! visualizer, so all three show the same rounds.
 
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
 
+use bj_core::rules::HoleCardRule;
 use bj_core::{GameEvent, RoundResult, Rules};
+use bj_strategy::CompiledChart;
 
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::event_log::RecordedLog;
 use crate::live::{parse_single_table, LiveEvent, LiveTable, TableView};
 use crate::manifest::Manifest;
+use crate::resolve::{chart_file, locate_charts};
 
 /// Every round of a run, regenerated from its config in chunk order.
 /// [FR-IO-005] [FR-VIZ-007]
@@ -32,17 +37,12 @@ impl RunReplay {
 
     /// The rounds of the run that wrote this `manifest.json`.
     pub fn from_manifest(text: &str) -> Result<Self, SimError> {
-        let manifest = Manifest::from_json(text).map_err(|e| {
-            SimError::Config(format!(
-                "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
-            ))
-        })?;
-        Self::new(manifest.config()?)
+        Self::new(manifest_config(text)?)
     }
 
-    /// Chunk 0 of an experiment file, dealt without end. [FR-VIZ-001]
-    pub fn live(text: &str) -> Result<Self, SimError> {
-        Self::build(Arc::new(parse_single_table(text)?), true, 0)
+    /// Chunk 0 of an experiment, dealt without end. [FR-VIZ-001]
+    pub fn live(config: ExperimentConfig) -> Result<Self, SimError> {
+        Self::build(Arc::new(config), true, 0)
     }
 
     /// The same run from the start of `chunk`.
@@ -64,6 +64,11 @@ impl RunReplay {
 
     pub fn config(&self) -> &ExperimentConfig {
         &self.config
+    }
+
+    /// The chart each seat plays from, if it has one. [FR-VIZ-008]
+    pub fn charts(&self) -> Vec<Option<CompiledChart>> {
+        self.table.charts()
     }
 
     /// The next event, or `None` after the run's last round.
@@ -89,6 +94,15 @@ impl RunReplay {
     fn at_end(&self) -> bool {
         self.chunk_done() && self.table.chunk() + 1 >= self.config.num_chunks()
     }
+}
+
+fn manifest_config(text: &str) -> Result<ExperimentConfig, SimError> {
+    let manifest = Manifest::from_json(text).map_err(|e| {
+        SimError::Config(format!(
+            "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
+        ))
+    })?;
+    manifest.config()
 }
 
 /// Where a [`Player`]'s events come from.
@@ -147,16 +161,20 @@ impl Source {
         }
     }
 
-    fn seats(&self) -> Vec<String> {
+    /// The chart each seat plays from; `None` for a log that does not say.
+    fn charts(&self) -> Option<Vec<Option<CompiledChart>>> {
         match self {
-            Source::Run(run) => run.config.seats.iter().map(|s| s.strategy.clone()).collect(),
-            Source::Log { log, .. } => log.seats.clone(),
+            Source::Run(run) => Some(run.charts()),
+            Source::Log { log, .. } => log.charts.clone(),
         }
     }
 }
 
 /// Rounds between checkpoints: the most that stepping back has to replay.
 const CHECKPOINT_ROUNDS: u64 = 100;
+
+/// Events kept for [`Player::log`].
+const LOG_EVENTS: usize = 200;
 
 /// The state between two rounds of the current chunk.
 #[derive(Clone)]
@@ -167,14 +185,27 @@ struct Checkpoint {
     played: u64,
     source: Source,
     view: TableView,
+    /// The events before it, as in `Player::log`.
+    log: VecDeque<LiveEvent>,
 }
 
-impl Checkpoint {
-    /// The start of the chunk `source` is at the start of.
-    fn chunk_start(source: Source) -> Self {
-        let view = TableView::new(source.seats().len(), source.rules());
-        Checkpoint { round: 0, played: 0, source, view }
-    }
+/// What a seat plays from. [FR-VIZ-008]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum SeatChart {
+    Chart(Box<CompiledChart>),
+    NoChart,
+    /// An event log from before logs held charts.
+    NotRecorded,
+}
+
+/// What does not change about a seat while a file is played.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeatInfo {
+    /// The strategy as the file names it.
+    pub strategy: String,
+    pub chart: SeatChart,
+    /// Where the chart was read from, if it came from a file. [FR-VIZ-012]
+    pub chart_file: Option<String>,
 }
 
 /// What a viewer needs to draw the current position.
@@ -201,36 +232,101 @@ pub struct Player {
     played: u64,
     /// Checkpoints of the current chunk, oldest first; the first is its start.
     checkpoints: Vec<Checkpoint>,
+    /// The last events applied, oldest first.
+    log: VecDeque<LiveEvent>,
+    seats: Vec<SeatInfo>,
+    /// The view of an empty table.
+    empty_view: TableView,
 }
 
 impl Player {
     /// Open a file by what its extension says it is: an experiment (`.toml`),
     /// a run's manifest (`.json`) or an event log (`.jsonl`).
+    /// Relative chart paths start at the current directory, as for `bjsim run`.
     pub fn open(file_name: &str, text: &str) -> Result<Self, SimError> {
+        Self::open_with_charts_in(file_name, text, &[PathBuf::from(".")])
+    }
+
+    /// The same, with relative chart paths looked up in `folders`, in order.
+    /// [FR-VIZ-012]
+    pub fn open_with_charts_in(file_name: &str, text: &str, folders: &[PathBuf]) -> Result<Self, SimError> {
         let extension = file_name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        let strategy_names =
+            |c: &ExperimentConfig| c.seats.iter().map(|s| s.strategy.clone()).collect::<Vec<_>>();
+        let names;
         let source = match extension.as_deref() {
-            Some("toml") => Source::Run(Box::new(RunReplay::live(text)?)),
-            Some("json") => Source::Run(Box::new(RunReplay::from_manifest(text)?)),
-            Some("jsonl") => Source::Log { log: Arc::new(RecordedLog::parse(text)?), next: 0 },
+            Some("toml") => {
+                let mut config = parse_single_table(text)?;
+                names = strategy_names(&config);
+                locate_charts(&mut config.seats, folders)?;
+                Source::Run(Box::new(RunReplay::live(config)?))
+            }
+            Some("json") => {
+                let mut config = manifest_config(text)?;
+                names = strategy_names(&config);
+                locate_charts(&mut config.seats, folders)?;
+                Source::Run(Box::new(RunReplay::new(config)?))
+            }
+            Some("jsonl") => {
+                let log = RecordedLog::parse(text)?;
+                names = log.seats.clone();
+                Source::Log { log: Arc::new(log), next: 0 }
+            }
             _ => {
                 return Err(SimError::Config(
                     "expected an experiment (.toml), a run's manifest.json or an event log (.jsonl)".into(),
                 ))
             }
         };
-        let start = Checkpoint::chunk_start(source);
-        Ok(Player {
-            source: start.source.clone(),
-            view: start.view.clone(),
+
+        let charts = source.charts();
+        let mut files = match &source {
+            Source::Run(run) => run.config.seats.iter().map(chart_file).collect::<Result<Vec<_>, _>>()?,
+            Source::Log { .. } => vec![None; names.len()],
+        };
+        let shared = match &charts {
+            Some(charts) => charts.iter().map(|c| c.clone().map(Arc::new)).collect(),
+            None => vec![None; names.len()],
+        };
+        let empty_view = TableView::new(names.len(), source.rules()).with_charts(shared);
+        let seats = names.into_iter().enumerate().map(|(i, strategy)| SeatInfo {
+            strategy,
+            chart: match &charts {
+                None => SeatChart::NotRecorded,
+                Some(charts) => {
+                    charts[i].clone().map_or(SeatChart::NoChart, |c| SeatChart::Chart(Box::new(c)))
+                },
+            },
+            chart_file: files[i].take(),
+        });
+        let mut player = Player {
+            source: source.clone(),
+            view: empty_view.clone(),
             chunk: 0,
             played: 0,
-            checkpoints: vec![start],
-        })
+            checkpoints: Vec::new(),
+            log: VecDeque::new(),
+            seats: seats.collect(),
+            empty_view,
+        };
+        player.enter_chunk(source, 0, VecDeque::new());
+        Ok(player)
     }
 
-    /// Each seat's strategy name.
-    pub fn seats(&self) -> Vec<String> {
-        self.source.seats()
+    pub fn seats(&self) -> &[SeatInfo] {
+        &self.seats
+    }
+
+    /// Whether the hole card is dealt face down, so that a log of events must
+    /// not name it before it is revealed.
+    pub fn hole_card_face_down(&self) -> bool {
+        self.source.rules().hole_card == HoleCardRule::UsPeek
+    }
+
+    /// The last events before this position, oldest first: up to 200, and after
+    /// a jump to another chunk none from before that chunk. [FR-VIZ-013]
+    pub fn log(&self) -> Vec<LiveEvent> {
+        self.log.iter().cloned().collect()
     }
 
     pub fn frame(&self) -> Frame {
@@ -267,7 +363,7 @@ impl Player {
         // The chunk's first event: the one before it ended the previous chunk.
         let chunk = self.chunk - 1;
         let last = self.source.rounds_in_chunk(chunk) - 1;
-        self.enter_chunk(self.source.at_chunk(chunk)?, chunk);
+        self.enter_chunk(self.source.at_chunk(chunk)?, chunk, VecDeque::new());
         while let Some(e) = self.advance()? {
             if e.round == last && matches!(e.event, GameEvent::RoundEnd) {
                 break;
@@ -293,7 +389,7 @@ impl Player {
         if chunk == self.chunk {
             self.restore(|c| c.round <= round);
         } else {
-            self.enter_chunk(self.source.at_chunk(chunk)?, chunk);
+            self.enter_chunk(self.source.at_chunk(chunk)?, chunk, VecDeque::new());
         }
         let mut events = Vec::new();
         while self.view.round_over || self.view.round != round {
@@ -312,11 +408,16 @@ impl Player {
         if e.chunk != self.chunk {
             // Each chunk is a fresh table, so its view starts empty.
             let after_event = self.source.clone();
-            self.enter_chunk(self.source.at_chunk(e.chunk)?, e.chunk);
+            let log = std::mem::take(&mut self.log);
+            self.enter_chunk(self.source.at_chunk(e.chunk)?, e.chunk, log);
             self.source = after_event;
         }
         self.view.apply(&e.event)?;
         self.played += 1;
+        if self.log.len() == LOG_EVENTS {
+            self.log.pop_front();
+        }
+        self.log.push_back(e.clone());
         if matches!(e.event, GameEvent::RoundEnd)
             && (e.round + 1) % CHECKPOINT_ROUNDS == 0
             && self.checkpoints.last().is_some_and(|c| c.played < self.played)
@@ -326,15 +427,17 @@ impl Player {
                 played: self.played,
                 source: self.source.clone(),
                 view: self.view.clone(),
+                log: self.log.clone(),
             });
         }
         Ok(Some(e))
     }
 
-    /// Move to the start of `chunk`, where `source` already is.
-    fn enter_chunk(&mut self, source: Source, chunk: u64) {
+    /// Move to the start of `chunk`, where `source` already is. `log` holds the
+    /// events before it, if they were played.
+    fn enter_chunk(&mut self, source: Source, chunk: u64, log: VecDeque<LiveEvent>) {
         self.chunk = chunk;
-        self.checkpoints = vec![Checkpoint::chunk_start(source)];
+        self.checkpoints = vec![Checkpoint { round: 0, played: 0, source, view: self.empty_view.clone(), log }];
         self.restore(|_| true);
     }
 
@@ -345,6 +448,7 @@ impl Player {
         self.source = c.source;
         self.view = c.view;
         self.played = c.played;
+        self.log = c.log;
     }
 }
 
@@ -538,6 +642,143 @@ mod tests {
         p.step(1).unwrap();
         p.back().unwrap();
         assert_eq!(drawn(&p), before);
+    }
+
+    /// `drawn`, and the log beside it.
+    fn drawn_with_log(p: &Player) -> String {
+        format!("{} {:?}", drawn(p), p.log())
+    }
+
+    #[test]
+    fn log_survives_moving_back_and_jumping() {
+        // [FR-VIZ-013] It is a function of the position: the last 200 events.
+        for (name, text) in [("events.jsonl", log_text(300)), ("manifest.json", manifest_text())] {
+            let mut stepper = Player::open(name, &text).unwrap();
+            let mut all = Vec::new();
+            let mut at = Vec::new(); // what is shown after each number of events
+            while (stepper.chunk, stepper.view.round) != (1, 5) {
+                at.push(drawn_with_log(&stepper));
+                all.extend(stepper.step(1).unwrap().iter().map(|e| format!("{e:?}")));
+                let log: Vec<_> = stepper.log().iter().map(|e| format!("{e:?}")).collect();
+                assert_eq!(log, all[all.len().saturating_sub(200)..]);
+            }
+
+            // Back over the chunk boundary, where the log starts afresh in chunk 0.
+            for expected in at.iter().rev().take(300) {
+                stepper.back().unwrap();
+                assert_eq!(&drawn_with_log(&stepper), expected);
+            }
+
+            // Back just after a jump: before, at and after a checkpoint.
+            for round in [0, 1, 99, 100, 101, 230] {
+                let mut p = Player::open(name, &text).unwrap();
+                p.goto(0, round).unwrap();
+                let n = at.iter().position(|a| *a == drawn_with_log(&p)).expect("a position stepping reaches");
+                for expected in at[..n].iter().rev().take(5) {
+                    p.back().unwrap();
+                    assert_eq!(&drawn_with_log(&p), expected);
+                }
+            }
+
+            // Into another chunk, whose own events are all there is.
+            let mut p = Player::open(name, &text).unwrap();
+            let events = p.goto(1, 0).unwrap().len();
+            assert_eq!(p.log().len(), events);
+            p.back().unwrap();
+            assert_eq!(p.log().len(), events - 1);
+        }
+    }
+
+    #[test]
+    fn a_log_shows_the_same_charts_as_its_run() {
+        // [FR-VIZ-008]
+        let mut log = Player::open("events.jsonl", &log_text(100)).unwrap();
+        let mut run = Player::open("manifest.json", &manifest_text()).unwrap();
+        let charts = |p: &Player| p.seats().iter().map(|s| s.chart.clone()).collect::<Vec<_>>();
+        assert_eq!(charts(&log), charts(&run));
+        assert_eq!(charts(&log), [SeatChart::NoChart, SeatChart::Chart(Box::new(bj_strategy::book_card()))]);
+        let frame = |p: &mut Player| {
+            p.goto(0, 80).unwrap();
+            p.step(40).unwrap();
+            drawn(p)
+        };
+        let shown = frame(&mut log);
+        assert_eq!(shown, frame(&mut run));
+        assert!(shown.contains("\"cell\":{\"table\":"), "{shown}");
+
+        // A log from before charts and legal plays were recorded still plays.
+        let old: String = log_text(100)
+            .lines()
+            .map(|line| {
+                let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+                v.as_object_mut().unwrap().remove("charts");
+                if let Some(d) = v.pointer_mut("/event/PlayerDecision") {
+                    d.as_object_mut().unwrap().remove("allowed").unwrap();
+                }
+                format!("{v}\n")
+            })
+            .collect();
+        let mut old = Player::open("events.jsonl", &old).unwrap();
+        assert_eq!(charts(&old), [SeatChart::NotRecorded, SeatChart::NotRecorded]);
+        assert!(frame(&mut old).contains("\"chart_plays\":[null"));
+    }
+
+    /// A new folder with a chart that always stands.
+    fn chart_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bjsim-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("strategies/deep")).unwrap();
+        let rows: String = (4..=21).map(|t| format!("{t} = [{}]\n", ["'S'"; 10].join(","))).collect();
+        std::fs::write(dir.join("strategies/stand.toml"), format!("[meta]\nid = 'stand'\n[hard]\n{rows}")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn relative_chart_paths_are_found_in_the_given_folders() {
+        // [FR-VIZ-012] In an experiment and in a manifest, wrapped or not, the
+        // chart is the one a run in that folder plays.
+        let dir = chart_folder("charts");
+        let seats = |path: &str| {
+            format!(
+                "[[seats]]\nstrategy = '{path}'\n[[seats]]\nstrategy = 'noisy'\nbase = 'explore'\n\
+                 error_rate = 0.1\nbase_params = {{ base = '{path}', scope = 'all' }}\n"
+            )
+        };
+        let head = "[experiment]\nname = 'charts'\nrounds = 40\nseed = 2\n";
+        let relative = format!("{head}{}", seats("strategies/stand.toml"));
+        let absolute = format!("{head}{}", seats(&dir.join("strategies/stand.toml").display().to_string()));
+
+        let config = ExperimentConfig::from_toml(&absolute).unwrap();
+        let result = crate::run_experiment(&config, None).unwrap();
+        let now = chrono::Utc::now();
+        let manifest = Manifest::build(&config, &result, now, now, 1, relative.clone()).to_json();
+
+        // Folders are tried in order, so one that lacks the file is passed over.
+        let folders: Vec<_> = dir.join("strategies/deep").ancestors().map(PathBuf::from).collect();
+        for (name, text) in [("a.toml", &relative), ("manifest.json", &manifest)] {
+            let mut p = Player::open_with_charts_in(name, text, &folders).unwrap();
+            let file = p.seats()[0].chart_file.clone().unwrap();
+            assert_eq!(PathBuf::from(&file), dir.join("strategies").join("stand.toml"));
+            assert_eq!(p.seats()[1].chart_file, Some(file));
+            assert_eq!(p.seats()[0].strategy, "strategies/stand.toml");
+            assert_eq!(p.seats()[1].strategy, "noisy");
+            assert!(matches!(&p.seats()[1].chart, SeatChart::Chart(c) if c.id == "stand"));
+
+            let mut run = Player::open("a.toml", &absolute).unwrap();
+            for _ in 0..500 {
+                p.step(1).unwrap();
+                run.step(1).unwrap();
+                if p.frame().at_end {
+                    break;
+                }
+                assert_eq!(drawn(&p), drawn(&run));
+            }
+
+            let missing = [dir.join("strategies")];
+            let err = Player::open_with_charts_in(name, text, &missing).err().unwrap();
+            assert!(matches!(&err, SimError::ChartNotFound { chart, .. } if chart == "strategies/stand.toml"));
+            assert!(err.to_string().contains(&missing[0].display().to_string()), "{err}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

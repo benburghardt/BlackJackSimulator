@@ -6,6 +6,7 @@ use std::io::Write;
 use serde::{Deserialize, Serialize};
 
 use bj_core::{GameEvent, Rules};
+use bj_strategy::CompiledChart;
 
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
@@ -24,6 +25,10 @@ struct Header {
     /// Each seat's strategy name.
     seats: Vec<String>,
     rules: Rules,
+    /// The chart each seat plays from, or null. Missing in older logs.
+    /// [FR-VIZ-008]
+    #[serde(default)]
+    charts: Option<Vec<Option<CompiledChart>>>,
 }
 
 /// Write the first `rounds` rounds of a run of `config`, or all of them if it
@@ -34,16 +39,17 @@ pub fn write_event_log(
     rounds: u64,
     out: &mut impl Write,
 ) -> Result<(), SimError> {
+    let mut replay = RunReplay::new(config.clone())?;
     let header = Header {
         bjsim_events: FORMAT_VERSION,
         name: config.name.clone(),
         config_id: config.config_id,
         seats: config.seats.iter().map(|s| s.strategy.clone()).collect(),
         rules: config.rules.clone(),
+        charts: Some(replay.charts()),
     };
     write_line(out, &header)?;
 
-    let mut replay = RunReplay::new(config.clone())?;
     let mut written = 0;
     while written < rounds {
         let Some(event) = replay.next_event()? else { break };
@@ -64,6 +70,8 @@ fn write_line(out: &mut impl Write, value: &impl Serialize) -> Result<(), SimErr
 pub struct RecordedLog {
     pub seats: Vec<String>,
     pub rules: Rules,
+    /// The chart each seat plays from; `None` in a log that does not say.
+    pub charts: Option<Vec<Option<CompiledChart>>>,
     /// In order: chunks from 0, and rounds from 0 within each chunk.
     pub events: Vec<LiveEvent>,
 }
@@ -85,6 +93,9 @@ impl RecordedLog {
         }
         let header: Header = serde_json::from_value(raw).map_err(|e| bad(1, e.to_string()))?;
         header.rules.validate()?;
+        if header.charts.as_ref().is_some_and(|c| c.len() != header.seats.len()) {
+            return Err(bad(1, "there must be one entry in charts for each seat".into()));
+        }
 
         let new_view = || TableView::new(header.seats.len(), &header.rules);
         let mut view = new_view();
@@ -111,7 +122,7 @@ impl RecordedLog {
         if !matches!(events.last(), Some(e) if matches!(e.event, GameEvent::RoundEnd)) {
             return Err(SimError::Config("the event log stops before the end of a round".into()));
         }
-        Ok(RecordedLog { seats: header.seats, rules: header.rules, events })
+        Ok(RecordedLog { seats: header.seats, rules: header.rules, charts: header.charts, events })
     }
 }
 
@@ -180,6 +191,9 @@ mod tests {
         let skipped: Vec<&str> = good.lines().filter(|l| !l.contains("\"round\":0")).collect();
         assert!(err(&skipped.join("\n")).contains("out of order"));
         assert!(with_event(r#"{"Deal":{"to":{"Seat":5},"card":1}}"#).contains("seat"));
+        let one_chart = good.replacen("\"charts\":[null,", "\"charts\":[", 1);
+        assert_ne!(one_chart, good);
+        assert!(err(&one_chart).contains("charts"));
         assert!(with_event(r#"{"DealerDraw":{"card":40}}"#).contains("card"));
         assert!(with_event(r#"{"Split":{"seat":0}}"#).contains("split"));
     }
