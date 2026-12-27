@@ -10,6 +10,8 @@ pub mod show;
 pub mod ev;
 pub mod computed;
 pub mod basic_computed;
+pub mod counter_ev;
+pub mod perfect_counter;
 pub mod oracle_hole;
 pub mod oracle_shoe;
 
@@ -22,5 +24,6 @@ pub use random::RandomStrategy;
 pub use noisy::NoisyStrategy;
 pub use explore::ExploreStrategy;
 pub use basic_computed::BasicComputedStrategy;
+pub use perfect_counter::PerfectCounterStrategy;
 pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
 pub use oracle_shoe::OracleShoeStrategy;

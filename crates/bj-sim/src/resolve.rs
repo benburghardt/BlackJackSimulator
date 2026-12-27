@@ -3,7 +3,8 @@ use std::path::Path;
 use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
+    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy,
+    PerfectCounterStrategy, RandomStrategy,
     Strategy,
 };
 
@@ -122,6 +123,8 @@ pub fn resolve_strategy(
             Ok(Box::new(OracleHoleStrategy::new(rules, mode)))
         }
         "oracle_shoe" => Ok(Box::new(OracleShoeStrategy::new())),
+        // [FR-STRAT-026]
+        "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::new(rules))),
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {

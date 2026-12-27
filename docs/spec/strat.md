@@ -44,7 +44,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
-| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
+| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -386,7 +386,7 @@ with prototype results
 
 ### FR-STRAT-026 — Perfect counter plays by the exact composition of the unseen cards
 
-**Status:** draft
+**Status:** active
 
 **Owner's intent:** the theoretical best a card counter can do. It knows the
 exact composition of every card it has not seen, but no future card and not
@@ -399,7 +399,8 @@ card together (`FR-ENGINE-002`).
 **Constraints:**
 - Each card drawn while evaluating is removed from the composition. After a
   peek, both the player's draws and the dealer's hand are conditioned on the
-  dealer not having blackjack. Early surrender is weighed before the peek.
+  dealer not having blackjack. Early surrender is weighed before the peek,
+  where declining it keeps the right to a worthwhile insurance bet.
 - It takes insurance exactly when the chance of a ten is above 1/3, and even
   money when (1 − p) × blackjack payout is below 1, where p is the chance of a
   dealer blackjack.
@@ -409,8 +410,17 @@ card together (`FR-ENGINE-002`).
   re-evaluated at every decision.
 - It has its own EV calculation. The `basic_computed` one keeps the
   composition fixed (D-003, D-004) and stays as it is.
-- It needs to know how many hands its seat currently holds, which the decision
-  view does not carry today.
+- The fixed play after a split is the better of splitting again whenever
+  possible and never doing so.
+- ENHC is supported. A dealer blackjack counts as losing every bet, or one bet
+  for the seat under `original_bet_only`.
+- The decision view tells it how many hands its seat holds, which limits
+  further splits.
+- The EV of every legal action is available to other code, for training labels
+  (`FR-IO-020`).
+- When the unseen cards run out while evaluating, the hand stands as it is. The
+  engine would reshuffle the discards (`FR-ENGINE-009`), so values near the end
+  of a very deep shoe are approximate.
 
 **Acceptance:**
 - Non-pair EVs match the published
@@ -421,11 +431,21 @@ card together (`FR-ENGINE-002`).
 - Swapping the hidden hole card with an undealt card never changes a decision.
 - Insurance follows the rule above on either side of 1/3.
 
-**Notes:** A design prototype, not repo code, played about 970 rounds per
-second per core under S17. It gained 0.0022 units per round over
-`basic_computed` from play and 0.00024 from insurance. At flat bets that is
-too small to see in ordinary run lengths (SPEC §1.3), so compare the two
-strategies' EVs decision by decision as well as their realized results.
+**Notes:** The gain over `basic_computed`, in expectation per round, with six
+decks, late surrender, double after split, 75% penetration and one seat (about
+345,000 rounds each, standard errors in brackets):
+
+| | From play | From insurance |
+|---|---|---|
+| S17 | 0.00224 (0.00003) | 0.00024 (0.00001) |
+| H17 | 0.00213 (0.00003) | 0.00024 (0.00001) |
+
+At flat bets that is too small to see in ordinary run lengths (SPEC §1.3), so
+the ignored release tests compare the two strategies' EVs decision by decision.
+They also measure speed: roughly 2,000–3,000 rounds per second on one thread.
+
+The published split columns come from another approximation. Where splitting is
+the right play they agree within 0.001.
 
 **Decision:** [ADR-0009](../decisions/0009-oracle-shoe-objective-and-counter-split-ev.md)
 
