@@ -12,7 +12,7 @@ pub mod table;
 
 // Re-exports for convenience.
 pub use card::Card;
-pub use hand::Hand;
+pub use hand::{Hand, HandCards};
 pub use shoe::Shoe;
 pub use rules::Rules;
 pub use action::{Action, AllowedActions, Decision};
