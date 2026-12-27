@@ -107,7 +107,8 @@ before it.
   the rest. If a default has changed since the run, replay can give other
   rounds than it recorded. M12 changed several, such as even money
   (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
-  applies to runs from before it.
+  applies to runs from before it. M14 changed how chunks are seeded, so no
+  earlier run replays the rounds it recorded.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.
@@ -340,9 +341,8 @@ outside it for each of three goals:
 - `fold` splits the data the same way every time: fold 0 is for validation and
   1–9 for training. Rounds of one shoe, or of one session with a bankroll, share
   a fold.
-- Runs to be combined need master seeds further apart than their number of
-  chunks: chunk *k* of seed *s* deals the same cards as chunk 0 of seed *s + k*
-  (`FR-RUN-003`).
+- Runs with different master seeds share no rounds (`FR-RUN-003`), so they can be
+  combined, or one can validate another.
 
 **Acceptance:** First proof: a strategy learned from outcomes alone matches
 `basic_computed` on at least 95% of decisions, and every miss is a near-tie.

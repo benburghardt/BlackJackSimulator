@@ -259,6 +259,43 @@ pub(crate) const DECISIONS: &[Column<DecisionRow>] = columns! { DecisionRow;
     "out_seat_net" Outcome F32 = |r| r.out_seat_net;
 };
 
+/// A feature's value, for callers that want it outside a table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FeatureValue<'a> {
+    /// `None` where the table has a null.
+    Number(Option<f64>),
+    Text(&'a str),
+    List(Vec<u16>),
+}
+
+/// The name and value of every feature column of the decisions table.
+/// [FR-RUN-017] [FR-IO-020]
+pub fn decision_features(row: &DecisionRow) -> Vec<(&'static str, FeatureValue<'_>)> {
+    use FeatureValue::*;
+    let features = DECISIONS.iter().filter(|c| c.role == Role::Feature);
+    features
+        .map(|c| {
+            let value = match c.value {
+                Value::RunId => unreachable!("a key"),
+                Value::Str(get) => Text(get(row)),
+                Value::U8(get) => Number(Some(get(row).into())),
+                Value::U16(get) => Number(Some(get(row).into())),
+                Value::U32(get) => Number(Some(get(row).into())),
+                Value::I16(get) => Number(Some(get(row).into())),
+                Value::F32(get) => Number(Some(get(row).into())),
+                Value::Bool(get) => Number(Some(get(row).into())),
+                Value::OptU8(get) => Number(get(row).map(f64::from)),
+                Value::OptU32(get) => Number(get(row).map(f64::from)),
+                Value::OptF32(get) => Number(get(row).map(f64::from)),
+                Value::OptF64(get) => Number(get(row)),
+                Value::Cards(get) => List(get(row).iter().map(|&v| v.into()).collect()),
+                Value::Ranks(get) => List(get(row).to_vec()),
+            };
+            (c.name, value)
+        })
+        .collect()
+}
+
 pub(crate) fn schema_of<R>(columns: &[Column<R>]) -> Schema {
     Schema::new(columns.iter().map(Column::field).collect::<Vec<_>>())
 }

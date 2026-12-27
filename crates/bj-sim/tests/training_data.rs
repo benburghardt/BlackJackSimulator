@@ -490,6 +490,25 @@ fn tables_with_a_seat_that_sees_hidden_cards_are_marked() {
     assert!(won(true) > won(false) + 0.5);
 }
 
+/// Runs with nearby seeds can be combined, and one can validate another: no round
+/// of one is in the other. [FR-RUN-003] [FR-IO-020]
+#[test]
+fn nearby_seeds_deal_different_rounds() {
+    let mut seen = HashSet::new();
+    for seed in 1..=5 {
+        let mut c = config(2_000, "", "", &["strategy = \"random\""]);
+        c.seed = seed;
+        for chunk in 0..10 {
+            let strategies = resolve_seats(&c).unwrap();
+            let mut rows = collector(&c);
+            let betting = Betting::from_config(&c).unwrap();
+            run_chunk(&c.rules, &strategies, &betting, seed, chunk, 40, Some(&mut rows), 1, None, None);
+            let dealt: Vec<_> = rows.hand_rows.iter().take(20).map(|h| (h.p_card1, h.p_card2, h.dealer_up)).collect();
+            assert!(seen.insert(dealt), "seed {seed} repeats chunk {chunk}");
+        }
+    }
+}
+
 /// Declined offers appear whether or not the dealer turned out to have blackjack,
 /// so surrendering and declining are compared over the same rounds.
 #[test]

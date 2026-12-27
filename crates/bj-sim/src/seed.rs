@@ -1,3 +1,8 @@
+use rand::SeedableRng;
+use rand_xoshiro::Xoshiro256PlusPlus;
+
+use bj_strategy::SeatRng;
+
 /// SplitMix64 finalizer — deterministic hash for seed derivation. [FR-RUN-003]
 #[inline]
 pub fn splitmix64(mut z: u64) -> u64 {
@@ -7,10 +12,19 @@ pub fn splitmix64(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Derive a per-chunk seed from the master seed and chunk index. [FR-RUN-003]
+/// Derive a per-chunk seed from the master seed and chunk index. The master seed
+/// is hashed before the index is added, so that runs with nearby seeds share no
+/// chunks. [FR-RUN-003]
 #[inline]
 pub fn derive_chunk_seed(master_seed: u64, chunk_idx: u64) -> u64 {
-    splitmix64(master_seed.wrapping_add(chunk_idx))
+    splitmix64(splitmix64(master_seed).wrapping_add(chunk_idx))
+}
+
+/// The random streams of a chunk: one for the shoe, and one per seat for its
+/// strategy's own choices. [FR-RUN-003]
+pub fn chunk_rngs(chunk_seed: u64, num_seats: usize) -> (Xoshiro256PlusPlus, Vec<SeatRng>) {
+    let seat = |i: usize| SeatRng::seed_from_u64(splitmix64(chunk_seed.wrapping_add(i as u64 + 1)));
+    (Xoshiro256PlusPlus::seed_from_u64(chunk_seed), (0..num_seats).map(seat).collect())
 }
 
 /// Derive the master seed for one sweep point. [FR-RUN-010]
@@ -40,6 +54,7 @@ pub fn fold(chunk_seed: u64, unit: u32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::RngCore;
 
     #[test]
     fn point_seed_zero_is_master() {
@@ -87,10 +102,23 @@ mod tests {
         assert_ne!(s0, s2);
     }
 
+    /// Seeds people pick are small and close together, and the points of a sweep
+    /// add their own. None may repeat a chunk or a seat's stream. [FR-RUN-003]
     #[test]
-    fn derive_chunk_seed_different_masters() {
-        let a = derive_chunk_seed(1, 0);
-        let b = derive_chunk_seed(2, 0);
-        assert_ne!(a, b);
+    fn nearby_runs_share_no_stream() {
+        let mut seen = std::collections::HashSet::new();
+        let mut streams = 0;
+        for master in (0..60).chain([u64::MAX - 1, u64::MAX, 1 << 32, 20261230]) {
+            for config_id in 0..4 {
+                for chunk in 0..200 {
+                    let seed = derive_chunk_seed(derive_point_seed(master, config_id), chunk);
+                    let (mut shoe, seats) = chunk_rngs(seed, 7);
+                    streams += 8;
+                    seen.insert(shoe.next_u64());
+                    seen.extend(seats.into_iter().map(|mut rng| rng.next_u64()));
+                }
+            }
+        }
+        assert_eq!(seen.len(), streams);
     }
 }

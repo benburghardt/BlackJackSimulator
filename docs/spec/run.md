@@ -63,11 +63,17 @@ the strategy takes.
 
 **Status:** active
 
-`derive_chunk_seed(master_seed, chunk_idx)` uses SplitMix64 finalizer.
-Each chunk creates its own `Xoshiro256PlusPlus` from the derived seed for
-shuffling, plus per-seat RNGs seeded from `splitmix64(chunk_seed + seat_idx + 1)`.
+Each chunk's seed is hashed from the master seed and the chunk index. From it
+come a random stream for the shoe and one per seat for its strategy.
 
-**Acceptance:** Known test vectors match; same seed → same output.
+**Constraints:**
+- Runs with different master seeds, however close, share no chunks, so their
+  results can be combined.
+
+**Acceptance:** Known test vectors match; same seed → same output; many runs
+with adjacent seeds have no stream in common.
+
+**Decision:** [ADR-0014](../decisions/0014-chunk-seeds-hash-the-master-seed.md)
 
 ### FR-RUN-004 — Single-chunk driver loop producing ChunkResult
 
@@ -156,7 +162,7 @@ point's `config_id` is its position in that order.
 
 A point's streams derive from the master seed and its `config_id`. Point 0
 uses the master seed unchanged, so a run without a sweep, which is always
-point 0, gives the same results it did before sweeps existed.
+point 0, equals point 0 of a sweep.
 
 **Acceptance:**
 - A plain run equals point 0 of a sweep whose point 0 has the same config.
@@ -200,13 +206,15 @@ experiment; paths exist when rows were written and are `None` otherwise.
 
 `bjsim.Env(rules=, seats=, seed=, betting=, bankroll=)` seats exactly one `"agent"` among
 ordinary strategies. `reset()` deals until the agent has a decision and
-returns its observation (cards, total, soft/pair flags, dealer up-card, legal
+returns its observation (the kind of decision, cards, total, soft/pair flags, dealer up-card, legal
 actions, counts, shoe composition). `step(action)` takes a letter or code and
 returns `(obs, reward, done, info)`; `reward` is the agent's round net, given
 when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`).
 
 **Constraints:**
 - The agent declines insurance and even money; only play decisions are exposed.
+- An early surrender offer is asked before the hand's first play, and marked by
+  its kind. Any play but surrender declines it.
 - Rounds that end before the agent acts are counted in `skipped_rounds` /
   `skipped_net`, not returned as episodes.
 - A strategy that sees the hole card or the shoe, on its own or as the base of
@@ -264,25 +272,40 @@ rule/chart mismatches (SPEC §10) and plays no rounds.
 
 ### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
 
-**Status:** draft
+**Status:** active
 
 A trainer that speaks the Gymnasium API can play one seat, choosing its plays
-and whether to take insurance. Bets are not the agent's to choose.
+and whether to take insurance (`bjsim.gym`). Bets are not the agent's to choose.
 
 **Constraints:**
 - It plays on the same engine and under the same limits as `FR-RUN-013`,
-  except that insurance is the agent's decision. `bjsim.Env` itself keeps
-  declining it.
+  except that insurance and even money are the agent's decisions. `bjsim.Env`
+  itself keeps declining them.
 - Every observation comes with a mask of the legal actions, and an
   illegal action raises an error.
+- Observations are the feature columns of the decisions table and actions are its
+  action codes (SPEC §9.2), so a model trained on recorded decisions can play
+  here. A null is shown as -1.
+- An early surrender offer is a decision of its own kind, with its own two
+  actions.
+- Nothing about the hole card or the cards to come is shown before the round
+  ends.
+- A round is an episode. The reward is its net per initial bet, given at the end.
+  Rounds that end before the agent is asked are reported at the next `reset`.
 - `gymnasium` is an optional extra: `bjsim` installs and runs without it.
 
 **Acceptance:**
 - The environment meets what Gymnasium's environment checker checks, tested
   with legal actions. The stock checker picks actions without looking at a
   mask, so it can hit the illegal-action error.
+- Given the answers a run recorded, it shows the run's rows and pays what they
+  paid.
+- Random legal plays return what the `random` strategy does.
 
-**Depends on:** `FR-RUN-013`
+**Notes:** `random` surrenders early as often as it picks any other play, not half
+the time, so the two differ under those rules.
+
+**Depends on:** `FR-RUN-013`, `FR-IO-020`
 
 ### FR-RUN-018 — An example Python notebook loads and explores a run's output
 

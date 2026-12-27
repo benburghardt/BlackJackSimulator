@@ -114,7 +114,7 @@ fn oracle_shoe_weighs_early_surrender_by_its_seats_insurance() {
             let mut collector = RoundCollector::new(0, refs, config.rules.shoe_size());
             let betting = Betting::from_config(&config).unwrap();
             run_chunk(
-                &config.rules, &strategies, &betting, config.seed, 0, 4_000, Some(&mut collector), 1, None,
+                &config.rules, &strategies, &betting, config.seed, 0, 8_000, Some(&mut collector), 1, None,
                 None,
             );
             let blackjacks: Vec<_> =
@@ -401,7 +401,7 @@ fn strategies_answer_a_resplit_ace_offer_legally() {
         "strategy = \"oracle_hole\"",
         "strategy = \"oracle_hole\"\nmode = \"exact\"",
     ] {
-        let rows = decisions(4_000, "decks = 1\nresplit_aces = true", seat);
+        let rows = decisions(12_000, "decks = 1\nresplit_aces = true", seat);
         let offers: Vec<_> =
             rows.iter().filter(|d| d.is_split_hand && d.allowed_mask == 0b01010).collect();
         assert!(!offers.is_empty(), "{seat}");

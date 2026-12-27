@@ -34,6 +34,59 @@ struct SeatTrail {
     last: Vec<Option<u8>>,
 }
 
+/// The feature columns of a play decision, or with `early_offer` of an early
+/// surrender offer. Whatever shows decisions to a player outside the simulator
+/// uses these too, so that both see the same. [FR-IO-020] [FR-RUN-017]
+pub fn play_features(hand_idx: usize, view: &DecisionView, early_offer: bool, stake: Stake) -> DecisionRow {
+    DecisionRow {
+        hand_idx: hand_idx as u8,
+        decision_kind: if early_offer { DecisionKind::EarlySurrender } else { DecisionKind::Play },
+        p_total: view.best_total,
+        p_soft: view.is_soft,
+        p_pair: view.is_pair,
+        p_num_cards: view.num_cards as u8,
+        p_cards: view.cards.iter().map(|c| c.value()).collect(),
+        is_split_hand: view.is_split_hand,
+        split_depth: view.split_depth,
+        num_hands: view.num_hands,
+        dealer_up: view.dealer_up.value(),
+        allowed_mask: if early_offer { EARLY_SURRENDER_MASK } else { view.allowed.bits() as u16 },
+        initial_bet: stake.bet as f32,
+        bankroll_start: finite(stake, stake.bankroll),
+        extra_bets: finite(stake, view.extra_bets as f32),
+        rc: view.running_count,
+        tc: view.true_count,
+        cards_remaining: view.cards_remaining as u16,
+        remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
+        ..DecisionRow::default()
+    }
+}
+
+/// The feature columns of an insurance or even-money offer. [FR-IO-020] [FR-RUN-017]
+pub fn insurance_features(view: &InsuranceView, is_even_money: bool, stake: Stake) -> DecisionRow {
+    let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
+    DecisionRow {
+        hand_idx: 0,
+        decision_kind: if is_even_money { DecisionKind::EvenMoney } else { DecisionKind::Insurance },
+        p_total: view.best_total,
+        p_soft: view.best_total > p_cards.iter().sum(),
+        p_pair: p_cards.len() == 2 && p_cards[0] == p_cards[1],
+        p_num_cards: p_cards.len() as u8,
+        p_cards,
+        num_hands: 1,
+        dealer_up: view.dealer_up.value(),
+        allowed_mask: if is_even_money { EVEN_MONEY_MASK } else { INSURANCE_MASK },
+        initial_bet: stake.bet as f32,
+        bankroll_start: finite(stake, stake.bankroll),
+        extra_bets: finite(stake, ((stake.bankroll - stake.bet) / stake.bet) as f32),
+        rc: view.running_count,
+        tc: view.true_count,
+        cards_remaining: view.cards_remaining as u16,
+        remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
+        ..DecisionRow::default()
+    }
+}
+
 /// Accumulates `HandRow` and `DecisionRow` vecs for one chunk.
 pub struct RoundCollector {
     pub hand_rows: Vec<HandRow>,
@@ -140,7 +193,6 @@ impl RoundCollector {
         probability: f64,
         early_offer: bool,
     ) {
-        let kind = if early_offer { DecisionKind::EarlySurrender } else { DecisionKind::Play };
         let code = |action| if early_offer { early_surrender_to_u8(action) } else { action_to_u8(action) };
         let evs = self.counter_ev.as_mut().map(|ev| {
             let values = ev.action_values(view);
@@ -163,31 +215,13 @@ impl RoundCollector {
                 }
             }
         });
-        let stake = self.stakes[seat];
         self.push_decision(seat, DecisionRow {
-            hand_idx: hand_idx as u8,
-            decision_kind: kind,
-            p_total: view.best_total,
-            p_soft: view.is_soft,
-            p_pair: view.is_pair,
-            p_num_cards: view.num_cards as u8,
-            p_cards: view.cards.iter().map(|c| c.value()).collect(),
-            is_split_hand: view.is_split_hand,
-            split_depth: view.split_depth,
-            num_hands: view.num_hands,
-            dealer_up: view.dealer_up.value(),
-            allowed_mask: if early_offer { EARLY_SURRENDER_MASK } else { view.allowed.bits() as u16 },
-            extra_bets: finite(stake, view.extra_bets as f32),
-            rc: view.running_count,
-            tc: view.true_count,
-            cards_remaining: view.cards_remaining as u16,
-            remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
             action: code(action),
             action_prob: probability as f32,
             book_action: code(self.refs.book_action(view)),
             basic_action: code(self.refs.basic_action(view)),
             evs: evs.unwrap_or_default(),
-            ..DecisionRow::default()
+            ..play_features(hand_idx, view, early_offer, self.stakes[seat])
         });
     }
 
@@ -203,34 +237,17 @@ impl RoundCollector {
     ) {
         // Neither reference chart takes either bet. [FR-IO-007] [FR-IO-017]
         let declined = insurance_to_u8(is_even_money, false);
-        let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
         let evs = self.counter_ev.as_ref().map(|ev| {
             let (decline, take) = ev.insurance_values(view, is_even_money);
             ActionEvs { decline: Some(decline as f32), take: Some(take as f32), ..ActionEvs::default() }
         });
-        let stake = self.stakes[seat];
         self.push_decision(seat, DecisionRow {
-            hand_idx: 0,
-            decision_kind: if is_even_money { DecisionKind::EvenMoney } else { DecisionKind::Insurance },
-            p_total: view.best_total,
-            p_soft: view.best_total > p_cards.iter().sum(),
-            p_pair: p_cards.len() == 2 && p_cards[0] == p_cards[1],
-            p_num_cards: p_cards.len() as u8,
-            p_cards,
-            num_hands: 1,
-            dealer_up: view.dealer_up.value(),
-            allowed_mask: if is_even_money { EVEN_MONEY_MASK } else { INSURANCE_MASK },
-            extra_bets: finite(stake, ((stake.bankroll - stake.bet) / stake.bet) as f32),
-            rc: view.running_count,
-            tc: view.true_count,
-            cards_remaining: view.cards_remaining as u16,
-            remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
             action: insurance_to_u8(is_even_money, taken),
             action_prob: probability as f32,
             book_action: declined,
             basic_action: declined,
             evs: evs.unwrap_or_default(),
-            ..DecisionRow::default()
+            ..insurance_features(view, is_even_money, self.stakes[seat])
         });
     }
 
@@ -238,7 +255,6 @@ impl RoundCollector {
     /// decision it follows from.
     fn push_decision(&mut self, seat: usize, row: DecisionRow) {
         let Some(start) = self.round else { return };
-        let stake = self.stakes[seat];
         let trail = &mut self.trails[seat];
         let idx = trail.rows.len() as u8;
         let hand = row.hand_idx as usize;
@@ -260,8 +276,6 @@ impl RoundCollector {
             fold: self.fold,
             strategy_id: self.strategy_ids[seat].clone(),
             table_sees_hidden: self.table_sees_hidden,
-            initial_bet: stake.bet as f32,
-            bankroll_start: stake.bankroll.is_finite().then_some(stake.bankroll),
             ..row
         });
     }
@@ -395,7 +409,7 @@ impl RoundCollector {
 }
 
 /// `value` for a seat with a bankroll; without one the funds are unlimited.
-fn finite(stake: Stake, value: f32) -> Option<f32> {
+fn finite<T>(stake: Stake, value: T) -> Option<T> {
     stake.bankroll.is_finite().then_some(value)
 }
 

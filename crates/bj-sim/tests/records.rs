@@ -299,7 +299,8 @@ fn resplit_ace_offers_are_recorded() {
         if d.is_split_hand && d.p_cards[0] == 1 {
             assert_eq!((&d.p_cards[..], d.allowed_mask), (&[1, 1][..], 0b01010), "{d:?}");
             assert!([1, 3].contains(&d.action) && [1, 3].contains(&d.book_action), "{d:?}");
-            offers.insert((d.round_in_chunk, d.seat, d.hand_idx), (d.prev_decision_idx, d.action));
+            // A hand that splits and draws yet another ace is asked again.
+            offers.entry((d.round_in_chunk, d.seat, d.hand_idx)).or_insert((d.prev_decision_idx, d.action));
         }
     }
     let count = |a| offers.values().filter(|x| x.1 == a).count();

@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use bj_core::{Action, Rules};
+use bj_io::schema::FeatureValue;
 use bj_sim::config::{flatten_seat_params, SeatConfig};
 use bj_sim::{AgentEnv, AgentObs, BettingConfig, EnvStep, RunOverrides};
 
@@ -89,13 +90,23 @@ impl NativeEnv {
     /// `betting_json`: object with the `[betting]` and `[bankroll]` tables of an
     /// experiment file, both optional. [FR-BET-001] [FR-BET-006]
     #[new]
-    fn new(rules_json: &str, seats_json: &str, betting_json: &str, seed: u64) -> PyResult<Self> {
+    #[pyo3(signature = (rules_json, seats_json, betting_json, seed, asks_insurance=false))]
+    fn new(
+        rules_json: &str,
+        seats_json: &str,
+        betting_json: &str,
+        seed: u64,
+        asks_insurance: bool,
+    ) -> PyResult<Self> {
         let rules = parse_rules(rules_json)?;
         let seats = parse_seats(seats_json)?;
         let value_error = |e: bj_sim::SimError| PyValueError::new_err(e.to_string());
         let warnings = bj_sim::resolve::chart_warnings(&seats, &rules).map_err(value_error)?;
         let betting = BettingConfig::from_json(betting_json).map_err(value_error)?;
-        let inner = AgentEnv::with_betting(rules, seats, betting, seed).map_err(value_error)?;
+        let mut inner = AgentEnv::with_betting(rules, seats, betting, seed).map_err(value_error)?;
+        if asks_insurance {
+            inner = inner.asking_insurance();
+        }
         Ok(NativeEnv { inner, warnings })
     }
 
@@ -110,10 +121,57 @@ impl NativeEnv {
         py: Python<'py>,
         action: &Bound<'py, PyAny>,
     ) -> PyResult<StepTuple<'py>> {
-        let action = parse_action(action)?;
+        let step = self.inner.step(parse_action(action)?);
+        self.step_tuple(py, step, obs_to_dict)
+    }
+
+    /// Like `reset`, but the observation is the features of the decisions table.
+    /// [FR-RUN-017]
+    fn reset_features<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let obs = self.inner.reset();
+        features_to_dict(py, &obs)
+    }
+
+    /// Like `step`, by the action codes of the decisions table. [FR-RUN-017]
+    fn answer<'py>(&mut self, py: Python<'py>, code: u8) -> PyResult<StepTuple<'py>> {
+        let step = self.inner.answer(code);
+        self.step_tuple(py, step, features_to_dict)
+    }
+
+    #[getter]
+    fn agent_seat(&self) -> usize {
+        self.inner.agent_seat()
+    }
+
+    #[getter]
+    fn skipped_rounds(&self) -> u64 {
+        self.inner.skipped_rounds
+    }
+
+    #[getter]
+    fn skipped_net(&self) -> f64 {
+        self.inner.skipped_net
+    }
+
+    #[getter]
+    fn skipped_return(&self) -> f64 {
+        self.inner.skipped_return
+    }
+}
+
+/// Turns an observation into the dict that Python gets.
+type ObsToDict = for<'py> fn(Python<'py>, &AgentObs) -> PyResult<Bound<'py, PyDict>>;
+
+impl NativeEnv {
+    fn step_tuple<'py>(
+        &self,
+        py: Python<'py>,
+        step: Result<EnvStep, bj_sim::SimError>,
+        to_dict: ObsToDict,
+    ) -> PyResult<StepTuple<'py>> {
         let info = PyDict::new(py);
-        match self.inner.step(action).map_err(|e| PyValueError::new_err(e.to_string()))? {
-            EnvStep::Decision(obs) => Ok((Some(obs_to_dict(py, &obs)?), 0.0, false, info)),
+        match step.map_err(|e| PyValueError::new_err(e.to_string()))? {
+            EnvStep::Decision(obs) => Ok((Some(to_dict(py, &obs)?), 0.0, false, info)),
             EnvStep::Done { reward, result } => {
                 let seat = &result.seats[self.inner.agent_seat()];
                 let hands = PyList::empty(py);
@@ -134,45 +192,45 @@ impl NativeEnv {
             }
         }
     }
-
-    #[getter]
-    fn agent_seat(&self) -> usize {
-        self.inner.agent_seat()
-    }
-
-    #[getter]
-    fn skipped_rounds(&self) -> u64 {
-        self.inner.skipped_rounds
-    }
-
-    #[getter]
-    fn skipped_net(&self) -> f64 {
-        self.inner.skipped_net
-    }
 }
 
 fn obs_to_dict<'py>(py: Python<'py>, o: &AgentObs) -> PyResult<Bound<'py, PyDict>> {
+    let f = &o.features;
     let d = PyDict::new(py);
-    d.set_item("hand_idx", o.hand_idx)?;
-    d.set_item("cards", o.cards.clone())?;
-    d.set_item("total", o.total)?;
-    d.set_item("is_soft", o.is_soft)?;
-    d.set_item("is_pair", o.is_pair)?;
-    d.set_item("is_split_hand", o.is_split_hand)?;
-    d.set_item("split_depth", o.split_depth)?;
-    d.set_item("dealer_up", o.dealer_up)?;
-    d.set_item("allowed_mask", o.allowed_mask)?;
+    d.set_item("decision_kind", f.decision_kind.name())?;
+    d.set_item("hand_idx", f.hand_idx)?;
+    d.set_item("cards", f.p_cards.clone())?;
+    d.set_item("total", f.p_total)?;
+    d.set_item("is_soft", f.p_soft)?;
+    d.set_item("is_pair", f.p_pair)?;
+    d.set_item("is_split_hand", f.is_split_hand)?;
+    d.set_item("split_depth", f.split_depth)?;
+    d.set_item("dealer_up", f.dealer_up)?;
+    d.set_item("allowed_mask", o.plays.bits())?;
     let allowed: Vec<String> = ACTION_LETTERS
         .iter()
         .enumerate()
-        .filter(|(i, _)| o.allowed_mask & (1 << i) != 0)
+        .filter(|(i, _)| o.plays.bits() & (1 << i) != 0)
         .map(|(_, c)| c.to_string())
         .collect();
     d.set_item("allowed", allowed)?;
-    d.set_item("running_count", o.running_count)?;
-    d.set_item("true_count", o.true_count)?;
-    d.set_item("cards_remaining", o.cards_remaining)?;
-    d.set_item("remaining_by_rank", o.remaining_by_rank.to_vec())?;
+    d.set_item("running_count", f.rc)?;
+    d.set_item("true_count", f.tc)?;
+    d.set_item("cards_remaining", f.cards_remaining)?;
+    d.set_item("remaining_by_rank", f.remaining_by_rank.to_vec())?;
+    Ok(d)
+}
+
+/// The decisions table's feature columns, by name. [FR-RUN-017]
+fn features_to_dict<'py>(py: Python<'py>, o: &AgentObs) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    for (name, value) in bj_io::schema::decision_features(&o.features) {
+        match value {
+            FeatureValue::Number(x) => d.set_item(name, x)?,
+            FeatureValue::Text(x) => d.set_item(name, x)?,
+            FeatureValue::List(x) => d.set_item(name, x)?,
+        }
+    }
     Ok(d)
 }
 

@@ -1,6 +1,6 @@
 # ADR-0004 — Sweeps expand at the TOML level; each point gets its own seed stream
 
-**Status:** accepted
+**Status:** accepted, amended by [ADR-0014](0014-chunk-seeds-hash-the-master-seed.md)
 **Date:** 2026-12-14
 **Requirements:** FR-RUN-009, FR-RUN-010, FR-RUN-011
 

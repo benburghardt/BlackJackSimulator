@@ -181,7 +181,9 @@ class Env:
     code (0-4) and returns ``(obs, reward, done, info)``. ``obs`` is ``None``
     when ``done``; ``reward`` is the agent's net for the round, including
     splits and doubles, and 0 until then. The agent declines insurance and
-    even money. Rounds that end before the agent acts (a blackjack on either
+    even money. Under early surrender the offer is a question of its own, asked
+    first: ``obs["decision_kind"]`` is then ``"early_surrender"`` instead of
+    ``"play"``, and any action but R declines it. Rounds that end before the agent acts (a blackjack on either
     side) are counted in ``skipped_rounds`` and ``skipped_net``.
 
     ``betting`` and ``bankroll`` take the keys of the experiment file's

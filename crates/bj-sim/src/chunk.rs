@@ -1,5 +1,3 @@
-use rand::SeedableRng;
-use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
@@ -12,7 +10,7 @@ use crate::collector::{RoundCollector, RoundStart};
 use crate::reference::ReferenceCharts;
 use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket, DECLINED, NUM_ACTIONS};
 use crate::rows::compute_start_class;
-use crate::seed::{derive_chunk_seed, splitmix64};
+use crate::seed::{chunk_rngs, derive_chunk_seed};
 
 /// Result of running a single chunk of rounds. [FR-RUN-004]
 #[derive(Debug, Clone)]
@@ -109,16 +107,7 @@ pub fn run_chunk(
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
 
-    // Create shoe RNG from chunk seed.
-    let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed);
-
-    // Create per-seat RNGs from deterministic derivations.
-    let mut seat_rngs: Vec<SeatRng> = (0..num_seats)
-        .map(|seat_idx| {
-            let seat_seed = splitmix64(chunk_seed.wrapping_add(seat_idx as u64 + 1));
-            Xoshiro256PlusPlus::seed_from_u64(seat_seed)
-        })
-        .collect();
+    let (mut shoe_rng, mut seat_rngs) = chunk_rngs(chunk_seed, num_seats);
 
     // Clone strategies for this chunk (each chunk gets independent instances).
     let mut strats: Vec<Box<dyn Strategy>> = strategies.to_vec();

@@ -113,7 +113,7 @@
 | `NFR-RUN-003` | Simulated returns match published house edges | active |
 | `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | active |
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
-| `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
+| `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | active |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | active |
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
@@ -155,4 +155,5 @@
 | `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
+| `gymnasium.make(\"bjsim/Blackjack-v0\")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions | `FR-RUN-017` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`007` |
