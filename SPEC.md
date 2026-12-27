@@ -1,14 +1,14 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M11 built; M12–M15 approved (Section 13)
+**Status:** M1–M12 built; M13–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Phase 1, the Phase 2 visualizer and the M11 corrections (M1–M11) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Phase 1, the Phase 2 visualizer, the M11 corrections and the M12 strategies (M1–M12) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
 - Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
@@ -146,7 +146,7 @@ All rules live in a `Rules` struct, loaded from the `[rules]` section of the exp
 | `hole_card` | enum | **`us_peek`**, `enhc` | US: the dealer peeks for blackjack when showing A or 10. ENHC: the dealer takes the second card after the players act. |
 | `enhc_lose` | enum | **`all`**, `original_bet_only` | ENHC only: whether doubled and split bets are lost to a dealer blackjack |
 | `insurance_offered` | bool | **true** | Pays 2:1; offered when the dealer shows an ace (US peek) |
-| `even_money_offered` | bool | **false** | Decided by the owner on 2026-12-26; the code still defaults to true (`FR-ENGINE-011`) |
+| `even_money_offered` | bool | **false** | Decided by the owner on 2026-12-26 (`FR-ENGINE-011`) |
 | `surrender` | enum | **`none`**, `late`, `early_all`, `early_except_ace` | Late: allowed only after the dealer peeks without blackjack. Early: allowed before the peek. |
 | `double_on` | enum | **`any_two`**, `nine_to_eleven`, `ten_eleven` | Hard totals only for the restricted options |
 | `double_after_split` | bool | **true** | |
@@ -230,7 +230,7 @@ pub trait Strategy: Send + CloneBox {
 }
 ```
 
-`DecisionView` includes the player's cards and totals, `is_soft`, `is_pair`, `num_cards`, `is_split_hand`, `split_depth`, the dealer up-card, `allowed_actions`, cards remaining, the per-rank remaining counts, and the running and true counts.
+`DecisionView` includes the player's cards and totals, `is_soft`, `is_pair`, `num_cards`, `is_split_hand`, `split_depth`, the seat's number of hands, the dealer up-card, `allowed_actions`, cards remaining, the per-rank remaining counts, and the running and true counts.
 
 **Privileged fields** are `hole_card: Option<u8>` and a `table_snapshot` used for oracle look-ahead. They are populated **only** when `privileges()` asks for them. This makes it structurally impossible for a normal strategy to cheat.
 
@@ -297,13 +297,15 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 | `book_card` | `chart` with `strategies/book_card.toml` | |
 | `basic_computed` | Generated chart for the active rules | |
 | `dealer_mimic` | Hit below 17, stand on 17+. Never doubles, splits, surrenders or takes insurance. | `hit_soft_17` (default: same as the table rule) |
-| `noisy` | Wraps a base strategy. With probability `error_rate`, it picks a uniformly random **other** legal action instead of the base action. | `base`, `error_rate` (sweepable, e.g. 0.01–0.20) |
+| `noisy` | Wraps a base strategy. With probability `error_rate`, it picks a uniformly random **other** legal action instead of the base action. | `base`, `base_params` (a table of the base strategy's own parameters), `error_rate` (sweepable, e.g. 0.01–0.20) |
 | `random` | Uniform over legal actions. Insurance with probability `p_insurance`. | `p_insurance` (default 0.5) |
-| `explore` | At a seat's **first** decision of each hand, takes a uniformly random legal action, then follows `base`. Produces unbiased per-situation, per-action EV estimates, so basic strategy can be checked empirically. | `base`, `scope` = `first_decision` \| `all` |
+| `explore` | At a seat's **first** decision on its original two cards, takes a uniformly random legal action, then follows `base`, on split hands too. Scope `all` randomizes every play. Produces unbiased per-situation, per-action EV estimates, so basic strategy can be checked empirically. | `base`, `base_params`, `scope` = `first_decision` (default) \| `all` |
 | `oracle_hole` | Sees the dealer's hole card. Picks the action with the highest EV given the dealer's full two-card hand (Section 7). Takes insurance exactly when the dealer has blackjack (with US peek this affects only the insurance decision). | `mode` = `approx` \| `exact` |
-| `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`, not built yet). | `objective` = `round` \| `shoe` |
+| `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`). | `objective` = `round` (default) \| `shoe`, `round_cost` (default 0, `shoe` only) |
+| `illustrious_18` | Basic strategy for the active rules, except for the 18 Hi-Lo deviations of Schlesinger's Illustrious 18, insurance among them (`FR-STRAT-024`). | |
+| `perfect_counter` | Knows the exact composition of the unseen cards, but no future card and not the hole card. Picks the action with the highest EV, and insures exactly when more than a third of the unseen cards are tens (`FR-STRAT-026`). | |
 
-Insurance defaults to never for every strategy except the oracles, and every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
+Insurance defaults to never for every strategy except the oracles, `illustrious_18` and `perfect_counter`, and every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
 
 ### 6.6 `oracle_shoe` details
 - The seat receives a `table_snapshot` (a clone of the `Table`, including other seats' strategies and RNG states).

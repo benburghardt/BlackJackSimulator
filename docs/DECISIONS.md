@@ -144,3 +144,16 @@ blackjack, but not which split hand carries it or whether hands that already
 busted count.
 **Decision:** The cap is one original bet per seat and covers busted hands.
 Hand 0 carries the loss and the others net 0. See `FR-ENGINE-005`.
+
+## D-016 — `illustrious_18` compares the exact true count with its indices (§6.5)
+
+**Date:** 2026-12-26
+**Context:** The source of the indices has the player act when the true count
+"equals or exceeds" the index, but does not say how to turn a fractional count
+into a whole one. Flooring, truncating and rounding differ, most of all below 0.
+The Wizard of Odds page that reprints the indices rounds 1.75 up to 2 in an
+example, "to keep it simple", but gives no general rule.
+**Decision:** Compare the simulator's unrounded true count. For whole-number
+indices this is the same as flooring it, which later writers report as the usual
+convention for them. A surrender or a split in basic strategy comes before any
+deviation. See `FR-STRAT-024`.

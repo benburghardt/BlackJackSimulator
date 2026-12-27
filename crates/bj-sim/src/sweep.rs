@@ -226,6 +226,10 @@ fn parse_key(key: &str, num_seats: usize, rule_fields: &[String]) -> Result<Swee
         if param.is_empty() {
             return Err(bad("empty param name"));
         }
+        // Beside `strategy`, where flat params go, these mean something else.
+        if matches!(param, "strategy" | "params") {
+            return Err(bad(&format!("{param} is not a param")));
+        }
         return Ok(SweepKey::SeatParam { seat, param: param.to_string() });
     }
 

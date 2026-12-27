@@ -1,0 +1,76 @@
+// [FR-STRAT-017]
+
+use bj_core::action::Action;
+use bj_core::event::GameEvent;
+use bj_core::view::{DecisionView, InsuranceView};
+use rand::Rng;
+
+use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+
+/// A seat's own answer to insurance, whatever its strategy would say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InsuranceSetting {
+    Never,
+    Always,
+    /// Taken with this probability, drawn from the seat's random stream.
+    Probability(f64),
+}
+
+/// A strategy whose insurance answer is replaced by the seat's setting.
+/// Everything else, even money included, is still the strategy's.
+#[derive(Clone)]
+pub struct WithInsurance {
+    inner: Box<dyn Strategy>,
+    setting: InsuranceSetting,
+}
+
+impl WithInsurance {
+    pub fn new(inner: Box<dyn Strategy>, setting: InsuranceSetting) -> Self {
+        Self { inner, setting }
+    }
+}
+
+impl Strategy for WithInsurance {
+    /// The wrapped strategy's: the setting does not make it another strategy.
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action {
+        self.inner.decide(view, rng)
+    }
+
+    fn insurance(&mut self, _view: &InsuranceView, rng: &mut SeatRng) -> bool {
+        match self.setting {
+            InsuranceSetting::Never => false,
+            InsuranceSetting::Always => true,
+            InsuranceSetting::Probability(p) => rng.gen_bool(p),
+        }
+    }
+
+    fn even_money(&mut self, view: &InsuranceView, rng: &mut SeatRng) -> bool {
+        self.inner.even_money(view, rng)
+    }
+
+    fn privileges(&self) -> Privileges {
+        self.inner.privileges()
+    }
+
+    // Only a probability is drawn at random. [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        !matches!(self.setting, InsuranceSetting::Probability(_)) && self.inner.is_predictable()
+    }
+
+    // [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        self.inner.needs_predictable_table()
+    }
+
+    fn on_event(&mut self, event: &GameEvent) {
+        self.inner.on_event(event);
+    }
+
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.inner.set_oracle_context(ctx);
+    }
+}

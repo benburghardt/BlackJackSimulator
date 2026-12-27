@@ -73,6 +73,10 @@ fn one_seat() -> Rules {
     }
 }
 
+fn with_even_money() -> Rules {
+    Rules { even_money_offered: true, ..one_seat() }
+}
+
 fn assert_net(result: &RoundResult, seat: usize, expected: f64) {
     let actual = result.seats[seat].total_net;
     assert!(
@@ -254,7 +258,7 @@ fn insurance_loses_on_no_blackjack() {
 fn even_money_taken() {
     // P: A+T=BJ, D shows A. Player takes even money → +1.0 immediately.
     let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
-    let result = play_round(shoe, one_seat(), |step| match step {
+    let result = play_round(shoe, with_even_money(), |step| match step {
         Step::NeedEvenMoney { .. } => Decision::EvenMoney(true),
         Step::NeedInsurance { .. } => Decision::Insurance(false),
         Step::NeedDecision { .. } => Decision::Play(Action::Stand),
@@ -268,7 +272,7 @@ fn even_money_taken() {
 fn even_money_declined_both_bj() {
     // P: A+T=BJ, D: A+K=BJ. Even money declined → push (0).
     let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
-    let result = play_round(shoe, one_seat(), |step| match step {
+    let result = play_round(shoe, with_even_money(), |step| match step {
         Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
         Step::NeedInsurance { .. } => Decision::Insurance(false),
         Step::NeedDecision { .. } => Decision::Play(Action::Stand),
@@ -1224,7 +1228,7 @@ fn events_late_surrender_emits_one_decision() {
 fn events_even_money_seat_is_settled() {
     // P: A+T=BJ, D shows A. Player takes even money.
     let shoe = vec![c(ACE), c(ACE), c(TEN), c(KING)];
-    let (result, events) = play_round_logged(shoe, one_seat(), |step| match step {
+    let (result, events) = play_round_logged(shoe, with_even_money(), |step| match step {
         Step::NeedEvenMoney { .. } => Decision::EvenMoney(true),
         Step::NeedInsurance { .. } => Decision::Insurance(false),
         Step::NeedDecision { .. } => Decision::Play(Action::Stand),
@@ -1512,6 +1516,26 @@ fn player_blackjack_is_still_offered_even_money_or_insurance() {
         });
         assert_eq!(offers, [if even_money_offered { "even money" } else { "insurance" }]);
         assert_net(&result, 0, 1.5);
+    }
+}
+
+/// Unless the rules turn even money on, a blackjack against an ace is offered
+/// insurance like any other hand. [FR-ENGINE-011]
+#[test]
+fn even_money_is_off_by_default() {
+    assert!(!Rules::default().even_money_offered);
+    for (hole, taken, net) in [(KING, false, 0.0), (KING, true, 1.0), (SEVEN, false, 1.5), (SEVEN, true, 1.0)] {
+        let shoe = vec![c(ACE), c(ACE), c(KING), c(hole)];
+        let mut offers = 0;
+        let result = play_round(shoe, one_seat(), |step| match step {
+            Step::NeedInsurance { .. } => {
+                offers += 1;
+                Decision::Insurance(taken)
+            }
+            _ => panic!("a blackjack is only offered insurance"),
+        });
+        assert_eq!(offers, 1);
+        assert_net(&result, 0, net);
     }
 }
 

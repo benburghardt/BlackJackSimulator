@@ -54,6 +54,7 @@ impl DoubleOn {
 
 /// Complete table rules configuration. See SPEC §4. [FR-ENGINE-007]
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rules {
     pub decks: u8,
     pub dealer_hits_soft_17: bool,
@@ -64,6 +65,7 @@ pub struct Rules {
     pub hole_card: HoleCardRule,
     pub enhc_lose: EnhcLose,
     pub insurance_offered: bool,
+    /// Off by default: a blackjack is then offered insurance like any other hand. [FR-ENGINE-011]
     pub even_money_offered: bool,
     pub surrender: SurrenderRule,
     pub double_on: DoubleOn,
@@ -86,7 +88,7 @@ impl Default for Rules {
             hole_card: HoleCardRule::UsPeek,
             enhc_lose: EnhcLose::All,
             insurance_offered: true,
-            even_money_offered: true,
+            even_money_offered: false,
             surrender: SurrenderRule::None,
             double_on: DoubleOn::AnyTwo,
             double_after_split: true,
@@ -113,7 +115,8 @@ impl Rules {
                 self.seats
             )));
         }
-        if self.penetration < 0.5 || self.penetration > 0.95 {
+        // As a range, so that NaN is outside it.
+        if !(0.5..=0.95).contains(&self.penetration) {
             return Err(BjError::InvalidRules(format!(
                 "penetration must be 0.5–0.95, got {}",
                 self.penetration
@@ -175,7 +178,12 @@ mod tests {
     #[test]
     fn invalid_penetration() {
         let mut r = Rules::default();
-        r.penetration = 0.3;
+        for bad in [0.3, 0.96, f64::NAN, f64::INFINITY] {
+            r.penetration = bad;
+            assert!(r.validate().is_err(), "{bad}");
+        }
+        r.blackjack_payout = f64::NAN;
+        r.penetration = 0.75;
         assert!(r.validate().is_err());
     }
 

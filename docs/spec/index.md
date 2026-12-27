@@ -35,7 +35,7 @@
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
 | `FR-ENGINE-010` | A player blackjack never gets a play decision | active |
-| `FR-ENGINE-011` | Even money is offered only when the rules turn it on | draft |
+| `FR-ENGINE-011` | Even money is offered only when the rules turn it on | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
@@ -45,7 +45,7 @@
 | `FR-STRAT-005`   | DealerMimic: hit below 17, never doubles/splits/surrenders                         | active |
 | `FR-STRAT-006`   | RandomStrategy: uniform over legal actions                                         | active |
 | `FR-STRAT-007`   | NoisyStrategy: error_rate probability of random other action                       | active |
-| `FR-STRAT-008`   | ExploreStrategy: first decision random, then follows base                          | active |
+| `FR-STRAT-008`   | ExploreStrategy: first play on the original hand random, then follows base         | active |
 | `FR-STRAT-009`   | bjsim strategy show prints chart grid                                              | active |
 | `NFR-STRAT-001`  | CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead             | active |
 | `FR-STRAT-010`   | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning   | active |
@@ -100,24 +100,24 @@
 | `FR-VIZ-007`       | Viewer replays a finished run or an event log | active |
 | `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
 | `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | active |
-| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
-| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
-| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
-| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
-| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
-| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
-| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
-| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
-| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
-| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | active |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | active |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
+| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
 | `NFR-RUN-003` | Simulated returns match published house edges | active |
-| `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | draft |
-| `FR-RUN-016` | `bjsim bench` reports rounds per second | draft |
+| `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | active |
+| `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | draft |
-| `FR-IO-017` | basic_action records what basic_computed would do | draft |
-| `FR-IO-018` | Overview reports agreement with basic_computed | draft |
+| `FR-IO-017` | basic_action records what basic_computed would do | active |
+| `FR-IO-018` | Overview reports agreement with basic_computed | active |
 | `FR-IO-019` | Output tables record bets and sessions | draft |
 | `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
 | `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
@@ -151,8 +151,8 @@
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
-| `bjsim validate <experiment.toml>`            | Config consistency check (not built yet) | `FR-RUN-015` |
-| `bjsim bench`                                 | Benchmark rounds per second (not built yet) | `FR-RUN-016` |
+| `bjsim validate <experiment.toml>`            | Check an experiment without simulating | `FR-RUN-015` |
+| `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`007` |

@@ -102,11 +102,15 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `dealer_mimic` | Hit-below-17 strategy | `strategy`, `bj-core::{action, view}` | know about charts |
 | `random` | Uniform random strategy | `strategy`, `bj-core::action` | know about charts |
 | `noisy` | Error-rate wrapper strategy | `strategy`, `random` | know about charts |
-| `explore` | First-decision-random strategy | `strategy`, `random` | know about charts |
+| `insurance` | A seat's insurance setting over any strategy | `strategy` | answer even money |
+| `explore` | Random plays within a scope, base strategy otherwise | `strategy`, `random` | know about charts |
 | `show` | Chart grid formatting | `chart` | mutate anything |
 | `ev` | EV calculator: composition, dealer dist, player EVs | `cell`, `bj-core::rules` | know about charts or file I/O |
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
+| `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
+| `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
+| `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
 ### bj-sim modules
 
@@ -120,9 +124,11 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
+| `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
-| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `bj-core::table`, `bj-strategy::chart` | know about Parquet or file I/O |
+| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `bj-core::table` | know about Parquet or file I/O |
+| `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
@@ -138,7 +144,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
 | `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
 | `excel_writer` | `write_summary()`: 7-sheet Excel workbook; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
-| `run` | Run an experiment file end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
+| `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
 ### bj-py
 

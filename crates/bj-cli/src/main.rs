@@ -37,6 +37,17 @@ enum Commands {
         #[arg(long, value_name = "N")]
         events: Option<u64>,
     },
+    /// Check an experiment without simulating [FR-RUN-015]
+    Validate {
+        /// Path to experiment TOML config file
+        config: PathBuf,
+    },
+    /// Measure rounds per second [FR-RUN-016]
+    Bench {
+        /// Strategy ID or path to a TOML chart file
+        #[arg(long, value_name = "ID", default_value = "book_card")]
+        strategy: String,
+    },
     /// Replay a specific round from a completed run [FR-IO-005]
     Replay {
         /// Path to the run output directory (containing manifest.json)
@@ -121,6 +132,8 @@ fn main() -> Result<()> {
                 bj_sim::RunOverrides { rounds, seed, threads, out_dir, events_jsonl_rounds: events };
             run_experiment(&config, &overrides)
         }
+        Commands::Validate { config } => validate(&config),
+        Commands::Bench { strategy } => bench(&strategy),
         Commands::Replay {
             run,
             chunk,
@@ -137,7 +150,8 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
             eprintln!("Sweep point {}/{} (config_id {id}): {desc}", id + 1, total);
         }
     })
-    .with_context(|| format!("running {}", config_path.display()))?;
+    .with_context(|| config_path.display().to_string())?;
+    print_warnings(&outcome.warnings);
 
     let first = &outcome.points[0].manifest.experiment;
     eprintln!(
@@ -166,6 +180,15 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
                 "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
                 seat.index, seat.strategy_id, seat.mean_net, seat.ci_95_lower, seat.ci_95_upper,
             );
+            if seat.total_shoes > 0 {
+                eprintln!(
+                    "    per shoe ({} shoes): mean_net={:.4}, 95% CI [{:.4}, {:.4}]",
+                    seat.total_shoes,
+                    seat.mean_net_per_shoe,
+                    seat.ci_95_lower_per_shoe,
+                    seat.ci_95_upper_per_shoe,
+                );
+            }
         }
     }
     if let Some(p) = &outcome.summary_path {
@@ -175,6 +198,44 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
         eprintln!("Output written to {}", d.display());
     }
 
+    Ok(())
+}
+
+/// [FR-RUN-015]
+fn validate(config_path: &Path) -> Result<()> {
+    // The same context as `run_experiment`, so the whole message matches.
+    let checked = bj_io::run::check_experiment_file(config_path)
+        .with_context(|| config_path.display().to_string())?;
+    print_warnings(&checked.warnings);
+
+    let points = &checked.expansion.points;
+    let first = &points[0].config;
+    println!(
+        "{}: valid, {} warning(s). Experiment {:?}: {} point(s), {} rounds each, {} seat(s)",
+        config_path.display(),
+        checked.warnings.len(),
+        first.name,
+        points.len(),
+        first.rounds,
+        first.seats.len(),
+    );
+    Ok(())
+}
+
+/// [FR-RUN-016]
+fn bench(strategy: &str) -> Result<()> {
+    let result = bj_sim::bench::measure(strategy, std::time::Duration::from_secs(2))
+        .with_context(|| format!("benchmarking {strategy}"))?;
+    if cfg!(debug_assertions) {
+        eprintln!("warning: this is a debug build, many times slower than --release");
+    }
+    println!(
+        "{strategy}: {:.0} rounds/sec ({} rounds in {:.2}s; one seat, one thread, {}, no output)",
+        result.rounds_per_sec(),
+        result.rounds,
+        result.elapsed.as_secs_f64(),
+        bj_sim::bench::RULES_SUMMARY,
+    );
     Ok(())
 }
 
@@ -258,6 +319,13 @@ fn replay(
     Ok(())
 }
 
+/// [FR-STRAT-022] [FR-STRAT-023]
+fn print_warnings(warnings: impl IntoIterator<Item = impl std::fmt::Display>) {
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
+}
+
 fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_strategy::CompiledChart> {
     match id_or_path {
         "book_card" => Ok(bj_strategy::book_card()),
@@ -271,8 +339,11 @@ fn load_chart(id_or_path: &str, rules: Option<&bj_core::Rules>) -> Result<bj_str
             // Try as a file path.
             let path = PathBuf::from(id_or_path);
             if path.exists() {
-                bj_strategy::loader::load_chart_file(&path)
-                    .with_context(|| format!("loading chart from {}", path.display()))
+                let file = bj_strategy::loader::read_chart_file(&path)
+                    .with_context(|| format!("loading chart from {}", path.display()))?;
+                let warnings = file.warnings(rules);
+                print_warnings(warnings.iter().map(|w| format!("chart {id_or_path}: {w}")));
+                Ok(file.chart)
             } else {
                 anyhow::bail!(
                     "unknown strategy ID {:?} and no file found at that path",
@@ -289,7 +360,8 @@ fn load_rules(path: &Path) -> Result<bj_core::Rules> {
         .with_context(|| format!("reading rules from {}", path.display()))?;
 
     // Try parsing as a full experiment config first.
-    if let Ok(config) = bj_sim::ExperimentConfig::from_toml(&text) {
+    let as_experiment = bj_sim::ExperimentConfig::from_toml(&text);
+    if let Ok(config) = as_experiment {
         return Ok(config.rules);
     }
 
@@ -300,6 +372,10 @@ fn load_rules(path: &Path) -> Result<bj_core::Rules> {
     }
     if let Ok(wrapper) = toml::from_str::<RulesWrapper>(&text) {
         return Ok(wrapper.rules);
+    }
+    // An experiment that does not load has its own reason to give.
+    if toml::from_str::<toml::Table>(&text).is_ok_and(|t| t.contains_key("experiment")) {
+        as_experiment.with_context(|| format!("reading rules from {}", path.display()))?;
     }
 
     // Try parsing directly as Rules.

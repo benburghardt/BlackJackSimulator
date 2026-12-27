@@ -96,6 +96,7 @@ fn rounds_allocate_nothing() {
             surrender: SurrenderRule::Late,
             resplit_aces: true,
             hit_split_aces: true,
+            even_money_offered: true,
             ..Rules::default()
         };
         let mut table = Table::new(rules);

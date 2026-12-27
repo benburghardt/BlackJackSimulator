@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1–M11 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs) and the M11 corrections. M12–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
+**Status:** M1–M12 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections and the M12 strategies. M13–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -61,6 +61,13 @@ docs/            Documentation set
 ```bash
 cargo run --release --bin bjsim -- run experiments/example.toml
 cargo run --release --bin bjsim -- run experiments/example.toml --threads 1 --rounds 100000 --seed 99
+```
+
+### Check an experiment, or measure speed
+
+```bash
+cargo run --release --bin bjsim -- validate experiments/example.toml
+cargo run --release --bin bjsim -- bench --strategy basic_computed    # book_card if not given
 ```
 
 ### Run with output
@@ -159,7 +166,6 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 ## Not built yet
 
 - Variable betting: every seat bets 1 unit every round until M13
-- Count-based play: counts are recorded, not acted on, until M12
 
 ## Non-goals
 

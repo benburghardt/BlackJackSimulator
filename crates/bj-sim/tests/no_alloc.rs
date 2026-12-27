@@ -54,6 +54,8 @@ seed = 1
 
 [rules]
 surrender = "SURRENDER"
+resplit_aces = true
+even_money_offered = true
 
 [[seats]]
 strategy = "book_card"
@@ -64,6 +66,16 @@ strategy = "basic_computed"
 [[seats]]
 strategy = "explore"
 base = "basic_computed"
+
+[[seats]]
+strategy = "illustrious_18"
+insurance = { p = 0.5 }
+
+[[seats]]
+strategy = "explore"
+base = "noisy"
+base_params = { base = "dealer_mimic", error_rate = 0.1 }
+scope = "all"
 
 [[seats]]
 strategy = "random"

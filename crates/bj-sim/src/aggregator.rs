@@ -86,6 +86,9 @@ impl Default for WelfordAccumulator {
 #[derive(Debug, Clone)]
 pub struct SeatAccumulator {
     pub net: WelfordAccumulator,
+    /// Total net of each shoe played to its cut card. A chunk's last shoe is
+    /// left out when the chunk stops short of the cut. [FR-STRAT-025]
+    pub shoe_net: WelfordAccumulator,
     pub total_rounds: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
@@ -110,12 +113,17 @@ pub struct SeatAccumulator {
     // Book agreement counters [FR-IO-009]
     pub book_agreements: u64,
     pub book_comparisons: u64,
+
+    // basic_computed agreement counters [FR-IO-018]
+    pub basic_agreements: u64,
+    pub basic_comparisons: u64,
 }
 
 impl SeatAccumulator {
     pub fn new() -> Self {
         Self {
             net: WelfordAccumulator::new(),
+            shoe_net: WelfordAccumulator::new(),
             total_rounds: 0,
             total_hands: 0,
             total_wagered: 0.0,
@@ -132,12 +140,15 @@ impl SeatAccumulator {
             insurance_won: 0,
             book_agreements: 0,
             book_comparisons: 0,
+            basic_agreements: 0,
+            basic_comparisons: 0,
         }
     }
 
     /// Merge another seat accumulator.
     pub fn merge(&mut self, other: &SeatAccumulator) {
         self.net.merge(&other.net);
+        self.shoe_net.merge(&other.shoe_net);
         self.total_rounds += other.total_rounds;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;
@@ -154,6 +165,8 @@ impl SeatAccumulator {
         self.insurance_won += other.insurance_won;
         self.book_agreements += other.book_agreements;
         self.book_comparisons += other.book_comparisons;
+        self.basic_agreements += other.basic_agreements;
+        self.basic_comparisons += other.basic_comparisons;
     }
 }
 

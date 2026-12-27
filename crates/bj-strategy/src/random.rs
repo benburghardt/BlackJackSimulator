@@ -58,6 +58,11 @@ impl Strategy for RandomStrategy {
     fn privileges(&self) -> Privileges {
         Privileges::NONE
     }
+
+    // [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        false
+    }
 }
 
 /// Pick a random legal action (public for use by other strategies).
@@ -87,6 +92,7 @@ mod tests {
             num_cards: hand.num_cards(),
             is_split_hand: false,
             split_depth: 0,
+            num_hands: 1,
             dealer_up: Card::new(dealer_up),
             allowed: AllowedActions::new(allowed_bits),
             cards_remaining: 312,

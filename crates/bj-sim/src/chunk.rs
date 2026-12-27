@@ -3,11 +3,11 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
-use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
-use bj_strategy::chart::CompiledChart;
+use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
 use crate::collector::RoundCollector;
+use crate::reference::ReferenceCharts;
 use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket};
 use crate::rows::compute_start_class;
 use crate::seed::{derive_chunk_seed, splitmix64};
@@ -30,11 +30,8 @@ pub(crate) fn wire_privileges(
     seat: usize,
     hole_card: &mut Option<Card>,
 ) {
-    let privs = strats[seat].privileges();
-    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
-        *hole_card = table.dealer_hole_card();
-    }
-    if privs.contains(Privileges::SHOE_ORDER) {
+    *hole_card = visible_hole_card(&*strats[seat], table);
+    if strats[seat].privileges().contains(Privileges::SHOE_ORDER) {
         let ctx = OracleContext {
             table: table.clone(),
             strategies: strats.to_vec(),
@@ -74,7 +71,7 @@ pub fn run_chunk(
     mut collector: Option<&mut RoundCollector>,
     sample_every: u64,
     mut excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
-    book_chart: Option<&CompiledChart>,
+    refs: Option<&ReferenceCharts>,
 ) -> ChunkResult {
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
@@ -105,17 +102,18 @@ pub fn run_chunk(
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
 
     let mut shoe_id: u32 = 0;
+    let mut shoe_net = vec![0.0; num_seats]; // this shoe so far, per seat
 
     // Per-hand decision counters: [seat][hand_idx] -> count.
     // Reset per round.
     let mut decision_counters: Vec<Vec<u8>> = Vec::new();
 
-    // Track first-action per (seat, hand) for book agreement. [FR-IO-009]
+    // Track first-action per (seat, hand) for chart agreement. [FR-IO-009] [FR-IO-018]
     // Only when excel accumulators are active.
     let has_excel = excel_accumulators.is_some();
-    let das = rules.double_after_split;
     let mut first_actions: Vec<Vec<Option<u8>>> = Vec::new(); // [seat][hand_idx]
     let mut book_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
+    let mut basic_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
 
     for round_idx in 0..chunk_rounds {
         // Check if we need to reshuffle.
@@ -159,6 +157,8 @@ pub fn run_chunk(
             first_actions.resize(num_seats, Vec::new());
             book_first_actions.clear();
             book_first_actions.resize(num_seats, Vec::new());
+            basic_first_actions.clear();
+            basic_first_actions.resize(num_seats, Vec::new());
         }
 
         // Begin round.
@@ -187,21 +187,22 @@ pub fn run_chunk(
                         }
                     }
 
-                    // Track first action per hand for book agreement. [FR-IO-009]
+                    // Track first action per hand for chart agreement. [FR-IO-009] [FR-IO-018]
                     if has_excel && is_play {
                         while first_actions[seat].len() <= hand_idx {
                             first_actions[seat].push(None);
                             book_first_actions[seat].push(None);
+                            basic_first_actions[seat].push(None);
                         }
                         if first_actions[seat][hand_idx].is_none() {
                             let action_code = crate::rows::action_to_u8(action);
                             first_actions[seat][hand_idx] = Some(action_code);
 
-                            // Compute book action.
-                            if let Some(chart) = book_chart {
-                                let book_action = chart.action(&view, das);
+                            if let Some(refs) = refs {
                                 book_first_actions[seat][hand_idx] =
-                                    Some(crate::rows::action_to_u8(book_action));
+                                    Some(crate::rows::action_to_u8(refs.book_action(&view)));
+                                basic_first_actions[seat][hand_idx] =
+                                    Some(crate::rows::action_to_u8(refs.basic_action(&view)));
                             }
                         }
                     }
@@ -268,6 +269,7 @@ pub fn run_chunk(
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);
+                        shoe_net[seat_idx] += seat_result.total_net;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;
                         acc.total_wagered += seat_result
@@ -317,6 +319,13 @@ pub fn run_chunk(
                                         acc.book_comparisons += 1;
                                         if fa == ba {
                                             acc.book_agreements += 1;
+                                        }
+                                    }
+                                    // [FR-IO-018]
+                                    if let Some(ba) = basic_first_actions.get(seat_idx).and_then(|v| v.get(h)).copied().flatten() {
+                                        acc.basic_comparisons += 1;
+                                        if fa == ba {
+                                            acc.basic_agreements += 1;
                                         }
                                     }
                                 }
@@ -377,6 +386,13 @@ pub fn run_chunk(
                     }
                     break;
                 }
+            }
+        }
+
+        // [FR-STRAT-025]
+        if table.needs_shuffle() {
+            for (acc, net) in accumulators.iter_mut().zip(&mut shoe_net) {
+                acc.shoe_net.push(std::mem::take(net));
             }
         }
     }

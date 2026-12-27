@@ -24,6 +24,13 @@ Seat params may be given flat beside `strategy` or as the SPEC §8.1 inline
 table `params = { ... }`. A file with a `[sweep]` section is expanded first
 (`FR-RUN-009`); parsing it directly is an error.
 
+**Constraints:**
+- An unknown section, or an unknown key in `[experiment]`, `[rules]` or
+  `[output]`, is rejected by name: ignoring it would run another experiment
+  than the one written down. Seat options follow `FR-RUN-002`.
+- `seats` in `[rules]` can be left out, and otherwise must equal the number of
+  `[[seats]]` entries (SPEC §4).
+
 **Acceptance:** Valid TOML parses; invalid configs produce clear errors.
 
 ### FR-RUN-002 — Strategy resolver maps config strings to Strategy instances
@@ -37,8 +44,18 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 - Path ending `.toml` → `ChartStrategy` from `load_chart_file()`
 - `"dealer_mimic"` → `DealerMimic` (reads `hit_soft_17` from params)
 - `"random"` → `RandomStrategy` (reads `p_insurance` from params)
-- `"noisy"` → `NoisyStrategy` (requires `base` and `error_rate` params)
-- `"explore"` → `ExploreStrategy` (requires `base` param)
+- `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
+- `"explore"` → `ExploreStrategy` (requires `base`; reads `scope`)
+
+Any seat can also give `insurance` (`FR-STRAT-017`), beside its strategy's own
+params and not inside `base_params`. The agent seat of `FR-RUN-013` cannot.
+
+`noisy` and `explore` pass the table `base_params` to their base strategy
+(`FR-STRAT-021`): `{ base = "random", base_params = { p_insurance = 0.2 } }`.
+
+An option that the strategy does not read is rejected by name, in `base_params`
+too. The message says where a misplaced option belongs, or lists the options
+the strategy takes.
 
 **Acceptance:** All built-in names resolve; unknown name errors; `.toml` path resolves.
 
@@ -89,7 +106,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 `Manifest` JSON includes: experiment name, seed, rounds, chunk_size, threads
 used, start/end time (ISO 8601), wall_clock_secs, throughput
 (seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
-ci_95_lower, ci_95_upper, total_rounds, total_hands), software version.
+ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
+with the mean and 95% CI of a shoe's net, `FR-STRAT-025`), software version.
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 
@@ -119,6 +137,7 @@ point's `config_id` is its position in that order.
 **Constraints:**
 - Each point is a complete config in its own right: if any point is invalid
   (e.g. `decks = 9`), the error names the point and its values.
+- A seat param the seat's strategy does not read is an error (`FR-RUN-002`).
 - At most 100,000 points.
 
 **Acceptance:**
@@ -206,22 +225,31 @@ reduced rounds.
 
 ### FR-RUN-015 — `bjsim validate` checks an experiment without simulating
 
-**Status:** draft
+**Status:** active
 
 `bjsim validate <experiment.toml>` reports configuration errors and
 rule/chart mismatches (SPEC §10) and plays no rounds.
 
 **Constraints:**
 - It rejects exactly what `bjsim run` would reject, with the same message.
+  A run makes the same check on every sweep point before it plays or writes
+  anything. Trouble writing the output only shows in a run.
+- Warnings do not make it fail.
 - It shows the chart warnings of `FR-STRAT-022` and `FR-STRAT-023`, and cells
-  the active rules cannot play (`FR-ENGINE-007`).
+  the active rules cannot play (`FR-ENGINE-007`). A run shows them too.
 
 ### FR-RUN-016 — `bjsim bench` reports rounds per second
 
-**Status:** draft
+**Status:** active
 
 `bjsim bench [--strategy id]` measures and prints rounds per second (SPEC
 §10).
+
+**Constraints:**
+- One seat on one thread with no output, under the rules of the `NFR-RUN-001`
+  test. The strategy is `book_card` unless given, and takes no parameters.
+- The run grows until it takes long enough to time, since strategies differ in
+  speed by a factor of a thousand.
 
 ### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
 

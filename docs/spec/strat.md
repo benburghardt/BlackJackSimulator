@@ -22,7 +22,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-005` | DealerMimic: hit below 17, never doubles/splits/surrenders | active |
 | `FR-STRAT-006` | RandomStrategy: uniform over legal actions | active |
 | `FR-STRAT-007` | NoisyStrategy: error_rate probability of random other action | active |
-| `FR-STRAT-008` | ExploreStrategy: first decision random, then follows base | active |
+| `FR-STRAT-008` | ExploreStrategy: first play on the original hand random, then follows base | active |
 | `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
 | `NFR-STRAT-001` | CloneBox enables Box<dyn Strategy> cloning for oracle look-ahead | active |
 | `FR-STRAT-010` | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning | active |
@@ -35,16 +35,16 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
 | `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
 | `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | active |
-| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
-| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
-| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
-| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
-| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
-| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
-| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
-| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
-| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
-| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | active |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | active |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
+| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -128,12 +128,13 @@ Uniform over legal actions. Insurance/even-money with configurable
 Wraps a base strategy. With `error_rate` probability, picks a uniformly
 random *other* legal action instead of the base action.
 
-### FR-STRAT-008 — ExploreStrategy: first decision random, then follows base
+### FR-STRAT-008 — ExploreStrategy: first play on the original hand random, then follows base
 
 **Status:** active
 
-First decision of each hand is random (detected via `num_cards == 2`), then
-follows the base strategy. Stateless — no per-hand tracking needed.
+The first play on the original two cards is random, then the base strategy
+plays, split hands included. `scope` can widen this (`FR-STRAT-018`). Insurance
+and even money are always the base strategy's.
 
 ### FR-STRAT-009 — bjsim strategy show prints chart grid
 
@@ -235,6 +236,10 @@ highest. Two modes:
 
 Insurance/even-money: accepts exactly when the hole card reveals dealer BJ.
 
+Asked about early surrender, it weighs giving up half a bet against what follows
+a refusal: a dealer blackjack then costs the bet, less what insurance pays if the
+seat will take it (`FR-STRAT-017`).
+
 When the hole card is `None` (ENHC rules — no hole card dealt yet), falls back
 to probabilistic `dealer_dist` with peek conditioning, like basic strategy.
 
@@ -253,8 +258,10 @@ Tie-break order: Stand > Hit > Double > Split > Surrender. At most one
 oracle_shoe per table (enforced by the config loader; nested oracles would
 recurse without bound).
 
-Insurance/even-money: checks the hole card for dealer BJ (available via
-table clone).
+`noisy` and `explore` can wrap it. A wrapped oracle counts toward the limit, and
+plans each round as if the wrapper added no random plays.
+
+Insurance/even-money: taken exactly when the hole card gives the dealer BJ.
 
 Privileges: `HOLE_CARD | SHOE_ORDER`. Context provided via `set_oracle_context`
 before each decision call.
@@ -280,11 +287,10 @@ The three validations of SPEC §7 run as statistical tests, at least as large
 and as strict as given there. They are slow, so they are ignored by default.
 
 **Constraints:**
-- The `explore` comparison (SPEC §7, validation 3) leaves out the pairs the
-  chart splits, and the split action everywhere. `explore` also randomizes the
-  first decision of each split hand, so its runs hold no value for "split, then
-  play well". A second test covers those cells: it plays every action of every
-  cell on the same shoes.
+- The `explore` comparison (SPEC §7, validation 3) covers every cell and every
+  action, splits included: only the play on the original two cards is random,
+  and the chart plays the hands after a split (`FR-STRAT-018`). A second,
+  sharper test plays every action of every cell on the same shoes.
 - With one or two decks, a few computed cells are not the best play or differ
   from the published chart, because drawn cards are not removed from the shoe
   ([ADR-0010](../decisions/0010-limits-of-the-ev-approximation.md)). The tests
@@ -295,54 +301,53 @@ and as strict as given there. They are slow, so they are ignored by default.
 
 ### FR-STRAT-017 — Each seat can set insurance to never, always or a probability
 
-**Status:** draft
+**Status:** active
 
 A seat's insurance setting is `"never"`, `"always"` or `{ p = 0.x }` (SPEC
 §6.5) and overrides what its strategy would do. Without it, every strategy
 declines insurance except the oracles, `random` (`FR-STRAT-019`) and the
 count-based strategies below.
 
+Strategies that weigh declining early surrender against what follows count the
+insurance the setting will take (`FR-STRAT-015`, `FR-STRAT-025`,
+`FR-STRAT-026`).
+
 It does not govern even money, and giving a seat both `insurance` and
 `p_insurance` is an error at load.
 
 ### FR-STRAT-018 — explore scope is the first decision or every decision
 
-**Status:** draft
+**Status:** active
 
 `scope = "all"` randomizes every play of the round. The data for discovering
 basic strategy uses it (`FR-IO-020`).
 
 `scope = "first_decision"`, the default, randomizes only the first
 play on the original two cards, then follows `base`, on split hands too. This
-narrows today's behavior (`FR-STRAT-008`), which also randomizes the first
-play of each split hand, and matches the one sample per round that Action_EV
-takes (D-014).
+matches the one sample per round that Action_EV takes (D-014).
 
 ### FR-STRAT-019 — random takes insurance half the time unless told otherwise
 
-**Status:** draft
+**Status:** active
 
-`p_insurance` defaults to 0.5 in an experiment file (SPEC §6.5). Today an
-omitted value means 0.
+`p_insurance` defaults to 0.5 in an experiment file (SPEC §6.5).
 
 ### FR-STRAT-020 — dealer_mimic follows the table's soft-17 rule unless told otherwise
 
-**Status:** draft
+**Status:** active
 
-`hit_soft_17` defaults to the table's `dealer_hits_soft_17` (SPEC §6.5). Today
-an omitted value means false, whatever the table does.
+`hit_soft_17` defaults to the table's `dealer_hits_soft_17` (SPEC §6.5).
 
 ### FR-STRAT-021 — noisy and explore can configure their base strategy
 
-**Status:** draft
+**Status:** active
 
 Parameters for the base strategy of `noisy` or `explore` can be given in the
-experiment file and reach it. Today they are dropped and the base always runs
-with its defaults.
+experiment file and reach it.
 
 ### FR-STRAT-022 — A chart used under rules it does not apply to gives a warning
 
-**Status:** draft
+**Status:** active
 
 A chart file's `applies_to` (SPEC §6.2) is compared with the active rules, and
 each mismatch gives a warning naming the rule and both values. The run
@@ -350,14 +355,14 @@ continues.
 
 ### FR-STRAT-023 — Loading a chart reports the rows filled in by default
 
-**Status:** draft
+**Status:** active
 
 When a chart file leaves rows out, the user is told which rows took the
 defaults of `FR-STRAT-003`.
 
 ### FR-STRAT-024 — Illustrious 18: play deviates from basic strategy by the Hi-Lo true count
 
-**Status:** draft
+**Status:** active
 
 Plays basic strategy except for the 18 published Hi-Lo deviations known as the
 Illustrious 18, each applied when the true count reaches its index. One of the
@@ -368,14 +373,37 @@ Illustrious 18, each applied when the true count reaches its index. One of the
   beside them. Under rules they do not cover, the strategy still runs, with a
   warning.
 - Uses only the count a player at the table would have.
+- The strategy is `illustrious_18`. Its basic strategy is `basic_computed` for
+  the rules in play.
+- A deviation is played when the unrounded true count of `FR-ENGINE-002` equals
+  or exceeds its index, or, for the five hands that basic strategy stands on,
+  when it is below. With whole-number indices this is the same as flooring the
+  count (D-016).
+- Where basic strategy surrenders or splits, that comes first.
+- Even money follows the insurance index: at a 3:2 payout it is the same bet.
+- The indices cover 4 to 6 decks, S17, double after split and a dealer who
+  peeks. The sources give the same numbers for 4 and for 6 decks.
 
 **Acceptance:** Each deviation has a test on either side of its index.
+
+**Notes:** The gain over `basic_computed` per round at flat bets, with six decks,
+late surrender, double after split, 75% penetration and one seat (standard
+errors in brackets). It is about a quarter of what `FR-STRAT-026` gains.
+
+| | From play | From insurance | Total |
+|---|---|---|---|
+| S17 | 0.00056 (0.00002) | 0.00012 (0.00001) | 0.00067 (0.00002) |
+| H17, not covered | 0.00044 (0.00002) | 0.00012 (0.00001) | 0.00056 (0.00002) |
+
+These are expected values from about 345,000 rounds. Under S17, the results of
+400 million rounds for each strategy agree: 0.00070 (0.00008). Both measurements
+are ignored release tests.
 
 **Depends on:** `FR-STRAT-012`
 
 ### FR-STRAT-025 — Whole-shoe oracle plays the best game for a known card order
 
-**Status:** draft
+**Status:** active
 
 **Owner's intent:** an oracle that knows every card in the shoe and its order,
 and plays the theoretically perfect game for that arrangement. It serves as
@@ -384,26 +412,37 @@ training data.
 
 `oracle_shoe` (`FR-STRAT-016`) takes an `objective`:
 
-- `"round"`: the best net for the current round, as today. An omitted
-  objective still means this, so existing experiments keep their meaning.
+- `"round"` (the default): the best net for the current round.
 - `"shoe"`: the best total net for its seat from the current position to the
   cut card. An optional `round_cost` (default 0) is subtracted for each round
-  played, which finds the plan with the highest average per round.
+  played. At the right cost, about the average it then achieves, this finds
+  the plan with the highest average per round.
 
 **Constraints:**
-- `shoe` is the headline oracle in comparisons, including the shipped
-  value-of-information experiments (`FR-RUN-014`).
+- `shoe` is the headline oracle in comparisons, by the owner's choice,
+  including the shipped value-of-information experiments (`FR-RUN-014`).
 - `shoe` is the ceiling per shoe, not strictly per round, so results report
-  both net per round and net per shoe.
+  both net per round and net per shoe. A shoe cut short by the end of a chunk
+  is left out of the per-shoe figure.
+- For `shoe`, quote the confidence interval per shoe. The one per round treats
+  rounds as independent, but the plan trades the rounds of a shoe against each
+  other.
 - A round that ends at or past the cut ends the plan: the next shoe is unknown.
+  So does one that runs out of cards and reshuffles (`FR-ENGINE-009`), though
+  the oracle foresees the refilled cards for the rest of that round.
 - The plan is kept for the shoe, and solved again if play is not where the
   plan expected.
-- An unknown objective is rejected at load. So is `shoe` beside a `random`,
-  `noisy` or `explore` seat, whose play cannot be predicted. The limit of one
-  oracle per table stays.
+- An unknown objective is rejected at load. So is `shoe` at a table with a
+  `random`, `noisy` or `explore` seat, or any other whose answers do not follow
+  from its view alone, such as one with `insurance = { p = 0.x }`. The oracle's
+  own seat counts: `noisy` or `explore` around a `shoe` oracle is rejected too.
+  The limit of one oracle per table stays.
+- `round_cost` is 0 or more, and is rejected without `shoe`.
 - Under either objective, the look-ahead gives other seats the same view they
-  get in play. Today it leaves out the hole card, so an `oracle_hole` neighbor
-  is mispredicted (found by reading the code, not reproduced).
+  get in play, hole card included for a seat allowed to see it.
+- The look-ahead asks the oracle's own seat about insurance and even money too,
+  so a seat that overrides its oracle's answer (`FR-STRAT-017`) is planned for
+  as it will play.
 
 **Acceptance:**
 - Equals brute force on at least 1,000 random small shoes.
@@ -419,7 +458,7 @@ with prototype results
 
 ### FR-STRAT-026 — Perfect counter plays by the exact composition of the unseen cards
 
-**Status:** draft
+**Status:** active
 
 **Owner's intent:** the theoretical best a card counter can do. It knows the
 exact composition of every card it has not seen, but no future card and not
@@ -432,7 +471,9 @@ card together (`FR-ENGINE-002`).
 **Constraints:**
 - Each card drawn while evaluating is removed from the composition. After a
   peek, both the player's draws and the dealer's hand are conditioned on the
-  dealer not having blackjack. Early surrender is weighed before the peek.
+  dealer not having blackjack. Early surrender is weighed before the peek,
+  where declining it keeps the right to a worthwhile insurance bet, or to
+  whatever the seat's own setting does instead (`FR-STRAT-017`).
 - It takes insurance exactly when the chance of a ten is above 1/3, and even
   money when (1 − p) × blackjack payout is below 1, where p is the chance of a
   dealer blackjack.
@@ -442,8 +483,17 @@ card together (`FR-ENGINE-002`).
   re-evaluated at every decision.
 - It has its own EV calculation. The `basic_computed` one keeps the
   composition fixed (D-003, D-004) and stays as it is.
-- It needs to know how many hands its seat currently holds, which the decision
-  view does not carry today.
+- The fixed play after a split is the better of splitting again whenever
+  possible and never doing so.
+- ENHC is supported. A dealer blackjack counts as losing every bet, or one bet
+  for the seat under `original_bet_only`.
+- The decision view tells it how many hands its seat holds, which limits
+  further splits.
+- The EV of every legal action is available to other code, for training labels
+  (`FR-IO-020`).
+- When the unseen cards run out while evaluating, the hand stands as it is. The
+  engine would reshuffle the discards (`FR-ENGINE-009`), so values near the end
+  of a very deep shoe are approximate.
 
 **Acceptance:**
 - Non-pair EVs match the published
@@ -454,11 +504,27 @@ card together (`FR-ENGINE-002`).
 - Swapping the hidden hole card with an undealt card never changes a decision.
 - Insurance follows the rule above on either side of 1/3.
 
-**Notes:** A design prototype, not repo code, played about 970 rounds per
-second per core under S17. It gained 0.0022 units per round over
-`basic_computed` from play and 0.00024 from insurance. At flat bets that is
-too small to see in ordinary run lengths (SPEC §1.3), so compare the two
-strategies' EVs decision by decision as well as their realized results.
+**Notes:** The gain over `basic_computed`, in expectation per round, with six
+decks, late surrender, double after split, 75% penetration and one seat (about
+345,000 rounds each, standard errors in brackets):
+
+| | From play | From insurance |
+|---|---|---|
+| S17 | 0.00219 (0.00003) | 0.00023 (0.00001) |
+| H17 | 0.00207 (0.00003) | 0.00023 (0.00001) |
+
+At flat bets that is too small to see in ordinary run lengths (SPEC §1.3), so
+the ignored release tests compare the two strategies' EVs decision by decision.
+They also measure speed: about 3,500 rounds per second on one thread at best,
+and 1,000–2,500 while other builds shared the machine.
+
+It is a costly neighbor for `oracle_shoe`, whose look-ahead asks it again on
+every line it tries. On a shared machine, six decks and H17, a table of the two
+played about 70 rounds per second under `round` and 35–55 under `shoe`. With
+`book_card` in its place it played about 12,000 and 1,700–4,200.
+
+The published split columns come from another approximation. Where splitting is
+the right play they agree within 0.001.
 
 **Decision:** [ADR-0009](../decisions/0009-oracle-shoe-objective-and-counter-split-ev.md)
 

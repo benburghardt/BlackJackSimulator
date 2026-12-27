@@ -414,7 +414,7 @@ mod tests {
         let mut replay = RunReplay::new(config.clone()).unwrap();
         for (chunk, rounds) in [(0, 250), (1, 250), (2, 150)] {
             assert_eq!(config.rounds_in_chunk(chunk), rounds);
-            let mut collector = RoundCollector::new(chunk as u32, bj_strategy::book_card(), false, 104);
+            let mut collector = RoundCollector::new(chunk as u32, crate::ReferenceCharts::for_rules(&config.rules), 104);
             run_chunk(&config.rules, &strategies, seed, chunk, rounds, Some(&mut collector), 1, None, None);
 
             let mut replayed = Vec::new();

@@ -176,7 +176,8 @@ values in §4.
 
 **Status:** active
 **Behavior:** `Shoe::from_order(Vec<u8>)` builds a shoe with a predetermined
-card order, dealing from the front. Used exclusively in tests.
+card order, dealing from the front. Its cut card is at the end unless placed
+with `with_cut`. Used exclusively in tests.
 
 **Acceptance:**
 - Cards dealt from a stacked shoe match the input order exactly.
@@ -231,11 +232,9 @@ push if the dealer also has blackjack, otherwise the blackjack payout.
 
 ### FR-ENGINE-011 — Even money is offered only when the rules turn it on
 
-**Status:** draft
+**Status:** active
 **Behavior:** `even_money_offered` defaults to false. A player blackjack against
 an ace is then offered insurance, like any other hand.
-
-**Notes:** Today the default is true.
 
 **Depends on:** `FR-ENGINE-007`
 
@@ -249,6 +248,10 @@ allocation occurs during a round, with one exception: refilling an exhausted
 shoe mid-round (`FR-ENGINE-009`) allocates. That needs few decks, many seats or
 deep penetration. Verified with a counting allocator in a test, on shoes that do
 not run out.
+
+This covers the engine, the driver and the strategies that look a play up or
+draw it at random, `illustrious_18` included. `perfect_counter`, `oracle_hole`
+and `oracle_shoe` allocate working memory while they calculate a decision.
 
 ---
 

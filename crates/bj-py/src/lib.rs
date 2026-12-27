@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use bj_core::{Action, Rules};
-use bj_sim::config::SeatConfig;
+use bj_sim::config::{flatten_seat_params, SeatConfig};
 use bj_sim::{AgentEnv, AgentObs, EnvStep, RunOverrides};
 
 /// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
@@ -51,6 +51,7 @@ fn run_json(
         "output_dir": outcome.output_dir.as_ref().map(|d| d.display().to_string()),
         "summary_path": outcome.summary_path.as_ref().map(|d| d.display().to_string()),
         "points": points,
+        "warnings": outcome.warnings,
     });
     Ok(json.to_string())
 }
@@ -66,6 +67,9 @@ type StepTuple<'py> = (Option<Bound<'py, PyDict>>, f64, bool, Bound<'py, PyDict>
 #[pyclass(unsendable, module = "bjsim._bjsim")]
 struct NativeEnv {
     inner: AgentEnv,
+    /// [FR-STRAT-022] [FR-STRAT-023]
+    #[pyo3(get)]
+    warnings: Vec<String>,
 }
 
 #[pymethods]
@@ -77,8 +81,10 @@ impl NativeEnv {
     fn new(rules_json: &str, seats_json: &str, seed: u64) -> PyResult<Self> {
         let rules = parse_rules(rules_json)?;
         let seats = parse_seats(seats_json)?;
-        let inner = AgentEnv::new(rules, seats, seed).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(NativeEnv { inner })
+        let value_error = |e: bj_sim::SimError| PyValueError::new_err(e.to_string());
+        let warnings = bj_sim::resolve::chart_warnings(&seats, &rules).map_err(value_error)?;
+        let inner = AgentEnv::new(rules, seats, seed).map_err(value_error)?;
+        Ok(NativeEnv { inner, warnings })
     }
 
     fn reset<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
@@ -205,8 +211,8 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
                 Some(serde_json::Value::String(name)) => name,
                 _ => return Err(PyValueError::new_err("each seat needs a \"strategy\" string")),
             };
-            if let Some(serde_json::Value::Object(inner)) = s.remove("params") {
-                s.extend(inner);
+            if s.get("params").is_some_and(|p| p.is_null()) {
+                s.remove("params");
             }
             let mut params = HashMap::new();
             for (k, v) in s {
@@ -214,6 +220,8 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
                     .map_err(|e| PyValueError::new_err(format!("seat param {k:?}: {e}")))?;
                 params.insert(k, tv);
             }
+            let params =
+                flatten_seat_params(params).map_err(|e| PyValueError::new_err(e.to_string()))?;
             Ok(SeatConfig { strategy, params })
         })
         .collect()

@@ -2,13 +2,32 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
-    Strategy,
+    book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    ExploreStrategy, IllustriousStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
+    Strategy, WithInsurance,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
 use crate::error::SimError;
+
+/// The built-in strategies with the options each reads. A `.toml` chart path is
+/// a strategy too, and reads none. [FR-RUN-002]
+pub const STRATEGIES: &[(&str, &[&str])] = &[
+    ("book_card", &[]),
+    ("basic_computed", &[]),
+    ("dealer_mimic", &["hit_soft_17"]),
+    ("random", &["p_insurance"]),
+    ("noisy", &["base", "base_params", "error_rate"]),
+    ("explore", &["base", "base_params", "scope"]),
+    ("oracle_hole", &["mode"]),
+    ("oracle_shoe", &["objective", "round_cost"]),
+    ("illustrious_18", &[]),
+    ("perfect_counter", &[]),
+];
+
+/// Options of the seat itself, whatever its strategy. [FR-STRAT-017]
+const SEAT_OPTIONS: &[&str] = &["insurance"];
 
 /// Process-level cache for computed basic strategy charts, keyed by rules hash.
 /// Avoids recomputing the chart on every thread. [NFR-STRAT-002]
@@ -35,6 +54,16 @@ fn rules_hash(rules: &Rules) -> u64 {
     h.finish()
 }
 
+/// The `basic_computed` chart for these rules, computed once per rules hash
+/// and process. [NFR-STRAT-002]
+pub(crate) fn computed_chart(rules: &Rules) -> bj_strategy::CompiledChart {
+    let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
+    cache
+        .entry(rules_hash(rules))
+        .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
+        .clone()
+}
+
 /// Resolve every seat of an experiment, rejecting tables that cannot be played.
 pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>, SimError> {
     let strategies = config
@@ -43,19 +72,143 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         .map(|seat| resolve_strategy(seat, &config.rules))
         .collect::<Result<Vec<_>, _>>()?;
 
-    // At most one oracle_shoe per table. [FR-STRAT-016]
-    if strategies.iter().filter(|s| s.id() == "oracle_shoe").count() > 1 {
+    // At most one oracle_shoe per table, wrapped ones included. [FR-STRAT-016]
+    let oracles = strategies.iter().filter(|s| s.privileges().contains(Privileges::SHOE_ORDER));
+    if oracles.count() > 1 {
         return Err(SimError::Config(
             "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
         ));
     }
+    reject_unpredictable_seats(&strategies)?;
     Ok(strategies)
+}
+
+/// What to tell the user about the charts and indices the seats play from, each
+/// message once. [FR-STRAT-022] [FR-STRAT-023] [FR-STRAT-024] [FR-ENGINE-007]
+pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>, SimError> {
+    let mut out = Vec::new();
+    for seat in seats {
+        let mut seat = seat.clone();
+        while matches!(seat.strategy.as_str(), "noisy" | "explore") {
+            seat = base_seat(&seat)?;
+        }
+        let (kind, warnings) = match seat.strategy.as_str() {
+            "book_card" => ("chart", book_card().unplayable_cells(rules)),
+            "illustrious_18" => ("strategy", IllustriousStrategy::warnings(rules)),
+            path if path.ends_with(".toml") => {
+                ("chart", read_chart_file(Path::new(path))?.warnings(Some(rules)))
+            }
+            _ => continue,
+        };
+        for warning in warnings {
+            let warning = format!("{kind} {}: {warning}", seat.strategy);
+            if !out.contains(&warning) {
+                out.push(warning);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A whole-shoe oracle plans rounds ahead, so every seat's answers must be
+/// predictable. That includes its own: `noisy` around one, for example, would
+/// not play the plan. [FR-STRAT-025]
+fn reject_unpredictable_seats(strategies: &[Box<dyn Strategy>]) -> Result<(), SimError> {
+    if !strategies.iter().any(|s| s.needs_predictable_table()) {
+        return Ok(());
+    }
+    match strategies.iter().position(|s| !s.is_predictable()) {
+        None => Ok(()),
+        Some(i) => Err(SimError::Config(format!(
+            "oracle_shoe with objective \"shoe\" needs a table it can predict, and the play of \
+             seat {i} ({}) cannot be predicted",
+            strategies[i].id()
+        ))),
+    }
+}
+
+/// The `objective` and `round_cost` params of an `oracle_shoe` seat. [FR-STRAT-025]
+fn oracle_objective(
+    params: &std::collections::HashMap<String, toml::Value>,
+) -> Result<OracleObjective, SimError> {
+    let round_cost = get_f64_param(params, "round_cost", 0.0)?;
+    if !round_cost.is_finite() || round_cost < 0.0 {
+        return Err(SimError::Strategy(format!(
+            "oracle_shoe round_cost must be 0 or more, got {round_cost}"
+        )));
+    }
+    match get_string_param(params, "objective")?.as_deref() {
+        None | Some("round") if params.contains_key("round_cost") => Err(SimError::Strategy(
+            "oracle_shoe round_cost needs objective = \"shoe\"".into(),
+        )),
+        None | Some("round") => Ok(OracleObjective::Round),
+        Some("shoe") => Ok(OracleObjective::Shoe { round_cost }),
+        Some(other) => Err(SimError::Strategy(format!(
+            "oracle_shoe objective must be \"round\" or \"shoe\", got {other:?}"
+        ))),
+    }
 }
 
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]
 pub fn resolve_strategy(
     seat: &SeatConfig,
     rules: &Rules,
+) -> Result<Box<dyn Strategy>, SimError> {
+    check_options(seat, None)?;
+    let insurance = insurance_setting(seat)?;
+    let strategy = resolve_unwrapped(seat, rules, insurance)?;
+    Ok(match insurance {
+        Some(setting) => Box::new(WithInsurance::new(strategy, setting)),
+        None => strategy,
+    })
+}
+
+/// The options a strategy reads, or `None` for an unknown strategy.
+fn strategy_options(strategy: &str) -> Option<&'static [&'static str]> {
+    if strategy.ends_with(".toml") {
+        return Some(&[]);
+    }
+    STRATEGIES.iter().find(|(name, _)| *name == strategy).map(|(_, options)| *options)
+}
+
+/// Reject an option that nothing would read. `wrapper` is the strategy whose
+/// `base_params` these are, or `None` for the seat's own. [FR-RUN-002]
+fn check_options(seat: &SeatConfig, wrapper: Option<&str>) -> Result<(), SimError> {
+    let name = &seat.strategy;
+    let Some(own) = strategy_options(name) else {
+        return Err(SimError::Strategy(format!("unknown strategy: {name:?}")));
+    };
+    let of_seat = if wrapper.is_none() { SEAT_OPTIONS } else { &[] };
+    let known = [own, of_seat].concat();
+    // The first in order, so that the message does not vary between runs.
+    let Some(key) = seat.params.keys().filter(|k| !known.contains(&k.as_str())).min() else {
+        return Ok(());
+    };
+
+    let reads = |strategy: Option<&str>| {
+        strategy.and_then(strategy_options).is_some_and(|options| options.contains(&key.as_str()))
+    };
+    let base = seat.params.get("base").and_then(|b| b.as_str()).filter(|_| own.contains(&"base"));
+    let hint = if wrapper.is_some() && SEAT_OPTIONS.contains(&key.as_str()) {
+        "it belongs on the seat, not in 'base_params'".to_string()
+    } else if reads(base) {
+        format!("it belongs in 'base_params', with the options of the base {}", base.unwrap_or_default())
+    } else if reads(wrapper) {
+        format!("it belongs beside 'base', with the options of {}", wrapper.unwrap_or_default())
+    } else if known.is_empty() {
+        "it takes none".to_string()
+    } else {
+        format!("it takes {}", known.join(", "))
+    };
+    Err(SimError::Strategy(format!("unknown option '{key}' for {name}: {hint}")))
+}
+
+/// The seat's strategy, before its `insurance` setting is applied. The setting
+/// is still given to a strategy whose plays depend on it, a base included.
+fn resolve_unwrapped(
+    seat: &SeatConfig,
+    rules: &Rules,
+    insurance: Option<InsuranceSetting>,
 ) -> Result<Box<dyn Strategy>, SimError> {
     let das = rules.double_after_split;
 
@@ -65,47 +218,34 @@ pub fn resolve_strategy(
             Ok(Box::new(ChartStrategy::new(chart, das)))
         }
         "basic_computed" => {
-            // Check the process-level cache first; compute once if missing. [NFR-STRAT-002]
-            let hash = rules_hash(rules);
-            let chart = {
-                let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
-                cache
-                    .entry(hash)
-                    .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
-                    .clone()
-            };
-            Ok(Box::new(ChartStrategy::new(chart, das)))
+            Ok(Box::new(ChartStrategy::new(computed_chart(rules), das)))
         }
         "dealer_mimic" => {
-            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
+            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", rules.dealer_hits_soft_17)?; // [FR-STRAT-020]
             Ok(Box::new(DealerMimic::new(hit_soft_17)))
         }
         "random" => {
-            let p_insurance = get_f64_param(&seat.params, "p_insurance", 0.0)?;
+            let p_insurance = get_probability(&seat.params, "p_insurance", 0.5)?; // [FR-STRAT-019]
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| SimError::Strategy("noisy strategy requires 'base' param".into()))?;
-            let error_rate = get_f64_param(&seat.params, "error_rate", 0.0)?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
-            };
-            let base = resolve_strategy(&base_seat, rules)?;
+            let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
+            let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
         "explore" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| {
-                    SimError::Strategy("explore strategy requires 'base' param".into())
-                })?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
+            let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
+            // [FR-STRAT-018]
+            let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
+                None | Some("first_decision") => ExploreScope::FirstDecision,
+                Some("all") => ExploreScope::All,
+                Some(other) => {
+                    return Err(SimError::Strategy(format!(
+                        "explore scope must be 'first_decision' or 'all', got {other:?}"
+                    )))
+                }
             };
-            let base = resolve_strategy(&base_seat, rules)?;
-            Ok(Box::new(ExploreStrategy::new(base)))
+            Ok(Box::new(ExploreStrategy::new(base).with_scope(scope)))
         }
         "oracle_hole" => {
             let mode_str = get_string_param(&seat.params, "mode")?
@@ -120,9 +260,15 @@ pub fn resolve_strategy(
                     )));
                 }
             };
-            Ok(Box::new(OracleHoleStrategy::new(rules, mode)))
+            Ok(Box::new(OracleHoleStrategy::with_insurance(rules, mode, insurance)))
         }
-        "oracle_shoe" => Ok(Box::new(OracleShoeStrategy::new())),
+        "oracle_shoe" => {
+            Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
+        }
+        // [FR-STRAT-024]
+        "illustrious_18" => Ok(Box::new(IllustriousStrategy::new(computed_chart(rules), das))),
+        // [FR-STRAT-026]
+        "perfect_counter" => Ok(Box::new(PerfectCounterStrategy::with_insurance(rules, insurance))),
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {
@@ -137,6 +283,57 @@ pub fn resolve_strategy(
             }
         }
     }
+}
+
+/// A seat's `insurance`: `"never"`, `"always"` or `{ p = 0.x }`. [FR-STRAT-017]
+fn insurance_setting(seat: &SeatConfig) -> Result<Option<InsuranceSetting>, SimError> {
+    let setting = match seat.params.get("insurance") {
+        None => return Ok(None),
+        Some(toml::Value::String(s)) if s == "never" => InsuranceSetting::Never,
+        Some(toml::Value::String(s)) if s == "always" => InsuranceSetting::Always,
+        Some(toml::Value::Table(t)) if t.len() == 1 && t.contains_key("p") => {
+            let p = get_probability(&t.clone().into_iter().collect(), "p", 0.0)
+                .map_err(|e| SimError::Strategy(format!("insurance: {e}")))?;
+            InsuranceSetting::Probability(p)
+        }
+        Some(other) => {
+            return Err(SimError::Strategy(format!(
+                "insurance must be \"never\", \"always\" or {{ p = 0.x }}, got {other}"
+            )))
+        }
+    };
+    if sets_p_insurance(&seat.params) {
+        return Err(SimError::Strategy(
+            "a seat sets both 'insurance' and 'p_insurance'; give only one".into(),
+        ));
+    }
+    Ok(Some(setting))
+}
+
+/// Whether a seat's params, or those of a strategy it wraps, set `p_insurance`.
+fn sets_p_insurance<'a>(params: impl IntoIterator<Item = (&'a String, &'a toml::Value)>) -> bool {
+    params.into_iter().any(|(key, value)| match value {
+        toml::Value::Table(base) if key == "base_params" => sets_p_insurance(base),
+        _ => key == "p_insurance",
+    })
+}
+
+/// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
+/// `base_params` table. [FR-STRAT-021]
+fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
+    let strategy = get_string_param(&seat.params, "base")?.ok_or_else(|| {
+        SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
+    })?;
+    let params = match seat.params.get("base_params") {
+        Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
+        Some(other) => {
+            return Err(SimError::Strategy(format!("param 'base_params' must be a table, got {other}")))
+        }
+        None => Default::default(),
+    };
+    let base = SeatConfig { strategy, params };
+    check_options(&base, Some(&seat.strategy))?;
+    Ok(base)
 }
 
 fn get_bool_param(
@@ -161,11 +358,21 @@ fn get_f64_param(
     match params.get(key) {
         Some(toml::Value::Float(f)) => Ok(*f),
         Some(toml::Value::Integer(i)) => Ok(*i as f64),
-        Some(other) => Err(SimError::Strategy(format!(
-            "param '{key}' must be a number, got {other}"
-        ))),
+        Some(other) => Err(SimError::Strategy(format!("param '{key}' must be a number, got {other}"))),
         None => Ok(default),
     }
+}
+
+fn get_probability(
+    params: &std::collections::HashMap<String, toml::Value>,
+    key: &str,
+    default: f64,
+) -> Result<f64, SimError> {
+    let p = get_f64_param(params, key, default)?;
+    if !(0.0..=1.0).contains(&p) {
+        return Err(SimError::Strategy(format!("param '{key}' must be between 0 and 1, got {p}")));
+    }
+    Ok(p)
 }
 
 fn get_string_param(
@@ -304,6 +511,73 @@ mod tests {
             params,
         };
         assert!(resolve_strategy(&seat, &default_rules()).is_err());
+    }
+
+    fn oracle_shoe_with(params: &str) -> Result<Box<dyn Strategy>, SimError> {
+        let params = toml::from_str(params).unwrap();
+        resolve_strategy(&SeatConfig { strategy: "oracle_shoe".into(), params }, &default_rules())
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn oracle_shoe_accepts_known_objectives_only() {
+        assert!(oracle_shoe_with("objective = 'round'").is_ok());
+        assert!(oracle_shoe_with("objective = 'shoe'").is_ok());
+        assert!(oracle_shoe_with("objective = 'shoe'\nround_cost = 1.59").is_ok());
+        for bad in [
+            "objective = 'day'",
+            "objective = 1",
+            "objective = 'shoe'\nround_cost = 'a lot'",
+            "objective = 'shoe'\nround_cost = -1",
+            "objective = 'shoe'\nround_cost = inf",
+            "objective = 'round'\nround_cost = 1",
+            "round_cost = 1",
+        ] {
+            assert!(oracle_shoe_with(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn whole_shoe_oracle_rejects_unpredictable_neighbors() {
+        let table = |objective: &str, neighbor: &str| {
+            let toml = format!(
+                "[experiment]\nname = 't'\nrounds = 1\nseed = 1\n\
+                 [[seats]]\nstrategy = 'oracle_shoe'\nparams = {{ objective = '{objective}' }}\n\
+                 [[seats]]\n{neighbor}\n"
+            );
+            resolve_seats(&ExperimentConfig::from_toml(&toml).unwrap()).map(|s| s.len())
+        };
+        for neighbor in [
+            "strategy = 'random'",
+            "strategy = 'noisy'\nparams = { base = 'book_card', error_rate = 0.1 }",
+            "strategy = 'explore'\nparams = { base = 'book_card' }",
+        ] {
+            let err = table("shoe", neighbor).unwrap_err().to_string();
+            assert!(err.contains("cannot be predicted"), "{err}");
+            assert_eq!(table("round", neighbor).unwrap(), 2);
+        }
+        for neighbor in ["book_card", "basic_computed", "dealer_mimic", "oracle_hole"] {
+            assert_eq!(table("shoe", &format!("strategy = '{neighbor}'")).unwrap(), 2);
+        }
+        let err = table("round", "strategy = 'oracle_shoe'").unwrap_err().to_string();
+        assert!(err.contains("at most one oracle_shoe"), "{err}");
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn whole_shoe_oracle_cannot_be_wrapped_in_random_play() {
+        let oracle = |objective| -> Box<dyn Strategy> {
+            Box::new(OracleShoeStrategy::with_objective(objective))
+        };
+        let shoe = OracleObjective::Shoe { round_cost: 0.0 };
+        assert!(reject_unpredictable_seats(&[oracle(shoe)]).is_ok());
+        for (objective, ok) in [(OracleObjective::Round, true), (shoe, false)] {
+            let noisy: Box<dyn Strategy> = Box::new(NoisyStrategy::new(oracle(objective), 0.1));
+            let explore: Box<dyn Strategy> = Box::new(ExploreStrategy::new(oracle(objective)));
+            assert_eq!(reject_unpredictable_seats(&[noisy]).is_ok(), ok);
+            assert_eq!(reject_unpredictable_seats(&[explore]).is_ok(), ok);
+        }
     }
 
     #[test]

@@ -85,12 +85,23 @@ mode = "approx"
 #[test]
 #[ignore]
 fn oracle_shoe_throughput() {
-    let toml = r#"
+    for objective in ["round", "shoe"] {
+        oracle_shoe_throughput_for(objective, None, 20_000);
+        // Every line the look-ahead tries asks a neighbor again. [FR-STRAT-026]
+        oracle_shoe_throughput_for(objective, Some("book_card"), 20_000);
+        oracle_shoe_throughput_for(objective, Some("perfect_counter"), 400);
+    }
+}
+
+fn oracle_shoe_throughput_for(objective: &str, neighbor: Option<&str>, rounds: u64) {
+    let neighbor_seat = neighbor.map_or(String::new(), |n| format!("[[seats]]\nstrategy = \"{n}\""));
+    let toml = format!(
+        r#"
 [experiment]
 name = "oracle_shoe_bench"
-rounds = 100
+rounds = {rounds}
 seed = 42
-chunk_rounds = 10
+chunk_rounds = 10_000
 threads = 1
 
 [rules]
@@ -100,8 +111,12 @@ penetration = 0.75
 
 [[seats]]
 strategy = "oracle_shoe"
-"#;
-    let config = ExperimentConfig::from_toml(toml).unwrap();
+params = {{ objective = "{objective}" }}
+
+{neighbor_seat}
+"#
+    );
+    let config = ExperimentConfig::from_toml(&toml).unwrap();
 
     let start = std::time::Instant::now();
     let result = bj_sim::run_experiment(&config, None).unwrap();
@@ -111,7 +126,7 @@ strategy = "oracle_shoe"
     let throughput = seat_rounds / elapsed;
 
     eprintln!(
-        "oracle_shoe: {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
+        "oracle_shoe ({objective}) beside {neighbor:?}: {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
         throughput, elapsed, result.total_rounds,
     );
 }

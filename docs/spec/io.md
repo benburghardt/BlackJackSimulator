@@ -55,6 +55,9 @@ remaining shoe composition, and final net labels.
   1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
   taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
   insurance and even-money rows, which have `allowed_mask` 0.
+- There `book_action` and `basic_action` are always "declined" (5 or 7):
+  neither chart takes either bet. They are never 9, because a hand that made no
+  play decision has no play row.
 - `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
   `decision_idx` identify a row. `decision_idx` counts all of a hand's
   decisions in order, so after an insurance answer the first play is 1. A
@@ -112,6 +115,11 @@ before it.
 
 **Constraints:**
 - A chunk or round outside the run is rejected, naming the last valid index.
+- The manifest stores the config as written, without the defaults that filled
+  the rest. If a default has changed since the run, replay can give other
+  rounds than it recorded. M12 changed several, such as even money
+  (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
+  applies to runs from before it.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.
@@ -154,7 +162,8 @@ Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
 
 Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
 wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
-double/split frequency, insurance taken/won, book agreement rate. Agreement
+double/split frequency, insurance taken/won, book agreement rate, and net per
+completed shoe with its 95% CI (`FR-STRAT-025`). Agreement
 compares the first play of each hand; hands without one are left out.
 
 **Acceptance:** Overview numbers match manifest JSON.
@@ -254,10 +263,10 @@ order.
 
 ### FR-IO-017 — basic_action records what basic_computed would do
 
-**Status:** draft
+**Status:** active
 
 Each decision row's `basic_action` is what `basic_computed` would choose in
-that state under the run's rules. Today the column repeats `book_action`.
+that state under the run's rules.
 
 **Acceptance:** Where the two charts differ, the columns differ.
 
@@ -265,10 +274,10 @@ that state under the run's rules. Today the column repeats `book_action`.
 
 ### FR-IO-018 — Overview reports agreement with basic_computed
 
-**Status:** draft
+**Status:** active
 
 Overview shows each seat's agreement rate with `basic_computed` beside its
-agreement with `book_card` (SPEC §9.4). Today the cell reads "N/A".
+agreement with `book_card` (SPEC §9.4).
 
 **Depends on:** `FR-STRAT-012`
 

@@ -122,7 +122,11 @@ fn write_overview_sheet(
         "Insurance Taken",
         "Insurance Won",
         "Book Agreement",
-        "Book Agreement (basic_computed) <M6>",
+        "basic_computed Agreement",
+        "Shoes",
+        "Mean Net/Shoe",
+        "Net/Shoe 95% CI Lower",
+        "Net/Shoe 95% CI Upper",
     ];
     write_header_row(sheet, 0, &headers)?;
 
@@ -179,14 +183,17 @@ fn write_overview_sheet(
         sheet.write_number(row, 20, acc.insurance_taken as f64)?;
         sheet.write_number(row, 21, acc.insurance_won as f64)?;
 
-        // Book agreement
-        let agreement_rate = if acc.book_comparisons > 0 {
-            acc.book_agreements as f64 / acc.book_comparisons as f64
-        } else {
-            0.0
-        };
-        sheet.write_number_with_format(row, 22, agreement_rate, &pct)?;
-        sheet.write_string(row, 23, "N/A")?; // not implemented; see io.md Out of scope
+        // Agreement with the reference charts [FR-IO-009] [FR-IO-018]
+        let rate = |same: u64, compared: u64| same as f64 / compared.max(1) as f64;
+        sheet.write_number_with_format(row, 22, rate(acc.book_agreements, acc.book_comparisons), &pct)?;
+        sheet.write_number_with_format(row, 23, rate(acc.basic_agreements, acc.basic_comparisons), &pct)?;
+
+        // Net per completed shoe [FR-STRAT-025]
+        let shoe_ci_half = acc.shoe_net.ci_95_half();
+        sheet.write_number(row, 24, acc.shoe_net.count as f64)?;
+        sheet.write_number_with_format(row, 25, acc.shoe_net.mean, &d6)?;
+        sheet.write_number_with_format(row, 26, acc.shoe_net.mean - shoe_ci_half, &d6)?;
+        sheet.write_number_with_format(row, 27, acc.shoe_net.mean + shoe_ci_half, &d6)?;
     }
 
     // Auto-fit column widths.
