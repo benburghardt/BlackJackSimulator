@@ -16,6 +16,9 @@ use crate::error::IoError;
 use crate::excel_writer::{self, SweepSheetPoint};
 use crate::{csv_writer, parquet_writer};
 
+/// The commit this was built from: see `build.rs`. [FR-RUN-019]
+pub const GIT_COMMIT: &str = env!("BJSIM_GIT_COMMIT");
+
 /// Outcome of one sweep point (or the only point of a plain run).
 #[derive(Debug)]
 pub struct PointOutcome {
@@ -29,6 +32,8 @@ pub struct PointOutcome {
 /// Outcome of a whole run.
 #[derive(Debug)]
 pub struct RunOutcome {
+    /// Shared by the manifests and rows of every point. [FR-IO-023]
+    pub run_id: String,
     pub name: String,
     pub is_sweep: bool,
     /// Swept keys in enumeration order; empty without a sweep.
@@ -70,6 +75,7 @@ impl RunOutcome {
             })
             .collect();
         serde_json::json!({
+            "run_id": self.run_id,
             "name": self.name,
             "keys": self.keys,
             "points": points,
@@ -137,6 +143,7 @@ pub fn run_experiment_text(
     let CheckedExperiment { expansion, warnings } = check_experiment_text(text, overrides)?;
     let first = &expansion.points[0].config;
     let name = first.name.clone();
+    let run_id = new_run_id();
     let output = first.output.clone();
     let wants_excel = output.excel_summary;
 
@@ -173,7 +180,7 @@ pub fn run_experiment_text(
         }
 
         let writer = match &point_dir {
-            Some(d) if config.output.wants_row_output() => Some(make_chunk_writer(d, &config.output)?),
+            Some(d) if config.output.wants_row_output() => Some(make_chunk_writer(d, &config.output, &run_id)?),
             _ => None,
         };
 
@@ -185,6 +192,8 @@ pub fn run_experiment_text(
 
         let mut manifest =
             Manifest::build(&config, &result, start, end, threads_used, point.config_toml.clone());
+        manifest.run_id = run_id.clone();
+        manifest.git_commit = GIT_COMMIT.into();
         manifest.sweep_params = point
             .params
             .iter()
@@ -221,6 +230,7 @@ pub fn run_experiment_text(
     }
 
     let mut outcome = RunOutcome {
+        run_id,
         name,
         is_sweep: expansion.is_sweep,
         keys: expansion.keys,
@@ -285,48 +295,55 @@ fn resolve_output_dir(template: &str, name: &str) -> PathBuf {
     PathBuf::from(template.replace("{name}", name).replace("{timestamp}", &timestamp))
 }
 
-/// Build the per-chunk row writer for one point directory. [FR-IO-006]
-fn make_chunk_writer(dir: &Path, output: &OutputConfig) -> Result<Box<ChunkWriterFn>, IoError> {
-    let hands_format = output.hands;
-    let decisions_format = output.decisions;
-    if !hands_format.is_none() {
-        std::fs::create_dir_all(dir.join("hands"))?;
-    }
-    if !decisions_format.is_none() {
-        std::fs::create_dir_all(dir.join("decisions"))?;
-    }
-    let dir = dir.to_path_buf();
-    let to_sim = |e: IoError| SimError::Io(std::io::Error::other(e.to_string()));
+/// A new id for a run: when it started, and a random part for runs that start
+/// together. [FR-IO-023]
+fn new_run_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // The standard library seeds each `RandomState` at random.
+    let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{}-{:08x}", chrono::Utc::now().format("%Y%m%dT%H%M%S"), random as u32)
+}
+
+/// Build the per-chunk row writer for one point directory. Each format has a
+/// directory of its own, so that either can be read as one dataset. [FR-IO-006]
+fn make_chunk_writer(dir: &Path, output: &OutputConfig, run_id: &str) -> Result<Box<ChunkWriterFn>, IoError> {
+    let table_dir = |name: &str, wanted: bool| -> Result<Option<PathBuf>, IoError> {
+        let path = dir.join(name);
+        if wanted {
+            std::fs::create_dir_all(&path)?;
+        }
+        Ok(wanted.then_some(path))
+    };
+    let hands = table_dir("hands", output.hands.wants_parquet())?;
+    let hands_csv = table_dir("hands_csv", output.hands.wants_csv())?;
+    let decisions = table_dir("decisions", output.decisions.wants_parquet())?;
+    let decisions_csv = table_dir("decisions_csv", output.decisions.wants_csv())?;
+    let run_id = run_id.to_string();
 
     Ok(Box::new(move |chunk_idx: u64, hand_rows: &[HandRow], decision_rows: &[DecisionRow]| {
-        // [FR-IO-001]
-        if !hand_rows.is_empty() {
-            let d = dir.join("hands");
-            if hands_format.wants_parquet() {
-                parquet_writer::write_hands_parquet(&d.join(format!("part-{chunk_idx:06}.parquet")), hand_rows)
-                    .map_err(to_sim)?;
+        let part = |dir: &Path, extension: &str| dir.join(format!("part-{chunk_idx:06}.{extension}"));
+        let write = || -> Result<(), IoError> {
+            // [FR-IO-001]
+            if !hand_rows.is_empty() {
+                if let Some(d) = &hands {
+                    parquet_writer::write_hands_parquet(&part(d, "parquet"), &run_id, hand_rows)?;
+                }
+                if let Some(d) = &hands_csv {
+                    csv_writer::write_hands_csv(&part(d, "csv"), &run_id, hand_rows)?;
+                }
             }
-            if hands_format.wants_csv() {
-                csv_writer::write_hands_csv(&d.join(format!("part-{chunk_idx:06}.csv")), hand_rows)
-                    .map_err(to_sim)?;
+            // [FR-IO-002]
+            if !decision_rows.is_empty() {
+                if let Some(d) = &decisions {
+                    parquet_writer::write_decisions_parquet(&part(d, "parquet"), &run_id, decision_rows)?;
+                }
+                if let Some(d) = &decisions_csv {
+                    csv_writer::write_decisions_csv(&part(d, "csv"), &run_id, decision_rows)?;
+                }
             }
-        }
-        // [FR-IO-002]
-        if !decision_rows.is_empty() {
-            let d = dir.join("decisions");
-            if decisions_format.wants_parquet() {
-                parquet_writer::write_decisions_parquet(
-                    &d.join(format!("part-{chunk_idx:06}.parquet")),
-                    decision_rows,
-                )
-                .map_err(to_sim)?;
-            }
-            if decisions_format.wants_csv() {
-                csv_writer::write_decisions_csv(&d.join(format!("part-{chunk_idx:06}.csv")), decision_rows)
-                    .map_err(to_sim)?;
-            }
-        }
-        Ok(())
+            Ok(())
+        };
+        write().map_err(|e| SimError::Io(std::io::Error::other(e.to_string())))
     }))
 }
 
@@ -388,19 +405,28 @@ excel_summary = true
         assert_eq!(idx["points"].as_array().unwrap().len(), 4);
     }
 
-    // [FR-RUN-011] [FR-IO-002] Merged points stay distinguishable in both tables.
+    // [FR-RUN-011] [FR-IO-023] [FR-IO-006] Merged points and runs stay
+    // distinguishable in both tables, and each format has its own directory.
     #[test]
-    fn sweep_rows_carry_their_config_id() {
-        use arrow::array::{Array, UInt32Array};
+    fn rows_carry_their_run_and_config_id() {
+        use arrow::array::{Array, StringArray, UInt32Array};
         let tmp = tempfile::tempdir().unwrap();
         let text = sweep_text(tmp.path())
             .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"")
             .replace("excel_summary = true", "");
         let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        assert!(out.run_id.len() > 20);
+        assert_eq!(out.sweep_index()["run_id"], out.run_id);
         for p in &out.points {
+            assert_eq!(p.manifest.run_id, out.run_id);
             for table in ["hands", "decisions"] {
-                let part = p.output_dir.as_ref().unwrap().join(table).join("part-000001");
-                let file = std::fs::File::open(part.with_extension("parquet")).unwrap();
+                let dir = p.output_dir.as_ref().unwrap();
+                for (dir, extension) in [(dir.join(table), "parquet"), (dir.join(format!("{table}_csv")), "csv")] {
+                    let names: Vec<_> = dir.read_dir().unwrap().map(|f| f.unwrap().path()).collect();
+                    assert_eq!(names.len(), 4);
+                    assert!(names.iter().all(|n| n.extension().unwrap() == extension), "{names:?}");
+                }
+                let file = std::fs::File::open(dir.join(table).join("part-000001.parquet")).unwrap();
                 let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
                     .unwrap()
                     .build()
@@ -410,10 +436,81 @@ excel_summary = true
                     let ids = batch.column_by_name("config_id").expect(table);
                     let ids = ids.as_any().downcast_ref::<UInt32Array>().unwrap();
                     assert!(ids.len() > 0 && ids.values().iter().all(|&id| id == p.point.config_id));
+                    let runs = batch.column_by_name("run_id").expect(table);
+                    let runs = runs.as_any().downcast_ref::<StringArray>().unwrap();
+                    assert!(runs.iter().all(|r| r == Some(out.run_id.as_str())));
                 }
-                let mut csv = csv::Reader::from_path(part.with_extension("csv")).unwrap();
-                assert_eq!(&csv.headers().unwrap()[0], "config_id");
-                assert!(csv.records().all(|r| r.unwrap()[0] == p.point.config_id.to_string()));
+                let csv = dir.join(format!("{table}_csv")).join("part-000001.csv");
+                let mut csv = csv::Reader::from_path(csv).unwrap();
+                assert_eq!(csv.headers().unwrap().iter().take(2).collect::<Vec<_>>(), ["run_id", "config_id"]);
+                let id = p.point.config_id.to_string();
+                assert!(csv.records().all(|r| {
+                    let r = r.unwrap();
+                    r[0] == out.run_id && r[1] == id
+                }));
+            }
+        }
+        let again = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        assert_ne!(again.run_id, out.run_id);
+    }
+
+    /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002]
+    #[test]
+    fn parquet_and_csv_hold_the_same_rows() {
+        use arrow::array::{Array, ArrayRef, AsArray};
+        use arrow::datatypes::*;
+        fn text(column: &ArrayRef, i: usize) -> String {
+            if column.is_null(i) {
+                return String::new();
+            }
+            let list = |values: ArrayRef| (0..values.len()).map(|j| text(&values, j)).collect::<Vec<_>>().join(",");
+            match column.data_type() {
+                DataType::Utf8 => column.as_string::<i32>().value(i).to_string(),
+                DataType::Boolean => column.as_boolean().value(i).to_string(),
+                DataType::UInt8 => column.as_primitive::<UInt8Type>().value(i).to_string(),
+                DataType::UInt16 => column.as_primitive::<UInt16Type>().value(i).to_string(),
+                DataType::UInt32 => column.as_primitive::<UInt32Type>().value(i).to_string(),
+                DataType::Int16 => column.as_primitive::<Int16Type>().value(i).to_string(),
+                DataType::Float32 => column.as_primitive::<Float32Type>().value(i).to_string(),
+                DataType::Float64 => column.as_primitive::<Float64Type>().value(i).to_string(),
+                DataType::List(_) => list(column.as_list::<i32>().value(i)),
+                DataType::FixedSizeList(..) => list(column.as_fixed_size_list().value(i)),
+                other => panic!("unexpected type {other}"),
+            }
+        }
+        for money in ["", "[bankroll]\nunits = 50\nsession_rounds = 100\n"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().display().to_string().replace('\\', "/");
+            let text_of = format!(
+                "[experiment]\nname = \"same\"\nrounds = 400\nseed = 2\n[rules]\nsurrender = \"early_all\"\n{money}\
+                 [[seats]]\nstrategy = \"random\"\nbettor = \"spread\"\n\
+                 [output]\ndir = \"{dir}\"\nhands = \"both\"\ndecisions = \"both\"\ncounter_ev = true\n"
+            );
+            run_experiment_text(&text_of, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+            for table in ["hands", "decisions"] {
+                let file = std::fs::File::open(tmp.path().join(table).join("part-000000.parquet")).unwrap();
+                let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let mut csv =
+                    csv::Reader::from_path(tmp.path().join(format!("{table}_csv/part-000000.csv"))).unwrap();
+                let names: Vec<String> = csv.headers().unwrap().iter().map(String::from).collect();
+                let mut records = csv.records();
+                let mut rows = 0;
+                for batch in reader {
+                    let batch = batch.unwrap();
+                    let fields: Vec<_> = batch.schema().fields().iter().map(|f| f.name().clone()).collect();
+                    assert_eq!(fields, names);
+                    for i in 0..batch.num_rows() {
+                        let record = records.next().unwrap().unwrap();
+                        for (column, cell) in batch.columns().iter().zip(&record) {
+                            assert_eq!(text(column, i), cell);
+                        }
+                        rows += 1;
+                    }
+                }
+                assert!(rows >= 300 && records.next().is_none());
             }
         }
     }
