@@ -112,6 +112,9 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 | `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
 | `bettor` | `Bettor` trait, `BetView`, `BetLimits`, `FlatBettor` | nothing | know how hands are played or cards still to come |
+| `oracle_shoe` | `OracleShoeStrategy`: per-round search, and playing the plans below | `shoe_plan`, `money_plan`, `strategy` | know about bettors |
+| `shoe_plan` | The oracle's look-ahead, and its plan for unlimited funds, over shoe position | `strategy`, `bettor`, `bj-core::Table` | follow a bankroll |
+| `money_plan` | The oracle's plan for a bankroll, over position, rounds left and money (ADR-0011) | `shoe_plan` | plan for a table with other seats |
 | `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
 ### bj-sim modules
@@ -162,7 +165,7 @@ commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
 play timer.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md)
 
 ## Key flows
 
@@ -190,10 +193,12 @@ Every driver (`run_chunk`, `LiveTable`, `AgentEnv`) deals through `Betting`:
 
 1. `shuffle_if_due` shuffles when the cut card is out or a new session starts,
    which also refills the bankrolls and tells the bettors
-2. `begin_round` asks each bettor for its bet, moves it into the table limits
-   and the bankroll, and deals. A ruined seat gets an empty stake: no hands,
-   no cards
-3. `round_ended` settles the bankrolls and reports whether the session is over
+2. `plan_round` shows a whole-shoe oracle the table and its money, and keeps the
+   bet if it chooses one. `AgentEnv` skips this: it takes no oracle
+3. `begin_round` asks every other seat's bettor for its bet, moves the bets into
+   the table limits and the bankroll, and deals. A ruined seat gets an empty
+   stake: no hands, no cards
+4. `round_ended` settles the bankrolls and reports whether the session is over
 
 The engine holds each seat's bet and what is left behind it during a round, so
 the table copies oracles look ahead with know what a seat can afford.
@@ -207,7 +212,7 @@ of the session, which keeps the number of sessions per chunk fixed
 the finest amount a 6:5 payout on whole units gives. Otherwise float error
 could ruin a seat with exactly the minimum bet left.
 
-Requirements: `FR-BET-001`, `FR-BET-006`, `FR-BET-007`, `NFR-BET-001`
+Requirements: `FR-BET-001`, `FR-BET-006`, `FR-BET-007`, `FR-BET-011`, `NFR-BET-001`
 
 ### Split flow
 
