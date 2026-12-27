@@ -51,8 +51,16 @@ current round finishes, then the shoe reshuffles before the next round. After
 each shuffle, `burn_cards` cards are discarded face-down — counted as dealt
 but not included in counts (unseen).
 
+The composition given to strategies, the decisions table and `Env` counts what
+a player at the table has not seen: the undealt cards, the burn cards, and the
+US-peek hole card until it is turned up. Only privileged strategies learn the
+hole card, through `NFR-STRAT-003`.
+
 **Acceptance:**
-- Per-rank remaining counts are always consistent with actual remaining cards.
+- Per-rank remaining counts always equal the full shoe minus the face-up cards
+  dealt since the last shuffle.
+- `cards_remaining` and the true count's decks use the undealt cards only, so
+  they exclude the burn cards and the hole card.
 - Cut card mid-round: round completes, next round starts with a fresh shuffle.
 - Running out of cards entirely mid-round: see `FR-ENGINE-009`.
 - Burn cards reduce `cards_remaining` but do not affect running count.
@@ -107,13 +115,20 @@ side bet paying 2:1, recorded separately and included in seat net. Even money
 pays +1 unit and ends the hand.
 
 **Constraints:**
-- ENHC with `enhc_lose = original_bet_only`: only the original 1 unit is lost
-  to dealer blackjack, not doubled/split bets.
+- ENHC with `enhc_lose = original_bet_only`: a dealer blackjack costs the seat
+  one original bet in total, even after splits and doubles and even if hands
+  have busted. The first hand carries that loss; the others net 0. If the only
+  hands left are busted, the dealer still takes a second card when it decides
+  this. It applies to a two-card dealer blackjack only: a dealer who draws to
+  21, or otherwise wins, beats each hand for its own bet.
 - Player bust loses even if the dealer also busts.
+- ENHC: a player blackjack against an ace or ten is settled only after the
+  dealer's second card, even when no other hand is live, because a dealer
+  blackjack turns it into a push.
 
 **Acceptance:**
 - One scenario test per row of SPEC.md §5.3.
-- ENHC `original_bet_only` correctly refunds the extra wager on doubled hands.
+- ENHC `original_bet_only` refunds the extra wagers on doubled and split hands.
 
 ---
 
@@ -145,6 +160,11 @@ values in §4.
 - Validation errors must be clear (e.g., incompatible rule combinations).
 - Chart cells that can't be played under active rules produce a warning and use
   the fallback, not an error.
+- The restricted `double_on` options count hard totals only: A-8 is a soft 19,
+  not a nine.
+- Split aces that may be resplit but not hit are offered Stand or Split on a
+  second ace. Any other second card, or an ace at the hand limit, stands
+  without a decision.
 
 **Acceptance:**
 - Each rule variant has at least one scenario test exercising it.
@@ -183,10 +203,41 @@ with a normal full shuffle.
 **Acceptance:**
 - 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
   round completes.
+- After the next full shuffle, shoes are dealt to the configured cut card again.
 - After a refill, per-value remaining counts equal the full shoe minus the
-  cards on the table.
+  face-up cards on the table.
 
 **Decision:** [ADR-0003](../decisions/0003-shoe-exhaustion-reshuffles-discards.md)
+
+---
+
+### FR-ENGINE-010 — A player blackjack never gets a play decision
+
+**Status:** active
+**Behavior:** A player dealt a blackjack is never asked to hit, stand, double,
+split or surrender, early surrender included. The hand waits for settlement: a
+push if the dealer also has blackjack, otherwise the blackjack payout.
+
+**Constraints:**
+- When the dealer has blackjack under US peek, the default, the round already
+  ends at the peek and nobody plays (`FR-ENGINE-004`, SPEC §5.2 step 6).
+- Insurance and even money are side bets, not plays, and are still offered.
+
+**Acceptance:**
+- With a strategy that always hits, doubles or surrenders, every player
+  blackjack keeps two cards and settles as a blackjack win or a push.
+
+---
+
+### FR-ENGINE-011 — Even money is offered only when the rules turn it on
+
+**Status:** draft
+**Behavior:** `even_money_offered` defaults to false. A player blackjack against
+an ace is then offered insurance, like any other hand.
+
+**Notes:** Today the default is true.
+
+**Depends on:** `FR-ENGINE-007`
 
 ---
 
@@ -194,7 +245,10 @@ with a normal full shuffle.
 
 **Status:** active
 **Behavior:** The round loop uses `SmallVec` and reusable buffers. No heap
-allocation occurs during a round. Verified with a counting allocator in a test.
+allocation occurs during a round, with one exception: refilling an exhausted
+shoe mid-round (`FR-ENGINE-009`) allocates. That needs few decks, many seats or
+deep penetration. Verified with a counting allocator in a test, on shoes that do
+not run out.
 
 ---
 
@@ -211,9 +265,8 @@ the oracle strategies that clone the table to explore alternatives.
 
 - Strategy logic — lives in `STRAT` domain
 - I/O and output formats — lives in `RUN` domain
-- Variable betting — Phase 3
+- Choosing bets, and bankrolls: domain `BET`, see [bet.md](bet.md)
 - Continuous shuffling machine — not planned
-
-## Open questions
-
-- <TBD — none currently; spec is detailed for this domain>
+- A setting that costs one bet in total when the dealer beats both hands of a
+  split. Each hand loses its own bet (SPEC §5.3); the owner decided on
+  2026-12-26 that this is the only rule

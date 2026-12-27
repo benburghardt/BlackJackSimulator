@@ -1,6 +1,8 @@
 // [FR-STRAT-010] [FR-STRAT-011] [FR-STRAT-012]
 //
-// Validation tests for the EV calculator and computed basic strategy.
+// Validation tests for the EV calculator and computed basic strategy. The
+// comparisons with simulation are in bj-sim/tests/validation.rs, and the full
+// comparison with published charts is in published_charts.rs.
 
 use bj_core::rules::Rules;
 use bj_strategy::computed::compute_basic_chart;
@@ -209,16 +211,57 @@ fn computed_chart_6d_h17_das_late_surrender() {
     );
 }
 
-/// Expensive cross-check: compare analytic bust rates against simulation.
+/// Early surrender is decided before the dealer peeks, so giving up half a bet
+/// also escapes a dealer blackjack. 6 decks, S17, DAS; cells to surrender as in
+/// published early-surrender basic strategy (Wizard of Odds, "Surrender";
+/// Schlesinger, "Blackjack Attack"): hard 5-7 and 12-17 and pairs 3, 6, 7, 8
+/// against an ace; hard 14-16 and pairs 7, 8 against a ten; hard 16 but not
+/// 8-8 against a nine. [FR-STRAT-011]
 #[test]
-#[ignore]
-fn dealer_bust_rates_cross_check_simulation() {
-    eprintln!("Dealer bust rate cross-check: use the main simulation for large-N validation.");
+fn computed_chart_6d_s17_early_surrender_matches_reference() {
+    use bj_core::rules::SurrenderRule;
+    use bj_strategy::CellCode;
+
+    let surrenders = |code: CellCode| matches!(code, CellCode::Rh | CellCode::Rs | CellCode::Rp);
+    let rows = |chart: &bj_strategy::CompiledChart, col: usize| {
+        let hard: Vec<usize> = (4..=21).filter(|t| surrenders(chart.hard[t - 4][col])).collect();
+        let soft: Vec<usize> = (12..=21).filter(|t| surrenders(chart.soft[t - 12][col])).collect();
+        let pairs: Vec<usize> = (1..=10).filter(|v| surrenders(chart.pairs[v - 1][col])).collect();
+        (hard, soft, pairs)
+    };
+    let (nine, ten, ace) = (7, 8, 9);
+
+    let rules = Rules { surrender: SurrenderRule::EarlyAll, ..Rules::default() };
+    let early = compute_basic_chart(&rules);
+    assert_eq!(
+        rows(&early, ace),
+        (vec![5, 6, 7, 12, 13, 14, 15, 16, 17], vec![], vec![3, 6, 7, 8])
+    );
+    assert_eq!(rows(&early, ten), (vec![14, 15, 16], vec![], vec![7, 8]));
+    assert_eq!(rows(&early, nine), (vec![16], vec![], vec![]));
+
+    // Never offered against an ace under early_except_ace.
+    let rules = Rules { surrender: SurrenderRule::EarlyExceptAce, ..Rules::default() };
+    let except_ace = compute_basic_chart(&rules);
+    assert_eq!(rows(&except_ace, ace), (vec![], vec![], vec![]));
+    assert_eq!(rows(&except_ace, ten), rows(&early, ten));
+
+    // Late surrender comes after the peek and is worth exactly half a bet.
+    let rules = Rules { surrender: SurrenderRule::Late, ..Rules::default() };
+    let late = compute_basic_chart(&rules);
+    assert_eq!(rows(&late, ace), (vec![16], vec![], vec![]));
 }
 
-/// Expensive cross-check: basic_computed not beaten by explore in 50M rounds.
+/// 8-8 against an ace under H17 with late surrender: surrender, and split if
+/// surrender is not available (a hand from an earlier split). [FR-STRAT-012]
 #[test]
-#[ignore]
-fn explore_cross_check() {
-    eprintln!("Explore cross-check: run with basic_computed + explore seats and verify EVs.");
+fn computed_chart_splits_a_pair_it_would_rather_surrender() {
+    use bj_core::rules::SurrenderRule;
+    let rules = Rules {
+        dealer_hits_soft_17: true,
+        surrender: SurrenderRule::Late,
+        ..Rules::default()
+    };
+    let chart = compute_basic_chart(&rules);
+    assert_eq!(chart.pairs[7][9], bj_strategy::CellCode::Rp);
 }

@@ -25,15 +25,56 @@ gated behind `excel_summary = true` for zero overhead when disabled.
 SPEC §9.1 schema: 36 columns, starting with `config_id` (the sweep point), including player cards, dealer cards, start class,
 actions, outcome, net, and count state at round start.
 
+**Constraints:**
+- `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
+  only, so `net + insurance_net` summed over a seat's rows is its round net.
+- `start_class` is the seat's starting situation: every hand made by a split,
+  or by a resplit, has the class of the pair it came from (`P8`), while
+  `p_card1` and `p_card2` are its own cards. The result of splitting is the
+  sum of `net` over the seat's rows for the round.
+- `actions`, `first_action` and `book_first_action` cover play decisions only,
+  never insurance or even-money answers. Declining early surrender is not a
+  play either: only an early surrender that was taken is recorded.
+- `first_action` and `book_first_action` use the play codes of `FR-IO-002`, or
+  9 when the hand made no play decision: a blackjack, a hand ended by the
+  dealer's blackjack, or a split hand that stood by itself. `actions` is then
+  empty.
+
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
 ### FR-IO-002 — Decisions table Parquet/CSV writer with SPEC §9.2 schema
 
 **Status:** active
 
-`bj-io` writes one row per decision point matching SPEC §9.2 schema: 24 columns
-including hand state, allowed actions, chosen action, book reference action,
+`bj-io` writes one row per decision point matching SPEC §9.2 schema: 25 columns,
+starting with `config_id` (the sweep point), including hand state, allowed actions, chosen action, book reference action,
 remaining shoe composition, and final net labels.
+
+**Constraints:**
+- `action`, `book_action` and `basic_action` share one set of codes: 0 hit,
+  1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
+  taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
+  insurance and even-money rows, which have `allowed_mask` 0.
+- `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
+  `decision_idx` identify a row. `decision_idx` counts all of a hand's
+  decisions in order, so after an insurance answer the first play is 1. A
+  declined early surrender has no row and takes no `decision_idx`.
+- `hand_net` is the net of the one hand in the row's `hand_idx`. On a split row
+  (`action` 3) that is only one of the hands the split made, so the value of
+  splitting is not in it. `round_seat_net` is the seat's total for the round:
+  all its hands and insurance.
+- **Bias with early surrender:** under US peek, against an ace or ten, surrender
+  rows are not comparable with hit, stand, double and split rows. An early
+  surrender is recorded whether or not the dealer turns out to have blackjack;
+  any other play is recorded only in rounds where the dealer has none, because a
+  declined offer has no row. Averaging outcomes per action makes the other plays
+  look better than they are, and would teach a model not to surrender hands that
+  it should. Late surrender and ENHC are not affected.
+- Decisions made at a table with a seat that sees the hole card or the shoe
+  (`oracle_hole`, `oracle_shoe`, or a strategy based on one) are not suitable as
+  training data for a realistic player, not even those of the other seats. The
+  cards such a seat draws, which later decisions see in the composition and the
+  count, depend on the hole card.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
@@ -92,8 +133,8 @@ partitioning for tools like polars `read_parquet("hands/")`.
 **Status:** active
 
 Each decision row includes `book_action`: what `book_card` chart would choose in
-the same state. Computed via `CompiledChart::lookup().resolve()` with the same
-view/allowed state.
+the same state, computed by the same chart lookup that plays a chart seat. On insurance and even-money rows it is always "declined":
+the card never takes either.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
 
@@ -113,7 +154,8 @@ Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
 
 Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
 wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
-double/split frequency, insurance taken/won, book agreement rate.
+double/split frequency, insurance taken/won, book agreement rate. Agreement
+compares the first play of each hand; hands without one are left out.
 
 **Acceptance:** Overview numbers match manifest JSON.
 
@@ -131,7 +173,9 @@ CI contains zero.
 **Status:** active
 
 Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
-conditional formatting centered on 0.
+conditional formatting centered on 0. Each seat-round is one sample, in the
+cell of the seat's two dealt cards; a split counts there with the total net of
+all its hands. Insurance is left out.
 
 **Acceptance:** Grid layout matches chart card; formatting visible in Excel.
 
@@ -140,6 +184,16 @@ conditional formatting centered on 0.
 **Status:** active
 
 Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
+Samples are those of `FR-IO-011`, by the seat's first play decision, so split
+EVs appear in the pair rows, per initial bet like every other action's. Rounds
+in which the seat made no play have no sample here.
+
+**Constraints:**
+- Where early surrender is offered under US peek, its samples are taken before
+  the peek, while every other action's come only from rounds in which the dealer
+  had no blackjack. Against an ace or ten the two are not directly comparable.
+
+**Depends on:** `FR-IO-011`
 
 **Acceptance:** Only present when an explore seat exists; EV values are per-action.
 
@@ -147,7 +201,8 @@ Per-(situation, action) mean net for explore seats only. Not generated for non-e
 
 **Status:** active
 
-Return by integer true-count bucket per strategy.
+Return by integer true-count bucket per strategy. Buckets run from −10 to +10;
+the end buckets hold everything beyond them.
 
 **Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
 
@@ -197,6 +252,104 @@ order.
 **Depends on:** `FR-ENGINE-006`, `FR-IO-005`
 **Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
 
+### FR-IO-017 — basic_action records what basic_computed would do
+
+**Status:** draft
+
+Each decision row's `basic_action` is what `basic_computed` would choose in
+that state under the run's rules. Today the column repeats `book_action`.
+
+**Acceptance:** Where the two charts differ, the columns differ.
+
+**Depends on:** `FR-STRAT-012`
+
+### FR-IO-018 — Overview reports agreement with basic_computed
+
+**Status:** draft
+
+Overview shows each seat's agreement rate with `basic_computed` beside its
+agreement with `book_card` (SPEC §9.4). Today the cell reads "N/A".
+
+**Depends on:** `FR-STRAT-012`
+
+### FR-IO-019 — Output tables record bets and sessions
+
+**Status:** draft
+
+From the tables alone, a reader can tell what each seat bet, which session a
+round belongs to and the bankroll it was played with.
+
+**Constraints:**
+- The table formats change once, in M14, after the betting design (`BET`) is
+  settled. Column names and types are pending until then.
+- The same change gives a declined early surrender a row with a code of its own,
+  which removes the bias described in `FR-IO-002`.
+
+**Depends on:** `FR-BET-001`, `FR-BET-006`
+
+### FR-IO-020 — Output supports imitating, discovering and beating basic strategy
+
+**Status:** draft
+
+The output is enough, without rerunning the simulator, to train a model
+outside it for each of three goals:
+
+- **Imitate** basic strategy: each state is paired with the action
+  `basic_computed` takes (`FR-IO-017`).
+- **Discover** basic strategy: states are paired with explored legal actions
+  and their outcomes, without reading a reference action.
+- **Beat** basic strategy: each state carries the running count, true count
+  and remaining composition.
+
+**Constraints:**
+- The data for discovery comes from an `explore` seat with `scope = "all"`, so
+  no outcome depends on a reference strategy.
+- With early surrender under US peek, averaging recorded outcomes gives a wrong
+  chart against an ace or ten (the bias in `FR-IO-002`). Until declined offers
+  are recorded (`FR-IO-019`), discovery needs rules without early surrender.
+- Training tables have no seat that sees the hole card or the shoe
+  (`FR-IO-002`).
+
+**Acceptance:** First proof: a strategy learned from outcomes alone matches
+`basic_computed` on at least 95% of decisions, and every miss is a near-tie.
+
+How this is measured:
+- Decisions are counted as often as they come up when `basic_computed` plays,
+  so common situations weigh more than rare ones.
+- A miss is a near-tie when the EV calculator (`FR-STRAT-011`) puts the two
+  actions within 0.01 units of each other, per initial bet. At that size,
+  missing 5% of decisions costs at most 0.0005 units per decision.
+
+**Depends on:** `FR-STRAT-018`, `FR-IO-017`
+
+### FR-IO-021 — Excel summary reports betting and bankroll results
+
+**Status:** draft
+
+`summary.xlsx` shows the results of `FR-BET-009` per seat.
+
+**Depends on:** `FR-IO-008`, `FR-BET-009`
+
+### FR-IO-022 — Decisions can carry the perfect counter's EV per action
+
+**Status:** draft
+
+As an option, off by default, each decision row also holds the perfect
+counter's EV for every legal action, as training labels. It is off by default
+because it is slow (`FR-STRAT-026`).
+
+**Depends on:** `FR-STRAT-026`
+
+### FR-IO-023 — Hands and decisions rows carry run_id
+
+**Status:** draft
+
+Rows from different runs can be told apart once combined: `run_id` is the same
+in a run's manifest and in all its rows.
+
+**Notes:** Two runs of one experiment differ in `run_id`, so it is left out
+when checking that results are identical (`NFR-RUN-002`).
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -238,7 +391,4 @@ so bj-sim doesn't depend on bj-io.
 
 - Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
-- `basic_computed` agreement column in Overview: written as "N/A". It was
-  planned for M6 but not implemented.
-- `basic_action` column of the decisions table: currently repeats
-  `book_action`. It was planned for M6 but not wired to `basic_computed`.
+- Training a model, or loading one back into the simulator

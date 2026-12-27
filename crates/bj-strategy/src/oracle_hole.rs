@@ -48,9 +48,8 @@ impl OracleHoleStrategy {
                 for v in 1..=10usize {
                     comp.0[v] = view.remaining_by_value[v];
                 }
-                // remaining_by_value already excludes dealt (visible) cards,
-                // but NOT the hole card (dealt without count update).
-                // Remove the hole card from the composition.
+                // The visible composition counts the face-down hole card as
+                // unseen; this oracle has seen it, so take it out here.
                 comp.remove(hole_value as usize);
                 comp
             }
@@ -115,7 +114,7 @@ impl Strategy for OracleHoleStrategy {
         };
 
         let double_ev = if view.allowed.is_allowed(Action::Double) {
-            ev_double(player, &comp_for_player, &dd)
+            ev_double(player, &comp_for_player, &dd, &self.rules)
         } else {
             f64::NEG_INFINITY
         };
@@ -214,7 +213,7 @@ mod tests {
             hand.push(c);
         }
         DecisionView {
-            cards: card_objs,
+            cards: card_objs.into(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),
@@ -234,7 +233,7 @@ mod tests {
 
     fn make_insurance_view(hole_card: Option<u8>, dealer_up: u8) -> InsuranceView {
         InsuranceView {
-            cards: vec![Card::new(TEN), Card::new(EIGHT)],
+            cards: vec![Card::new(TEN), Card::new(EIGHT)].into(),
             best_total: 18,
             is_blackjack: false,
             dealer_up: Card::new(dealer_up),
@@ -300,5 +299,55 @@ mod tests {
         let view = make_view(&[TEN, SIX], SIX, Some(TEN), allowed);
         let action = oracle.decide(&view, &mut rng);
         assert_eq!(action, Action::Stand);
+    }
+
+    /// The exact composition is what the shoe still holds: the hole card is
+    /// taken out of the visible composition once, not twice. [FR-STRAT-015]
+    #[test]
+    fn exact_composition_removes_hole_card_once() {
+        use bj_core::{Decision, Shoe, Step, Table};
+
+        // P: T+3, D: 6 up, 5 in the hole, the shoe's only 5.
+        let order = [TEN, SIX, THREE, FIVE, TWO, TEN, NINE, SEVEN].map(Card::new).to_vec();
+        let rules = Rules::default();
+        let mut table = Table::with_shoe(rules.clone(), Shoe::from_order(order));
+        let oracle = OracleHoleStrategy::new(&rules, OracleHoleMode::Exact);
+
+        let mut step = table.begin_round(&mut ());
+        for undealt in [&[TWO, TEN, NINE, SEVEN][..], &[TEN, NINE, SEVEN][..]] {
+            let Step::NeedDecision { ref view, .. } = step else { panic!("expected decision") };
+            let hole = table.dealer_hole_card().unwrap();
+            let mut expected = Composition([0; 11]);
+            for &rank in undealt {
+                expected.add(Card::new(rank).value() as usize);
+            }
+            assert_eq!(oracle.build_composition(view, hole.value()), expected);
+            step = table.apply(Decision::Play(Action::Hit), &mut ());
+        }
+    }
+
+    /// Asked before the peek with a blackjack in the hole, every other answer
+    /// loses the whole bet. [FR-STRAT-015]
+    #[test]
+    fn early_surrenders_every_hand_to_a_known_dealer_blackjack() {
+        let rules = Rules::default();
+        let mut oracle = OracleHoleStrategy::new(&rules, OracleHoleMode::Approx);
+        let mut rng = SeatRng::seed_from_u64(0);
+        let allowed = AllowedActions::HIT
+            | AllowedActions::STAND
+            | AllowedActions::DOUBLE
+            | AllowedActions::SPLIT
+            | AllowedActions::SURRENDER;
+        for (up, hole) in [(ACE, KING), (TEN, ACE)] {
+            for a in ACE..=TEN {
+                for b in a..=TEN {
+                    if a == ACE && b == TEN {
+                        continue; // a player blackjack is never asked
+                    }
+                    let view = make_view(&[a, b], up, Some(hole), allowed);
+                    assert_eq!(oracle.decide(&view, &mut rng), Action::Surrender, "{a} {b}");
+                }
+            }
+        }
     }
 }

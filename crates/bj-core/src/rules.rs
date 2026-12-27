@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::BjError;
 
+/// Most seats at a table.
+pub const MAX_SEATS: usize = 7;
+
 /// US peek vs European no-hole-card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,6 +38,18 @@ pub enum DoubleOn {
     AnyTwo,
     NineToEleven,
     TenEleven,
+}
+
+impl DoubleOn {
+    /// Whether a two-card hand may be doubled. The restricted options are for
+    /// hard totals only: A-8 is a soft 19, not a nine. [FR-ENGINE-007]
+    pub fn allows(self, hard_total: u8, is_soft: bool) -> bool {
+        match self {
+            DoubleOn::AnyTwo => true,
+            DoubleOn::NineToEleven => !is_soft && (9..=11).contains(&hard_total),
+            DoubleOn::TenEleven => !is_soft && (10..=11).contains(&hard_total),
+        }
+    }
 }
 
 /// Complete table rules configuration. See SPEC §4. [FR-ENGINE-007]
@@ -92,9 +107,9 @@ impl Rules {
                 self.decks
             )));
         }
-        if self.seats < 1 || self.seats > 7 {
+        if self.seats < 1 || self.seats as usize > MAX_SEATS {
             return Err(BjError::InvalidRules(format!(
-                "seats must be 1–7, got {}",
+                "seats must be 1–{MAX_SEATS}, got {}",
                 self.seats
             )));
         }

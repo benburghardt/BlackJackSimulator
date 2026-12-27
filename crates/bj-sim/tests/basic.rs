@@ -111,3 +111,55 @@ strategy = "book_card"
     assert_eq!(result.total_rounds, 1000);
     assert_eq!(result.seat_accumulators[0].net.count, 1000);
 }
+
+/// When a second ace on a split ace may only be split or stood on, no strategy
+/// answers with an illegal hit. The table checks this with a debug assertion.
+/// [FR-ENGINE-007]
+#[test]
+fn every_strategy_plays_legally_when_only_resplitting_aces() {
+    for strategy in [
+        "strategy = \"book_card\"",
+        "strategy = \"basic_computed\"",
+        "strategy = \"dealer_mimic\"",
+        "strategy = \"random\"",
+        "strategy = \"explore\"\nbase = \"dealer_mimic\"",
+        "strategy = \"noisy\"\nbase = \"dealer_mimic\"\nerror_rate = 0.5",
+        "strategy = \"oracle_hole\"",
+    ] {
+        // Against an ace under ENHC, basic_computed does not split aces.
+        let rounds = if strategy.contains("oracle") { 500 } else { 40_000 };
+        let toml = format!(
+            "[experiment]\nname = \"rsa\"\nrounds = {rounds}\nseed = 7\n\
+             [rules]\ndecks = 1\nresplit_aces = true\nhole_card = \"enhc\"\n[[seats]]\n{strategy}\n"
+        );
+        let config = bj_sim::ExperimentConfig::from_toml(&toml).unwrap();
+        bj_sim::run_experiment(&config, None).unwrap();
+    }
+}
+
+/// The computed chart is cached per rule set, so rules that change it must not
+/// share an entry. [NFR-STRAT-002]
+#[test]
+fn computed_chart_cache_tells_enhc_lose_apart() {
+    use bj_core::rules::{EnhcLose, HoleCardRule};
+    use bj_core::{Action, Card, Decision, Rules, Shoe, Step, Table};
+    use bj_core::card::{FIVE, SIX, TEN};
+    use bj_sim::config::SeatConfig;
+    use bj_sim::resolve::resolve_strategy;
+
+    // Doubling 11 against a ten risks the added bet only under `all`.
+    for (enhc_lose, expected) in
+        [(EnhcLose::All, Action::Hit), (EnhcLose::OriginalBetOnly, Action::Double)]
+    {
+        let rules = Rules { hole_card: HoleCardRule::Enhc, enhc_lose, ..Rules::default() };
+        let seat = SeatConfig { strategy: "basic_computed".into(), params: Default::default() };
+        let mut strategy = resolve_strategy(&seat, &rules).unwrap();
+        let order = [FIVE, TEN, SIX, TEN, TEN, TEN].map(Card::new).to_vec();
+        let mut table = Table::with_shoe(rules, Shoe::from_order(order));
+        let Step::NeedDecision { view, .. } = table.begin_round(&mut ()) else { panic!() };
+        let mut rng = rand::SeedableRng::seed_from_u64(0);
+        let action = strategy.decide(&view, &mut rng);
+        assert_eq!(action, expected, "{enhc_lose:?}");
+        table.apply(Decision::Play(action), &mut ());
+    }
+}

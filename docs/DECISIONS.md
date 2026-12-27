@@ -118,3 +118,29 @@ replay `events.jsonl` or `bjsim replay` output.
 **Decision:** `events.jsonl` is regenerated from the config once the run is
 done, and the visualizer opens a run's manifest instead of `replay` output.
 **ADR:** [0007-replay-by-regeneration](decisions/0007-replay-by-regeneration.md)
+
+## D-013 — A split hand's start class is its original pair (§9.1)
+
+**Date:** 2026-12-26
+**Context:** §9.1 gives `start_class` as e.g. `P8` but does not say what a hand
+made by a split starts as.
+**Decision:** Every hand made by a split or resplit keeps the class of the pair
+it came from. `p_card1` and `p_card2` are the hand's own cards. See `FR-IO-001`.
+
+## D-014 — Excel takes one situation sample per seat-round (§8.3, §9.4)
+
+**Date:** 2026-12-26
+**Context:** A split seat has several hands in one round, and §8.3 does not say
+how they enter the (start class × dealer up) accumulators.
+**Decision:** Each seat-round is one sample, in the cell of the original two
+cards, valued at the total net of all its hands without insurance. See
+`FR-IO-011` and `FR-IO-012`.
+
+## D-015 — `original_bet_only` caps the seat, on hand 0 (§4, §5.3)
+
+**Date:** 2026-12-26
+**Context:** §5.3 says only the original unit is lost to an ENHC dealer
+blackjack, but not which split hand carries it or whether hands that already
+busted count.
+**Decision:** The cap is one original bet per seat and covers busted hands.
+Hand 0 carries the loss and the others net 0. See `FR-ENGINE-005`.

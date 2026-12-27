@@ -149,12 +149,12 @@ crate is needed.
 
 ### bj-viz
 
-`src/main.rs` holds one `LiveTable` + `TableView` session behind two Tauri
-commands (`open_experiment`, `step`). The frontend in `ui/` (vanilla
-TypeScript + Vite) renders the serialized `TableView` and owns only the
+`src/main.rs` holds one `Player` (from `bj_sim::replay`) behind the Tauri
+commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
+TypeScript + Vite) renders the frame each command returns and owns only the
 play timer.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md)
 
 ## Key flows
 
@@ -180,7 +180,8 @@ Requirements: `FR-ENGINE-004`, `FR-ENGINE-005`, `FR-ENGINE-006`
 1. `do_split()` moves the second card to a new hand; both hands have 1 card
 2. `enter_play()` detects 1-card hands and deals a second card before asking
    for decisions
-3. Split aces with `!hit_split_aces` get one card each and auto-stand
+3. Split aces with `!hit_split_aces` get one card each and auto-stand, unless
+   that card is an ace that `resplit_aces` lets them split again
 4. `AllowedActions::compute()` enforces DAS, resplit limits, and ace rules
 
 Requirements: `FR-ENGINE-007` (split rules are configurable)
@@ -193,10 +194,11 @@ Requirements: `FR-ENGINE-007` (split rules are configurable)
 2. For each point, sequentially: `run_experiment()` resolves strategies,
    calculates the chunk layout and builds a rayon pool; the point seed is
    derived from the run seed and `config_id`
-3. Each chunk: `map_init` resolves strategies per-thread, `run_chunk()` creates
-   a fresh Table + shoe RNG + per-seat RNGs from deterministic seed derivation,
+3. Each thread resolves its own strategies, then takes chunks in order until
+   none are left. For each chunk, `run_chunk()` creates a fresh Table + shoe RNG + per-seat RNGs from deterministic seed derivation,
    runs N rounds, returns `ChunkResult` with per-seat Welford accumulators
-4. `reduce()` merges accumulators via Chan's parallel Welford formula
+4. Results are merged via Chan's parallel Welford formula strictly in chunk
+   order; a chunk that finishes early waits for the ones before it
 5. `Manifest::build()` computes timing and per-seat statistics; `run` writes it
    to the point directory (`point-NNN/` for a sweep), then `sweep.json` and the
    workbook once all points finish
@@ -206,10 +208,13 @@ captures `HandRow` and `DecisionRow` data during the round loop. After the
 chunk completes, a callback writes the rows to Parquet/CSV files. The callback
 is built by `bj_io::run`, keeping `bj-sim` independent of I/O format details.
 
-**Non-obvious:** Strategies are resolved per-thread via `map_init` because
-`Box<dyn Strategy>` is `Send + Clone` but not `Sync`. This avoids wrapping in
-`Arc<Mutex<>>` while keeping the rayon closure `Send`. Each chunk's strategies
-are independent clones.
+**Non-obvious:** Strategies are resolved per thread because `Box<dyn Strategy>`
+is `Send + Clone` but not `Sync`. Each chunk's strategies are independent
+clones.
+
+**Non-obvious:** Merging order matters. Floating-point sums depend on it, so
+merging in completion order would change the last digits from run to run
+(`NFR-RUN-002`).
 
 **Non-obvious:** The manifest stores the point's re-serialized TOML (overrides
 applied, `[sweep]` removed), not the original file. That is what makes every
@@ -250,14 +255,15 @@ Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016
 | Type | Represents | Key invariant |
 |---|---|---|
 | `Card(u8)` | A rank code 0–12 | `value()` returns 1–10; no suit |
-| `Hand` | A player or dealer hand | `SmallVec<[Card; 8]>` — no heap for ≤8 cards |
-| `Shoe` | The dealing container | `remaining_by_value` always consistent with actual remaining cards |
+| `Hand` | A player or dealer hand | Cards are stored inline, with room for the longest hand a player can hold (20) |
+| `Shoe` | The dealing container | `remaining_by_value` counts unseen cards: undealt, burned, and a face-down hole card |
 | `Table` | A table with rules, shoe, seats | `RoundPhase` is private; callers see only `Step` |
 | `Rules` | All configurable table rules | `validate()` rejects incompatible combinations |
 
 ### Invariants
 
-- `remaining_by_value[v]` decrements on `deal()`, not on `burn()` (burns are unseen).
+- `remaining_by_value[v]` decrements when a card is dealt or turned face up, not on
+  `burn()` or for the face-down hole card (both are unseen).
 - A shoe that runs dry mid-round is refilled from the discards, never left
   empty (`FR-ENGINE-009`).
 - A natural 21 after a split is not blackjack.
@@ -271,13 +277,11 @@ Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016
 | Determinism | Caller-owned RNG (Xoshiro256++), passed to shuffle | `table::shuffle_and_burn` |
 | Event emission | `&mut dyn Observer` passed to `begin_round`/`apply` | `event.rs` |
 | Counting | `HiLoCounter` updated on each visible card deal | `counts.rs`, driven by `table.rs` |
-| No-alloc hot path | `SmallVec` for hands/results, reusable buffers | `hand.rs`, `table.rs` |
+| No-alloc hot path | Inline `SmallVec` storage for hands, views and results, reusable buffers | `hand.rs`, `view.rs`, `table.rs` |
 | Validation | `Rules::validate()` at construction time | `rules.rs` |
 
 ## Known debt
 
 | Item | Why it exists | Revisit when |
 |---|---|---|
-| `DecisionView` allocates `Vec<Card>` | Simplicity; views are for external callers, not the hot inner loop | Oracle strategy needs zero-alloc views |
-| `RoundResult.seats` is `Vec<SeatResult>` | Seat count is dynamic | Profiling shows it matters |
 | `shoe::fill()` has a double-clear pattern | Fixed a bug where ranks weren't multiplied by 4 suits | Next refactor of shoe internals |

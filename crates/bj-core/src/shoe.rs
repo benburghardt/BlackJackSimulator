@@ -10,7 +10,12 @@ pub struct Shoe {
     position: usize,
     num_decks: u8,
     cut_position: usize,
-    /// Per-value remaining counts, indexed by card value 1..=10.
+    /// The shoe was refilled from the discards, so it gets a full shuffle
+    /// before the next round wherever its cut card is. [FR-ENGINE-009]
+    refilled: bool,
+    /// Per-value counts of the cards no player has seen, indexed by card value
+    /// 1..=10. Includes burned cards and a face-down hole card, which have
+    /// left the shoe.
     remaining: [u16; NUM_VALUES],
 }
 
@@ -24,6 +29,7 @@ impl Shoe {
             position: 0,
             num_decks,
             cut_position,
+            refilled: false,
             remaining: [0; NUM_VALUES],
         };
         shoe.fill();
@@ -41,6 +47,7 @@ impl Shoe {
             cut_position: order.len(), // no cut card — deal the whole thing
             cards: order,
             position: 0,
+            refilled: false,
             num_decks: 0,
             remaining,
         }
@@ -72,6 +79,7 @@ impl Shoe {
             }
         }
         self.position = 0;
+        self.refilled = false;
     }
 
     /// Fisher–Yates shuffle from the current position to the end.
@@ -109,29 +117,49 @@ impl Shoe {
         Some(card)
     }
 
+    /// Deal one card face down (the dealer's hole card). It leaves the shoe but
+    /// stays in the unseen counts until `reveal`, so the composition strategies
+    /// receive does not give it away. [FR-ENGINE-002]
+    #[inline]
+    pub fn deal_face_down(&mut self) -> Option<Card> {
+        let card = self.cards.get(self.position).copied()?;
+        self.position += 1;
+        Some(card)
+    }
+
+    /// Take a card dealt face down out of the unseen counts, now that it is
+    /// turned up. [FR-ENGINE-002]
+    #[inline]
+    pub fn reveal(&mut self, card: Card) {
+        let v = card.value() as usize;
+        debug_assert!(self.remaining[v] > 0);
+        self.remaining[v] -= 1;
+    }
+
     /// Refill an exhausted shoe mid-round by shuffling the discard tray back
     /// in, as a casino does. [FR-ENGINE-009]
     ///
-    /// The discards are every card of the full shoe except `in_play` (the
-    /// cards on the table this round, including an unrevealed hole card).
+    /// The discards are every card of the full shoe except those on the table
+    /// this round: `face_up`, and the unrevealed hole card `face_down`, which
+    /// stays in the unseen counts.
     /// The shuffle is seeded from the exhausted shoe's card order, so it is
     /// deterministic without drawing from the caller's RNG; runs that never
-    /// exhaust the shoe are unaffected. The cut card is placed at the front,
-    /// so the next round starts with a full shuffle.
+    /// exhaust the shoe are unaffected. The next round starts with a full
+    /// shuffle, after which the shoe is dealt to its cut card again.
     ///
     /// If every card is on the table there are no discards; a fresh shoe of
     /// `num_decks` decks is opened instead.
     ///
     /// Returns `false`, leaving the shoe unchanged, for a stacked shoe (which
     /// has no deck composition to rebuild) or while undealt cards remain.
-    pub fn reshuffle_discards(&mut self, in_play: &[Card]) -> bool {
+    pub fn reshuffle_discards(&mut self, face_up: &[Card], face_down: Option<Card>) -> bool {
         use rand::SeedableRng;
 
         if self.num_decks == 0 || self.position < self.cards.len() {
             return false;
         }
         let mut counts = [4 * self.num_decks as u16; NUM_RANKS];
-        for c in in_play {
+        for c in face_up.iter().chain(&face_down) {
             let n = &mut counts[c.rank() as usize];
             *n = n.saturating_sub(1);
         }
@@ -154,20 +182,24 @@ impl Shoe {
                 self.remaining[c.value() as usize] += 1;
             }
         }
+        if let Some(c) = face_down {
+            self.remaining[c.value() as usize] += 1;
+        }
         let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(seed);
         for i in (1..self.cards.len()).rev() {
             let j = rng.gen_range(0..=i);
             self.cards.swap(i, j);
         }
         self.position = 0;
-        self.cut_position = 0;
+        self.refilled = true;
         true
     }
 
-    /// Whether the cut card has been reached (finish current round, then reshuffle).
+    /// Whether the cut card has been reached, or the shoe was refilled mid-round
+    /// (finish current round, then reshuffle).
     #[inline]
     pub fn cut_card_reached(&self) -> bool {
-        self.position >= self.cut_position
+        self.refilled || self.position >= self.cut_position
     }
 
     /// Cards dealt so far (including burns).
@@ -188,8 +220,9 @@ impl Shoe {
         self.cards.len()
     }
 
-    /// Per-value remaining counts. Index by card value (1..=10).
-    /// Index 0 is unused.
+    /// Per-value counts of unseen cards: those left in the shoe plus burned
+    /// cards and a face-down hole card, so the sum can exceed
+    /// `cards_remaining`. Index by card value (1..=10); index 0 is unused.
     #[inline]
     pub fn remaining_by_value(&self) -> &[u16; NUM_VALUES] {
         &self.remaining
@@ -335,12 +368,12 @@ mod tests {
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(5);
         let mut shoe = Shoe::new(1, 0.75);
         shoe.shuffle(&mut rng);
-        assert!(!shoe.reshuffle_discards(&[]), "refuses while cards remain");
+        assert!(!shoe.reshuffle_discards(&[], None), "refuses while cards remain");
         while shoe.deal().is_some() {}
 
         let in_play = [Card::new(ACE), Card::new(TEN), Card::new(TEN), Card::new(5)];
         let before = shoe.clone();
-        assert!(shoe.reshuffle_discards(&in_play));
+        assert!(shoe.reshuffle_discards(&in_play, None));
         assert_eq!(shoe.cards_remaining(), 48);
         assert!(shoe.cut_card_reached(), "next round must reshuffle");
         let rem = shoe.remaining_by_value();
@@ -355,9 +388,9 @@ mod tests {
 
         // Deterministic from the exhausted shoe's order.
         let mut again = before.clone();
-        again.reshuffle_discards(&in_play);
+        again.reshuffle_discards(&in_play, None);
         let mut a2 = before;
-        a2.reshuffle_discards(&in_play);
+        a2.reshuffle_discards(&in_play, None);
         let order = |mut s: Shoe| std::iter::from_fn(move || s.deal()).collect::<Vec<_>>();
         assert_eq!(order(again), order(a2));
     }
@@ -367,7 +400,7 @@ mod tests {
         let mut shoe = Shoe::new(1, 0.75);
         let all: Vec<Card> = std::iter::from_fn(|| shoe.deal()).collect();
         assert_eq!(all.len(), 52);
-        assert!(shoe.reshuffle_discards(&all));
+        assert!(shoe.reshuffle_discards(&all, None));
         assert_eq!(shoe.cards_remaining(), 52);
     }
 
@@ -375,6 +408,26 @@ mod tests {
     fn reshuffle_discards_refuses_stacked_shoe() {
         let mut shoe = Shoe::from_order(vec![Card::new(ACE)]);
         shoe.deal();
-        assert!(!shoe.reshuffle_discards(&[]));
+        assert!(!shoe.reshuffle_discards(&[], None));
+    }
+
+    // [FR-ENGINE-002] [FR-ENGINE-009]
+    #[test]
+    fn face_down_card_is_unseen_until_revealed() {
+        let mut shoe = Shoe::new(1, 0.75);
+        let hole = shoe.deal_face_down().unwrap(); // an unshuffled shoe starts with an ace
+        assert_eq!(hole, Card::new(ACE));
+        assert_eq!(shoe.cards_remaining(), 51);
+        assert_eq!(shoe.remaining_by_value()[1], 4);
+
+        // A refill leaves it out of the new shoe, but it is still unseen.
+        while shoe.deal().is_some() {}
+        assert!(shoe.reshuffle_discards(&[Card::new(TEN)], Some(hole)));
+        assert_eq!(shoe.cards_remaining(), 50);
+        assert_eq!(shoe.remaining_by_value()[1], 4);
+        assert_eq!(shoe.remaining_by_value()[10], 15);
+
+        shoe.reveal(hole);
+        assert_eq!(shoe.remaining_by_value()[1], 3);
     }
 }

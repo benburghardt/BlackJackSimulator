@@ -150,7 +150,7 @@ point 0, gives the same results it did before sweeps existed.
 A sweep writes each point's `manifest.json` and rows to
 `<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
 directory, per-seat results), and, with `excel_summary`, one `summary.xlsx`
-for the whole sweep (`FR-IO-015`). Every hands row carries its `config_id`, and
+for the whole sweep (`FR-IO-015`). Every hands and decisions row carries its `config_id`, and
 each point's manifest records `config_id` and the swept values. A run without
 a sweep keeps the single-directory layout.
 
@@ -185,8 +185,9 @@ when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`
 - The agent declines insurance and even money; only play decisions are exposed.
 - Rounds that end before the agent acts are counted in `skipped_rounds` /
   `skipped_net`, not returned as episodes.
-- `oracle_shoe` cannot share a table with the agent (its look-ahead needs every
-  seat's strategy).
+- A strategy that sees the hole card or the shoe, on its own or as the base of
+  another, cannot share a table with the agent: how many cards it draws would
+  tell the agent about the hole card.
 - Same seed, same actions → same trajectory.
 
 **Acceptance:** Illegal actions and malformed configs raise `ValueError`;
@@ -203,6 +204,73 @@ because seat strategies are not sweepable.
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.
 
+### FR-RUN-015 — `bjsim validate` checks an experiment without simulating
+
+**Status:** draft
+
+`bjsim validate <experiment.toml>` reports configuration errors and
+rule/chart mismatches (SPEC §10) and plays no rounds.
+
+**Constraints:**
+- It rejects exactly what `bjsim run` would reject, with the same message.
+- It shows the chart warnings of `FR-STRAT-022` and `FR-STRAT-023`, and cells
+  the active rules cannot play (`FR-ENGINE-007`).
+
+### FR-RUN-016 — `bjsim bench` reports rounds per second
+
+**Status:** draft
+
+`bjsim bench [--strategy id]` measures and prints rounds per second (SPEC
+§10).
+
+### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
+
+**Status:** draft
+
+A trainer that speaks the Gymnasium API can play one seat, choosing its plays
+and whether to take insurance. Bets are not the agent's to choose.
+
+**Constraints:**
+- It plays on the same engine and under the same limits as `FR-RUN-013`,
+  except that insurance is the agent's decision. `bjsim.Env` itself keeps
+  declining it.
+- Every observation comes with a mask of the legal actions, and an
+  illegal action raises an error.
+- `gymnasium` is an optional extra: `bjsim` installs and runs without it.
+
+**Acceptance:**
+- The environment meets what Gymnasium's environment checker checks, tested
+  with legal actions. The stock checker picks actions without looking at a
+  mask, so it can hit the illegal-action error.
+
+**Depends on:** `FR-RUN-013`
+
+### FR-RUN-018 — An example Python notebook loads and explores a run's output
+
+**Status:** draft
+
+The notebook runs from a fresh install of the package with its optional
+extras: `pyarrow` to read Parquet, Jupyter to run it and `matplotlib` to draw.
+
+It carries the first proof (`FR-IO-020`) by averaging outcomes per
+situation, without a trained model. It works back from the last play of a
+hand to the first, so that an early play is judged by the best later plays.
+
+**Depends on:** `FR-IO-019`, `FR-IO-020`
+
+**Notes:** Averaging the final result of random hands directly would give the
+wrong chart: it judges a hit by the random plays that follow it, which makes
+hitting look worse than it is.
+
+### FR-RUN-019 — The manifest names the git commit of the simulator
+
+**Status:** draft
+
+The manifest records the git commit `bjsim` was built from (SPEC §8.4), or
+says that it is unknown.
+
+**Depends on:** `FR-RUN-007`
+
 ## Non-functional requirements
 
 ### NFR-RUN-001 — ≥1M seat-rounds/sec per core throughput
@@ -215,12 +283,32 @@ Single-threaded with `book_card` strategy, 6-deck shoe, 1M rounds.
 
 **Status:** active
 
-Same config with 1 and 4 threads produces bit-identical mean/variance per seat.
+The same config gives bit-identical results at 1, 4 and 16 threads: every
+per-seat statistic and every Excel accumulator (`FR-IO-008`).
+
+### NFR-RUN-003 — Simulated returns match published house edges
+
+**Status:** active
+
+`basic_computed` returns the house edge that a published calculator, cited in
+the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
+6:5, resplit aces and ENHC, and for 1, 2 and 8 decks.
+
+**Constraints:**
+- With a fresh shoe every round, the simulated edge is within 3 standard errors
+  of the published "continuous shuffler" figure, plus the correction the source
+  itself makes from its exact figure, for composition-dependent play, to
+  total-dependent basic strategy. It applies one correction per deck count
+  whatever the other rules, so its figure is not known more closely than that.
+- Dealing a normal shoe to a cut card, the comparison is with the published
+  cut-card figure, and the tolerance adds half the published cut-card effect,
+  because the source does not say where its cut card is.
 
 ## Out of scope
 
 - Sweeping `[experiment]`, `[output]` or a seat's strategy name
-- Gymnasium compatibility and vectorized environments — Phase 4
-- Betting strategy configuration — Phase 3
+- Vectorized environments
+- Training a model, or loading one back into the simulator
+- Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

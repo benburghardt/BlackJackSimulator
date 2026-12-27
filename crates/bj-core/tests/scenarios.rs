@@ -4,7 +4,7 @@
 //! Coverage targets: every settlement row in §5.3, every rule variant in §4,
 //! and state machine edge cases.
 
-use bj_core::action::{Action, Decision};
+use bj_core::action::{Action, AllowedActions, Decision};
 use bj_core::card::*;
 use bj_core::event::{EventLog, Outcome};
 use bj_core::rules::*;
@@ -453,6 +453,59 @@ fn max_split_hands_respected() {
     assert_eq!(split_count, 3); // Split 3 times from 1 → 4 hands
 }
 
+/// `resplit_aces` on its own offers a second ace on a split ace as a new split,
+/// and nothing else but standing; any other second card still stands
+/// automatically, and so does an ace once the hand limit is reached.
+/// [FR-ENGINE-004] [FR-ENGINE-007]
+#[test]
+fn resplit_aces_without_hitting_split_aces() {
+    let shoe = || vec![
+        c(ACE),   // P card 1
+        c(SEVEN), // D up
+        c(ACE),   // P card 2
+        c(TEN),   // D hole (17)
+        c(ACE),   // hand 0: A-A, split again
+        c(NINE),  // hand 0: 20
+        c(ACE),   // hand 1: A-A, split again (3 -> 4 hands)
+        c(ACE),   // hand 1: A-A at the limit, stands on 12
+        c(FIVE),  // hand 2: 16
+        c(EIGHT), // hand 3: 19
+    ];
+    let mut rules = one_seat();
+    rules.resplit_aces = true;
+
+    let mut offered = Vec::new();
+    let result = play_round(shoe(), rules.clone(), |step| match step {
+        Step::NeedDecision { hand_idx, view, .. } => {
+            offered.push((*hand_idx, view.allowed.bits()));
+            Decision::Play(Action::Split)
+        }
+        _ => panic!("unexpected step"),
+    });
+    let split_or_stand = AllowedActions::SPLIT | AllowedActions::STAND;
+    assert_eq!(offered.len(), 3);
+    assert_eq!(offered[1..], [(0, split_or_stand), (1, split_or_stand)]);
+    let totals: Vec<u8> = result.seats[0]
+        .hands
+        .iter()
+        .map(|h| {
+            let hard: u8 = h.cards.iter().map(|c| c.value()).sum();
+            if hard <= 11 { hard + 10 } else { hard }
+        })
+        .collect();
+    assert_eq!(totals, [20, 12, 16, 19]);
+    assert_net(&result, 0, 0.0); // two hands beat 17, two lose
+
+    // Declining the resplit stands on A-A.
+    let mut decisions = 0;
+    let result = play_round(shoe(), rules, |_| {
+        decisions += 1;
+        Decision::Play(if decisions == 1 { Action::Split } else { Action::Stand })
+    });
+    assert_eq!(decisions, 2); // hand 1 draws a nine and is never asked
+    assert_eq!(result.seats[0].hands.len(), 2);
+}
+
 #[test]
 fn no_resplit_aces() {
     // P: A+A, splits. First hand gets A → A+A. Can't resplit (resplit_aces=false).
@@ -692,6 +745,31 @@ fn double_on_any_two() {
         Step::RoundComplete(_) => unreachable!(),
     });
     assert!(could_double);
+}
+
+/// A restricted `double_on` counts hard totals only: A-8 and A-9 are soft 19 and
+/// 20, not 9 and 10. [FR-ENGINE-007]
+#[test]
+fn restricted_doubles_leave_out_soft_hands() {
+    let can_double = |double_on, ranks: [u8; 2]| {
+        let rules = Rules { double_on, ..one_seat() };
+        let shoe = vec![c(ranks[0]), c(SEVEN), c(ranks[1]), c(TEN)];
+        match Table::with_shoe(rules, Shoe::from_order(shoe)).begin_round(&mut ()) {
+            Step::NeedDecision { view, .. } => view.allowed.is_allowed(Action::Double),
+            other => panic!("expected a decision, got {other:?}"),
+        }
+    };
+    for (ranks, nine, ten) in [
+        ([ACE, EIGHT], false, false),
+        ([ACE, NINE], false, false),
+        ([FOUR, FIVE], true, false),
+        ([FOUR, SIX], true, true),
+        ([FIVE, SIX], true, true),
+    ] {
+        assert!(can_double(DoubleOn::AnyTwo, ranks));
+        assert_eq!(can_double(DoubleOn::NineToEleven, ranks), nine, "{ranks:?}");
+        assert_eq!(can_double(DoubleOn::TenEleven, ranks), ten, "{ranks:?}");
+    }
 }
 
 #[test]
@@ -1079,7 +1157,8 @@ fn exhausted_shoe_reshuffles_discards_mid_round() {
             mid_round_refills += 1;
             assert!(result.shuffled);
             assert!(table.needs_shuffle(), "next round must start on a full shuffle");
-            // A refilled shoe has no burn card, so unseen == undealt exactly.
+            // A refilled shoe has no burn card and the hole card is face up by
+            // now, so unseen == undealt exactly.
             let rem: u16 = table.shoe().remaining_by_value().iter().sum();
             assert_eq!(rem as usize, table.shoe().cards_remaining());
         }
@@ -1159,4 +1238,515 @@ fn events_even_money_seat_is_settled() {
         })
         .collect();
     assert_eq!(settles, vec![result.seats[0].total_net]);
+}
+
+// ---------------------------------------------------------------------------
+// Visible composition: the face-down hole card is unseen [FR-ENGINE-002]
+// ---------------------------------------------------------------------------
+
+#[test]
+fn hole_card_stays_in_visible_composition_until_revealed() {
+    // P: T+3, D: A up, 5 in the hole (no BJ). The shoe holds a single 5, so a
+    // composition without it would give the hole card away.
+    let shoe = vec![c(TEN), c(ACE), c(THREE), c(FIVE), c(TWO), c(TEN), c(TEN)];
+    let mut table = Table::with_shoe(one_seat(), Shoe::from_order(shoe));
+
+    let mut step = table.begin_round(&mut ());
+    let Step::NeedInsurance { ref view, .. } = step else { panic!("expected insurance") };
+    assert_eq!(view.remaining_by_value[5], 1, "insurance view leaks the hole card");
+    assert_eq!(view.cards_remaining, 3);
+
+    step = table.apply(Decision::Insurance(false), &mut ());
+    let Step::NeedDecision { ref view, .. } = step else { panic!("expected decision") };
+    assert_eq!(view.remaining_by_value[5], 1, "decision view leaks the hole card");
+    assert!(view.hole_card.is_none());
+
+    step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert!(matches!(step, Step::NeedDecision { .. }));
+    assert_eq!(table.shoe().remaining_by_value()[2], 0, "a face-up card is seen");
+    assert_eq!(table.shoe().remaining_by_value()[5], 1);
+
+    step = table.apply(Decision::Play(Action::Stand), &mut ());
+    assert!(matches!(step, Step::RoundComplete(_)));
+    assert_eq!(table.shoe().remaining_by_value()[5], 0, "revealed at dealer play");
+}
+
+#[test]
+fn hole_card_leaves_visible_composition_when_peek_finds_blackjack() {
+    let shoe = vec![c(TEN), c(TEN), c(NINE), c(ACE), c(TWO)];
+    let mut table = Table::with_shoe(one_seat(), Shoe::from_order(shoe));
+    assert!(matches!(table.begin_round(&mut ()), Step::RoundComplete(_)));
+    assert_eq!(table.shoe().remaining_by_value()[1], 0);
+    assert_eq!(table.shoe().remaining_by_value()[2], 1);
+}
+
+/// Rebuilds, from face-up cards alone, what a player at the table has seen.
+#[derive(Default)]
+struct SeenCards {
+    since_shuffle: [u16; 11],
+    on_table: [u16; 11],
+    hole_hidden: bool,
+    in_round: bool,
+    refilled: bool,
+    /// Every card was on the table, so a second full shoe was opened. The
+    /// hole card still belongs to the first one.
+    fresh_shoe: bool,
+}
+
+impl SeenCards {
+    fn see(&mut self, card: bj_core::Card) {
+        self.since_shuffle[card.value() as usize] += 1;
+        self.on_table[card.value() as usize] += 1;
+    }
+}
+
+impl bj_core::Observer for SeenCards {
+    fn observe(&mut self, event: &bj_core::GameEvent) {
+        use bj_core::{DealTarget, GameEvent};
+        match *event {
+            GameEvent::Shuffle => {
+                let on_table: u16 = self.on_table.iter().sum::<u16>() + self.hole_hidden as u16;
+                self.fresh_shoe = self.in_round && on_table == 52;
+                self.since_shuffle =
+                    if self.in_round && !self.fresh_shoe { self.on_table } else { [0; 11] };
+                self.refilled = self.in_round;
+            }
+            GameEvent::Deal { to: DealTarget::DealerHole, .. } => self.hole_hidden = true,
+            GameEvent::HoleCardRevealed { card } => {
+                self.hole_hidden = false;
+                self.see(card);
+            }
+            GameEvent::Deal { card, .. } | GameEvent::DealerDraw { card } => {
+                self.in_round = true;
+                self.see(card);
+            }
+            GameEvent::RoundEnd => {
+                self.in_round = false;
+                self.on_table = [0; 11];
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The composition every strategy receives is exactly "full shoe minus the
+/// cards seen", through burns, reveals and mid-round refills. [FR-ENGINE-009]
+#[test]
+fn visible_composition_is_full_shoe_minus_seen_cards() {
+    use rand::SeedableRng;
+
+    let rules = Rules { decks: 1, penetration: 0.9, seats: 7, ..Rules::default() };
+    let full: [u16; 11] = [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 16];
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(1);
+    let mut table = Table::new(rules);
+    let mut seen = SeenCards::default();
+    let mut checked_after_refill = 0;
+    let mut checked_fresh_shoe = 0;
+    table.shuffle_and_burn(&mut rng, &mut seen);
+
+    for _ in 0..2_000 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut seen);
+        }
+        let mut step = table.begin_round(&mut seen);
+        loop {
+            let (d, remaining, undealt) = match step {
+                Step::RoundComplete(_) => break,
+                Step::NeedDecision { ref view, .. } => {
+                    let a = if view.allowed.is_allowed(Action::Split) {
+                        Action::Split
+                    } else if view.best_total < 21 && view.allowed.is_allowed(Action::Hit) {
+                        Action::Hit
+                    } else {
+                        Action::Stand
+                    };
+                    (Decision::Play(a), view.remaining_by_value, view.cards_remaining)
+                }
+                Step::NeedInsurance { ref view, .. } => {
+                    (Decision::Insurance(false), view.remaining_by_value, view.cards_remaining)
+                }
+                Step::NeedEvenMoney { ref view, .. } => {
+                    (Decision::EvenMoney(false), view.remaining_by_value, view.cards_remaining)
+                }
+            };
+            let mut expected = full;
+            if seen.fresh_shoe && seen.hole_hidden {
+                expected[table.dealer_hole_card().unwrap().value() as usize] += 1;
+                checked_fresh_shoe += 1;
+            }
+            for v in 1..=10 {
+                assert_eq!(remaining[v] + seen.since_shuffle[v], expected[v], "value {v}");
+            }
+            // Unseen cards are the undealt ones, the hole card and the burn
+            // card; a refill shuffles the burn card back in.
+            let burned = usize::from(!seen.refilled);
+            let unseen: u16 = remaining.iter().sum();
+            assert_eq!(unseen as usize, undealt + seen.hole_hidden as usize + burned);
+            checked_after_refill += seen.refilled as u32;
+            step = table.apply(d, &mut seen);
+        }
+    }
+    assert!(checked_after_refill > 0, "no decision followed a mid-round refill");
+    assert!(checked_fresh_shoe > 0, "never ran out with every card on the table");
+}
+
+// ---------------------------------------------------------------------------
+// Player and dealer blackjacks [FR-ENGINE-010]
+// ---------------------------------------------------------------------------
+
+/// Three seats: a blackjack (A-K), a pair (8-8) and a plain hand (T-6),
+/// against `up` and `hole`, followed by `rest`.
+fn blackjack_pair_and_stiff(up: u8, hole: u8, rest: &[u8]) -> Vec<bj_core::Card> {
+    let mut order = vec![c(ACE), c(EIGHT), c(TEN), c(up), c(KING), c(EIGHT), c(SIX), c(hole)];
+    order.extend(rest.iter().map(|&r| c(r)));
+    order
+}
+
+/// Play a round recording which seats were asked for a play decision.
+fn play_recording_seats(
+    shoe: Vec<bj_core::Card>,
+    rules: Rules,
+    action: Action,
+) -> (RoundResult, Vec<usize>, Vec<bj_core::GameEvent>) {
+    let mut asked = Vec::new();
+    let (result, events) = play_round_logged(shoe, rules, |step| match step {
+        Step::NeedDecision { seat, view, .. } => {
+            asked.push(*seat);
+            let legal = view.allowed.is_allowed(action);
+            Decision::Play(if legal { action } else { Action::Stand })
+        }
+        Step::NeedInsurance { .. } => Decision::Insurance(false),
+        Step::NeedEvenMoney { .. } => Decision::EvenMoney(false),
+        Step::RoundComplete(_) => unreachable!(),
+    });
+    (result, asked, events)
+}
+
+#[test]
+fn us_peek_is_the_default() {
+    assert_eq!(Rules::default().hole_card, HoleCardRule::UsPeek);
+}
+
+/// A dealer blackjack ends the round at the peek: nobody acts, blackjacks push
+/// and everyone else loses one bet. Shown for both up-cards and for every
+/// surrender rule that is not asked before the peek.
+#[test]
+fn dealer_blackjack_ends_the_round_before_anyone_acts() {
+    for (up, hole) in [(ACE, KING), (ACE, TEN), (TEN, ACE), (QUEEN, ACE)] {
+        for surrender in [SurrenderRule::None, SurrenderRule::Late] {
+            for action in Action::ALL {
+                let rules = Rules { seats: 3, surrender, ..Rules::default() };
+                let shoe = blackjack_pair_and_stiff(up, hole, &[]);
+                let (result, asked, events) = play_recording_seats(shoe, rules, action);
+                assert!(result.dealer_blackjack);
+                assert!(asked.is_empty(), "seats {asked:?} acted against a dealer blackjack");
+                assert!(!events
+                    .iter()
+                    .any(|e| matches!(e, bj_core::GameEvent::PlayerDecision { .. })));
+                assert_outcome(&result, 0, 0, Outcome::Push);
+                assert_net(&result, 0, 0.0);
+                for seat in [1, 2] {
+                    assert_eq!(result.seats[seat].hands.len(), 1);
+                    assert_outcome(&result, seat, 0, Outcome::DealerBlackjackLoss);
+                    assert_net(&result, seat, -1.0);
+                }
+                assert_eq!(result.dealer_cards.len(), 2);
+            }
+        }
+    }
+}
+
+/// Without a dealer blackjack the player's blackjack is paid with no decision,
+/// whatever the seat would have answered, while other seats play on.
+#[test]
+fn player_blackjack_is_paid_without_a_decision() {
+    // Up-cards that peek (A, T) and one that does not (7); dealer totals 17-18.
+    for (up, hole) in [(ACE, SEVEN), (TEN, SEVEN), (SEVEN, TEN)] {
+        for surrender in [SurrenderRule::None, SurrenderRule::Late] {
+            for action in [Action::Hit, Action::Stand, Action::Double, Action::Surrender] {
+                let rules = Rules { seats: 3, surrender, ..Rules::default() };
+                let shoe = blackjack_pair_and_stiff(up, hole, &[TEN; 6]);
+                let (result, asked, _) = play_recording_seats(shoe, rules, action);
+                assert!(!asked.contains(&0), "blackjack was asked to act, up {up} {action:?}");
+                assert!(asked.contains(&1) && asked.contains(&2));
+                assert_eq!(result.seats[0].hands[0].cards.len(), 2);
+                assert_outcome(&result, 0, 0, Outcome::BlackjackWin);
+                assert_net(&result, 0, 1.5);
+            }
+        }
+    }
+}
+
+/// Early surrender is asked before the peek, but not of a blackjack.
+#[test]
+fn player_blackjack_is_not_offered_early_surrender() {
+    for (up, hole, expected) in [(TEN, ACE, 0.0), (ACE, KING, 0.0), (TEN, SEVEN, 1.5)] {
+        let rules = Rules { seats: 3, surrender: SurrenderRule::EarlyAll, ..Rules::default() };
+        let shoe = blackjack_pair_and_stiff(up, hole, &[]);
+        let (result, asked, _) = play_recording_seats(shoe, rules, Action::Surrender);
+        assert_eq!(asked, vec![1, 2], "only the other seats may surrender");
+        assert_net(&result, 0, expected);
+        assert_net(&result, 1, -0.5);
+        assert_net(&result, 2, -0.5);
+    }
+}
+
+/// Even money, or insurance where even money is not offered, is still put to a
+/// blackjack against an ace; declining leads to no other question.
+#[test]
+fn player_blackjack_is_still_offered_even_money_or_insurance() {
+    for even_money_offered in [true, false] {
+        let rules = Rules { even_money_offered, ..one_seat() };
+        let mut offers = Vec::new();
+        let shoe = vec![c(ACE), c(ACE), c(KING), c(SEVEN)];
+        let result = play_round(shoe, rules, |step| match step {
+            Step::NeedEvenMoney { .. } => {
+                offers.push("even money");
+                Decision::EvenMoney(false)
+            }
+            Step::NeedInsurance { .. } => {
+                offers.push("insurance");
+                Decision::Insurance(false)
+            }
+            _ => panic!("a blackjack was asked for a play"),
+        });
+        assert_eq!(offers, [if even_money_offered { "even money" } else { "insurance" }]);
+        assert_net(&result, 0, 1.5);
+    }
+}
+
+/// ENHC: the dealer's second card is drawn even if only blackjacks are left,
+/// because it decides between a win and a push. No further card is drawn.
+#[test]
+fn enhc_player_blackjack_waits_for_the_dealers_second_card() {
+    let rules = Rules { hole_card: HoleCardRule::Enhc, ..one_seat() };
+    for (up, second, net) in
+        [(ACE, KING, 0.0), (TEN, ACE, 0.0), (ACE, FIVE, 1.5), (TEN, FIVE, 1.5)]
+    {
+        let shoe = vec![c(ACE), c(up), c(KING), c(second)];
+        let (result, asked, _) = play_recording_seats(shoe, rules.clone(), Action::Hit);
+        assert!(asked.is_empty());
+        assert_eq!(result.dealer_cards.len(), 2);
+        assert_net(&result, 0, net);
+    }
+    // A seven cannot make a dealer blackjack, so nothing is drawn.
+    let shoe = vec![c(ACE), c(SEVEN), c(KING), c(TEN)];
+    let (result, _, _) = play_recording_seats(shoe, rules, Action::Hit);
+    assert_eq!(result.dealer_cards.len(), 1);
+    assert_net(&result, 0, 1.5);
+}
+
+// ---------------------------------------------------------------------------
+// ENHC original_bet_only: one bet per seat, not per hand [FR-ENGINE-005]
+// ---------------------------------------------------------------------------
+
+/// Split every pair of eights, double 11, hit 16 made of three cards or T-6,
+/// otherwise stand.
+fn split_double_or_stand(step: &Step) -> Decision {
+    let Step::NeedDecision { view, .. } = step else { panic!("unexpected {step:?}") };
+    Decision::Play(if view.allowed.is_allowed(Action::Split) {
+        Action::Split
+    } else if view.best_total == 11 {
+        Action::Double
+    } else if view.best_total == 16 {
+        Action::Hit
+    } else {
+        Action::Stand
+    })
+}
+
+fn enhc(enhc_lose: EnhcLose, seats: u8) -> Rules {
+    Rules { hole_card: HoleCardRule::Enhc, enhc_lose, seats, ..Rules::default() }
+}
+
+fn hand_nets(result: &RoundResult, seat: usize) -> Vec<f64> {
+    result.seats[seat].hands.iter().map(|h| h.net).collect()
+}
+
+/// P splits 8-8: first hand 8-3 doubles to 21 (bet 2), second stands on 18.
+fn split_and_double(dealer_rest: &[u8]) -> Vec<bj_core::Card> {
+    let mut order = vec![c(EIGHT), c(ACE), c(EIGHT), c(THREE), c(TEN), c(TEN)];
+    order.extend(dealer_rest.iter().map(|&r| c(r)));
+    order
+}
+
+#[test]
+fn enhc_original_bet_only_takes_one_bet_after_split_and_double() {
+    let shoe = split_and_double(&[KING]);
+    let result = play_round(
+        shoe.clone(),
+        enhc(EnhcLose::OriginalBetOnly, 1),
+        split_double_or_stand,
+    );
+    assert!(result.dealer_blackjack);
+    assert_eq!(result.seats[0].hands.len(), 2);
+    assert_net(&result, 0, -1.0);
+    // The first hand carries the original bet; added bets are returned.
+    assert_eq!(hand_nets(&result, 0), [-1.0, 0.0]);
+    assert_outcome(&result, 0, 1, Outcome::DealerBlackjackLoss);
+
+    let result = play_round(shoe, enhc(EnhcLose::All, 1), split_double_or_stand);
+    assert_eq!(hand_nets(&result, 0), [-2.0, -1.0]);
+}
+
+/// Only a two-card dealer blackjack is capped. A dealer who draws to 21 or
+/// otherwise beats split hands takes every bet, under every rule set.
+#[test]
+fn dealer_beating_split_hands_without_blackjack_takes_every_bet() {
+    // P splits 8-8 into 18 and 17. D: 6 up, T, 5 = 21, or 9 up, T = 19.
+    for (up, rest) in [(SIX, &[TEN, FIVE][..]), (NINE, &[TEN][..])] {
+        let mut us = vec![c(EIGHT), c(up), c(EIGHT), c(rest[0]), c(TEN), c(NINE)];
+        us.extend(rest[1..].iter().map(|&r| c(r)));
+        let mut eu = vec![c(EIGHT), c(up), c(EIGHT), c(TEN), c(NINE)];
+        eu.extend(rest.iter().map(|&r| c(r)));
+        for (shoe, rules) in [
+            (us, one_seat()),
+            (eu.clone(), enhc(EnhcLose::All, 1)),
+            (eu, enhc(EnhcLose::OriginalBetOnly, 1)),
+        ] {
+            let result = play_round(shoe, rules, split_double_or_stand);
+            assert!(!result.dealer_blackjack);
+            assert_eq!(hand_nets(&result, 0), [-1.0, -1.0]);
+        }
+    }
+}
+
+/// The cap covers bets lost by busting, and does so whether or not another
+/// seat keeps the round alive.
+#[test]
+fn enhc_original_bet_only_covers_busted_hands_at_any_table() {
+    // Seat 0 splits 8-8 and busts both hands (8-8 can't resplit: limit 2).
+    let split_and_bust = [EIGHT, TEN, EIGHT, TEN];
+    let rules = |seats| Rules {
+        max_split_hands: 2,
+        ..enhc(EnhcLose::OriginalBetOnly, seats)
+    };
+    let alone = |second: u8| {
+        let mut order = vec![c(EIGHT), c(ACE), c(EIGHT)];
+        order.extend(split_and_bust.map(c));
+        order.push(c(second));
+        play_round(order, rules(1), split_double_or_stand)
+    };
+    let result = alone(KING);
+    assert!(result.dealer_blackjack);
+    assert_net(&result, 0, -1.0);
+    // No dealer blackjack: both busts cost their bet, and the dealer stops at
+    // the card that settled the question.
+    let result = alone(FIVE);
+    assert_net(&result, 0, -2.0);
+    assert_eq!(result.dealer_cards.len(), 2);
+
+    // Same hands with a neighbour standing on 19.
+    let mut order = vec![c(EIGHT), c(TEN), c(ACE), c(EIGHT), c(NINE)];
+    order.extend(split_and_bust.map(c));
+    order.push(c(KING));
+    let result = play_round(order, rules(2), split_double_or_stand);
+    assert_net(&result, 0, -1.0);
+    assert_net(&result, 1, -1.0);
+}
+
+/// The caller can tell the early-surrender offer, where any other answer plays
+/// nothing, from the play decision that follows it.
+#[test]
+fn early_surrender_offer_is_distinguishable_from_play() {
+    let rules = Rules { surrender: SurrenderRule::EarlyAll, ..one_seat() };
+    let shoe = vec![c(TEN), c(NINE), c(SIX), c(EIGHT), c(TWO)];
+    let mut table = Table::with_shoe(rules, Shoe::from_order(shoe));
+    let cards_at = |step: &Step| match step {
+        Step::NeedDecision { view, .. } => view.num_cards,
+        other => panic!("expected a decision, got {other:?}"),
+    };
+    let step = table.begin_round(&mut ());
+    assert_eq!(cards_at(&step), 2);
+    assert!(table.is_early_surrender_offer());
+    let step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert_eq!(cards_at(&step), 2, "the hit was not played");
+    assert!(!table.is_early_surrender_offer());
+    let step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert_eq!(cards_at(&step), 3);
+    assert!(!table.is_early_surrender_offer());
+}
+
+/// Play rounds of hitting and splitting everything, which empties small shoes,
+/// checking every reshuffle between rounds: it happens at the cut card or right
+/// after a round that ran the shoe dry, and never otherwise. Returns how many
+/// rounds ran dry and how many later shoes were dealt to the cut card.
+fn play_checking_cut_card(
+    table: &mut Table,
+    rng: &mut rand_xoshiro::Xoshiro256PlusPlus,
+    rounds: u32,
+) -> (u32, u32) {
+    let rules = table.rules().clone();
+    let cut = (rules.decks as f64 * 52.0 * rules.penetration) as usize;
+    let (mut ran_dry, mut full_shoes_after) = (0, 0);
+    let mut last_ran_dry = false;
+    for _ in 0..rounds {
+        let dealt = table.shoe().cards_dealt();
+        assert_eq!(
+            table.needs_shuffle(),
+            last_ran_dry || dealt >= cut,
+            "{} decks, {} seats: {dealt} dealt, cut card at {cut}, ran dry {last_ran_dry}",
+            rules.decks, rules.seats,
+        );
+        if table.needs_shuffle() {
+            full_shoes_after += (ran_dry > 0 && !last_ran_dry) as u32;
+            table.shuffle_and_burn(rng, &mut ());
+        }
+        let mut step = table.begin_round(&mut ());
+        last_ran_dry = loop {
+            step = match step {
+                Step::RoundComplete(result) => break result.shuffled,
+                Step::NeedDecision { view, .. } => {
+                    let split = view.allowed.is_allowed(Action::Split);
+                    table.apply(Decision::Play(if split { Action::Split } else { Action::Hit }), &mut ())
+                }
+                Step::NeedInsurance { .. } => table.apply(Decision::Insurance(false), &mut ()),
+                Step::NeedEvenMoney { .. } => table.apply(Decision::EvenMoney(false), &mut ()),
+            };
+        };
+        ran_dry += last_ran_dry as u32;
+    }
+    (ran_dry, full_shoes_after)
+}
+
+/// A shoe that ran dry mid-round leaves the penetration of later shoes alone.
+/// [FR-ENGINE-002] [FR-ENGINE-009]
+#[test]
+fn later_shoes_reach_the_cut_card_after_a_refill() {
+    use rand::SeedableRng;
+    for (decks, seats, penetration) in
+        [(1, 1, 0.9), (1, 3, 0.75), (1, 7, 0.5), (2, 7, 0.75), (6, 7, 0.95)]
+    {
+        let rules = Rules { decks, seats, penetration, ..Rules::default() };
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(7);
+        let mut table = Table::new(rules);
+        table.shuffle_and_burn(&mut rng, &mut ());
+        let (ran_dry, full_shoes) = play_checking_cut_card(&mut table, &mut rng, 5_000);
+        assert!(ran_dry > 0 && full_shoes > 0, "{decks} decks, {seats} seats: {ran_dry}, {full_shoes}");
+    }
+}
+
+/// A clone taken right after a refill keeps the refilled shoe's one-off early
+/// shuffle and the original cut card. [FR-ENGINE-009] [NFR-ENGINE-002]
+#[test]
+fn a_table_cloned_after_a_refill_keeps_its_cut_card() {
+    use rand::SeedableRng;
+    let rules = Rules { decks: 1, seats: 7, ..Rules::default() };
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(3);
+    let mut table = Table::new(rules);
+    table.shuffle_and_burn(&mut rng, &mut ());
+    while play_checking_cut_card(&mut table, &mut rng, 1).0 == 0 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut ());
+        }
+    }
+    let mut clone = table.clone();
+    for t in [&mut table, &mut clone] {
+        assert!(t.needs_shuffle());
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(4);
+        t.shuffle_and_burn(&mut rng, &mut ());
+        assert!(!t.needs_shuffle());
+        let (_, full_shoes) = play_checking_cut_card(t, &mut rng, 1_000);
+        assert!(full_shoes > 0);
+    }
 }

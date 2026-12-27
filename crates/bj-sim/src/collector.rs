@@ -77,7 +77,7 @@ impl RoundCollector {
         }
     }
 
-    /// Tag every hand row with the sweep point it belongs to. [FR-RUN-011]
+    /// Tag every row with the sweep point it belongs to. [FR-RUN-011]
     pub fn with_config_id(mut self, config_id: u32) -> Self {
         self.config_id = config_id;
         self
@@ -110,7 +110,7 @@ impl RoundCollector {
         self.collecting_this_round
     }
 
-    /// Record a play decision.
+    /// Record a play decision that took effect: not a declined early surrender.
     pub fn record_decision(
         &mut self,
         seat: u8,
@@ -125,10 +125,7 @@ impl RoundCollector {
         }
 
         // Compute book action via chart lookup. [FR-IO-007]
-        let splitting_allowed = view.allowed.is_allowed(Action::Split)
-            || (view.is_pair && view.num_cards == 2);
-        let code = self.book_chart.lookup(view, splitting_allowed);
-        let book_action = code.resolve(view.allowed, self.das);
+        let book_action = self.book_chart.action(view, self.das);
 
         let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
 
@@ -159,7 +156,7 @@ impl RoundCollector {
         });
     }
 
-    /// Record an insurance or even-money decision.
+    /// Record an insurance or even-money decision. [FR-IO-002]
     pub fn record_insurance_decision(
         &mut self,
         seat: u8,
@@ -173,13 +170,10 @@ impl RoundCollector {
             return;
         }
 
-        // Insurance/even-money doesn't have a book_action mapping in the chart.
-        // We record action=0 for decline, action=1 for accept.
-        let action_code = if taken { 1 } else { 0 };
+        // The book card never takes either bet. [FR-IO-007]
+        let book_action = insurance_to_u8(is_even_money, false);
         let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
-
-        // Use special decision_idx encoding: insurance decisions use the passed idx.
-        let _ = is_even_money; // We don't need to differentiate in the row.
+        let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
 
         self.partial_decisions.push(PartialDecisionRow {
             chunk_id: self.chunk_id,
@@ -189,17 +183,17 @@ impl RoundCollector {
             decision_idx,
             strategy_id: strategy_id.to_string(),
             p_total: view.best_total,
-            p_soft: false,
-            p_pair: false,
-            p_num_cards: view.cards.len() as u8,
-            p_cards: view.cards.iter().map(|c| c.value()).collect(),
+            p_soft: view.best_total > p_cards.iter().sum(),
+            p_pair: p_cards.len() == 2 && p_cards[0] == p_cards[1],
+            p_num_cards: p_cards.len() as u8,
+            p_cards,
             dealer_up: view.dealer_up.value(),
             is_split_hand: false,
             split_depth: 0,
             allowed_mask: 0,
-            action: action_code,
-            book_action: action_code, // no reference for insurance
-            basic_action: action_code,
+            action: insurance_to_u8(is_even_money, taken),
+            book_action,
+            basic_action: book_action,
             rc: view.running_count,
             tc: view.true_count,
             cards_remaining: view.cards_remaining as u16,
@@ -243,14 +237,15 @@ impl RoundCollector {
             for pd in &self.partial_decisions {
                 if pd.seat == s as u8 && (pd.hand_idx as usize) < seat_result.hands.len() {
                     let hi = pd.hand_idx as usize;
-                    // Reconstruct action char from code
+                    // Reconstruct action char from code. Insurance and
+                    // even-money answers are not plays. [FR-IO-001]
                     let ch = match pd.action {
                         0 => 'H',
                         1 => 'S',
                         2 => 'D',
                         3 => 'P',
                         4 => 'R',
-                        _ => '?',
+                        _ => continue,
                     };
                     hand_action_strings[hi].push(ch);
                     if hand_first_actions[hi].is_none() {
@@ -297,8 +292,8 @@ impl RoundCollector {
                     hand_result.is_split_hand,
                 );
 
-                let first_action = hand_first_actions.get(h).copied().flatten().unwrap_or(1); // default: Stand
-                let book_first_action = hand_book_first_actions.get(h).copied().flatten().unwrap_or(1);
+                let first_action = hand_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
+                let book_first_action = hand_book_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
                 let actions = hand_action_strings.get(h).cloned().unwrap_or_default();
 
                 hand_nets.push((
@@ -334,8 +329,9 @@ impl RoundCollector {
                     doubled: hand_result.doubled,
                     surrendered: hand_result.surrendered,
                     is_bj: hand_result.is_blackjack,
-                    insured: seat_result.insured,
-                    insurance_net: seat_result.insurance_net as f32,
+                    // Once per seat, so that summing rows does not double-count. [FR-IO-001]
+                    insured: h == 0 && seat_result.insured,
+                    insurance_net: if h == 0 { seat_result.insurance_net as f32 } else { 0.0 },
                     bet: hand_result.bet as f32,
                     net: hand_result.net as f32,
                     outcome: outcome_to_u8(hand_result.outcome),
@@ -358,6 +354,7 @@ impl RoundCollector {
                 .unwrap_or((0.0, 0.0));
 
             self.decision_rows.push(DecisionRow {
+                config_id: self.config_id,
                 chunk_id: pd.chunk_id,
                 round_in_chunk: pd.round_in_chunk,
                 seat: pd.seat,
@@ -409,7 +406,7 @@ mod tests {
             hand.push(c);
         }
         DecisionView {
-            cards: card_objs,
+            cards: card_objs.into(),
             best_total: hand.best_total(),
             hard_total: hand.hard_total(),
             is_soft: hand.is_soft(),
@@ -444,7 +441,7 @@ mod tests {
         collector.record_decision(0, 0, 0, &view, Action::Hit, "book_card");
 
         let result = RoundResult {
-            seats: vec![SeatResult {
+            seats: smallvec![SeatResult {
                 hands: smallvec![HandResult {
                     outcome: Outcome::Bust,
                     net: -1.0,

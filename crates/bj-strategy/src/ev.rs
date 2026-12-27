@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bj_core::rules::{DoubleOn, Rules, SurrenderRule};
+use bj_core::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
 
 use crate::cell::CellCode;
 
@@ -67,8 +67,12 @@ impl Composition {
 // ---------------------------------------------------------------------------
 
 /// Dealer final outcome probabilities.
-/// Index 0 = total 17, 1 = 18, 2 = 19, 3 = 20, 4 = 21 (non-BJ), 5 = bust.
-pub type DealerDist = [f64; 6];
+/// Index 0 = total 17, 1 = 18, 2 = 19, 3 = 20, 4 = 21 (non-BJ), 5 = bust,
+/// 6 = blackjack, which only a dealer who has not peeked can still have.
+pub type DealerDist = [f64; 7];
+
+/// Index of a dealer blackjack in `DealerDist`.
+const BLACKJACK: usize = 6;
 
 /// Dealer hand state for recursion.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,7 +131,7 @@ pub fn dealer_dist(
 
     // For the hole card draw, we need to handle peek conditioning.
     // The hole card is the first card drawn after the up-card.
-    let mut dist = [0.0f64; 6];
+    let mut dist = [0.0f64; 7];
     let total = comp.total();
     if total == 0 {
         return dist;
@@ -138,17 +142,14 @@ pub fn dealer_dist(
             continue;
         }
 
-        // Peek conditioning: skip excluded hole card values.
-        if peek_no_bj {
-            if up_value == 1 && hole_v == 10 {
-                continue; // Dealer peeked, no BJ → hole can't be 10
-            }
-            if up_value == 10 && hole_v == 1 {
-                continue; // Dealer peeked, no BJ → hole can't be A
-            }
-        }
-
         let p_hole = comp.0[hole_v as usize] as f64 / total as f64;
+        if is_blackjack(up_value, hole_v) {
+            // A dealer who peeked can't have it; it is renormalized away below.
+            if !peek_no_bj {
+                dist[BLACKJACK] += p_hole;
+            }
+            continue;
+        }
         let state_after_hole = initial.add_card(hole_v);
 
         // Remove hole card from composition for subsequent draws.
@@ -156,7 +157,7 @@ pub fn dealer_dist(
         comp2.remove(hole_v as usize);
 
         let sub = dealer_recurse(&comp2, state_after_hole, h17, cache);
-        for i in 0..6 {
+        for i in 0..7 {
             dist[i] += p_hole * sub[i];
         }
     }
@@ -172,6 +173,11 @@ pub fn dealer_dist(
     }
 
     dist
+}
+
+#[inline]
+fn is_blackjack(up_value: u8, hole_value: u8) -> bool {
+    matches!((up_value, hole_value), (1, 10) | (10, 1))
 }
 
 /// Recursive dealer play from a given state (after hole card is known).
@@ -202,12 +208,12 @@ fn dealer_recurse(
 
     let dist = if best > 21 {
         // Bust
-        let mut d = [0.0; 6];
+        let mut d = [0.0; 7];
         d[5] = 1.0;
         d
     } else if must_stand {
         // Standing at best total
-        let mut d = [0.0; 6];
+        let mut d = [0.0; 7];
         let idx = (best - 17) as usize; // 17→0, 18→1, ..., 21→4
         d[idx] = 1.0;
         d
@@ -216,7 +222,7 @@ fn dealer_recurse(
         let total = comp.total();
         if total == 0 {
             // No cards left — treat current total as final
-            let mut d = [0.0; 6];
+            let mut d = [0.0; 7];
             if best > 21 {
                 d[5] = 1.0;
             } else if best >= 17 {
@@ -227,7 +233,7 @@ fn dealer_recurse(
             }
             d
         } else {
-            let mut d = [0.0; 6];
+            let mut d = [0.0; 7];
             for v in 1u8..=10 {
                 if comp.0[v as usize] == 0 {
                     continue;
@@ -237,7 +243,7 @@ fn dealer_recurse(
                 let mut comp2 = comp.clone();
                 comp2.remove(v as usize);
                 let sub = dealer_recurse(&comp2, new_state, h17, cache);
-                for i in 0..6 {
+                for i in 0..7 {
                     d[i] += p * sub[i];
                 }
             }
@@ -260,6 +266,11 @@ pub fn dealer_dist_known_hole(
     h17: bool,
     cache: &mut DealerCache,
 ) -> DealerDist {
+    if is_blackjack(up_value, hole_value) {
+        let mut d = [0.0; 7];
+        d[BLACKJACK] = 1.0;
+        return d;
+    }
     let initial = DealerState {
         hard_total: up_value + hole_value,
         has_ace: up_value == 1 || hole_value == 1,
@@ -319,7 +330,8 @@ pub fn ev_stand(player_total: u8, dd: &DealerDist) -> f64 {
     }
     // Dealer bust → player wins (unless player already busted, handled by caller)
     ev += dd[5];
-    ev
+    // A dealer blackjack beats every hand asked to act, 21 included.
+    ev - dd[BLACKJACK]
 }
 
 /// EV of hitting, with optimal play afterward.
@@ -384,11 +396,21 @@ fn ev_hit_cached(
     result
 }
 
+/// What the rules give back when the dealer has a blackjack under
+/// `original_bet_only`: the bet a double or split added. [FR-ENGINE-005]
+fn added_bet_refund(dd: &DealerDist, rules: &Rules) -> f64 {
+    match rules.enhc_lose {
+        EnhcLose::All => 0.0,
+        EnhcLose::OriginalBetOnly => dd[BLACKJACK],
+    }
+}
+
 /// EV of doubling down: draw exactly one card, 2× the outcome.
 pub fn ev_double(
     player: PlayerState,
     comp: &Composition,
     dd: &DealerDist,
+    rules: &Rules,
 ) -> f64 {
     let total = comp.total();
     if total == 0 {
@@ -410,7 +432,7 @@ pub fn ev_double(
             ev += p * 2.0 * ev_stand(new_best, dd);
         }
     }
-    ev
+    ev + added_bet_refund(dd, rules)
 }
 
 /// EV of surrender: always -0.5.
@@ -419,19 +441,30 @@ pub fn ev_surrender() -> f64 {
     -0.5
 }
 
-/// Whether doubling is allowed on a given hard total per the rules.
-fn double_allowed_for_total(hard_total: u8, _is_soft: bool, rules: &Rules) -> bool {
-    match rules.double_on {
-        DoubleOn::AnyTwo => true,
-        DoubleOn::NineToEleven => {
-            let ht = hard_total;
-            (9..=11).contains(&ht)
-        }
-        DoubleOn::TenEleven => {
-            let ht = hard_total;
-            (10..=11).contains(&ht)
-        }
+/// Value of surrendering as the first action, comparable with the other action
+/// EVs, or `None` if the rules never offer it against this up-card.
+///
+/// Under US peek the other EVs assume the dealer has peeked and has no
+/// blackjack. Early surrender is chosen before the peek, where any other choice
+/// `a` is really worth `(1 - p) * EV(a) - p`, with `p` the chance of a dealer
+/// blackjack. Surrender's flat -0.5 is put on the same scale by solving
+/// `(1 - p) * x - p = -0.5`. Under ENHC there is no peek: the other EVs
+/// include a dealer blackjack, and late surrender is never offered.
+/// [FR-STRAT-011]
+fn surrender_value(comp: &Composition, up_value: u8, rules: &Rules) -> Option<f64> {
+    match rules.surrender {
+        SurrenderRule::None => return None,
+        SurrenderRule::EarlyExceptAce if up_value == 1 => return None,
+        SurrenderRule::Late if rules.hole_card == HoleCardRule::Enhc => return None,
+        SurrenderRule::Late => return Some(ev_surrender()),
+        SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce => {}
     }
+    let p_blackjack = match up_value {
+        1 if rules.hole_card == HoleCardRule::UsPeek => comp.prob(10),
+        10 if rules.hole_card == HoleCardRule::UsPeek => comp.prob(1),
+        _ => 0.0,
+    };
+    Some((ev_surrender() + p_blackjack) / (1.0 - p_blackjack))
 }
 
 /// Collected EVs for all actions on a hand.
@@ -440,69 +473,62 @@ pub struct ActionEvs {
     pub stand: f64,
     pub hit: f64,
     pub double: Option<f64>,
+    /// See `surrender_value`: not always -0.5.
     pub surrender: Option<f64>,
 }
 
-/// Compute the best action and its EV for a non-pair hand.
-pub fn best_action(
+impl ActionEvs {
+    /// Add `weight` times another hand's EVs, for averaging over the hands that
+    /// share a chart cell. Start from `ActionEvs::ZERO`.
+    pub fn add_weighted(&mut self, other: &ActionEvs, weight: f64) {
+        let add = |a: Option<f64>, b: Option<f64>| Some(a.unwrap_or(0.0) + weight * b?);
+        self.stand += weight * other.stand;
+        self.hit += weight * other.hit;
+        self.double = add(self.double, other.double);
+        self.surrender = add(self.surrender, other.surrender);
+    }
+
+    pub const ZERO: ActionEvs = ActionEvs { stand: 0.0, hit: 0.0, double: None, surrender: None };
+
+    /// Cell code of the best action, with the better of hit and stand to fall
+    /// back on.
+    pub fn best_code(&self) -> CellCode {
+        let hit_over_stand = self.hit >= self.stand;
+        let mut best_ev = self.stand;
+        let mut code = CellCode::S;
+
+        if self.hit > best_ev {
+            best_ev = self.hit;
+            code = CellCode::H;
+        }
+        if let Some(dbl) = self.double.filter(|&dbl| dbl > best_ev) {
+            best_ev = dbl;
+            code = if hit_over_stand { CellCode::Dh } else { CellCode::Ds };
+        }
+        if self.surrender.is_some_and(|surr| surr > best_ev) {
+            code = if hit_over_stand { CellCode::Rh } else { CellCode::Rs };
+        }
+        code
+    }
+}
+
+/// EVs of every action but splitting on a two-card hand.
+pub fn action_evs(
     player: PlayerState,
     comp: &Composition,
+    up_value: u8,
     dd: &DealerDist,
     rules: &Rules,
     player_cache: &mut PlayerCache,
-) -> (CellCode, ActionEvs) {
-    let best_total = player.best_total();
-    let stand_ev = ev_stand(best_total, dd);
-    let hit_ev = ev_hit(player, comp, dd, rules, player_cache);
-
-    let can_double = player.num_cards == 2
-        && double_allowed_for_total(player.hard_total, player.is_soft, rules);
-    let double_ev = if can_double {
-        Some(ev_double(player, comp, dd))
-    } else {
-        None
-    };
-
-    let can_surrender = player.num_cards == 2
-        && !matches!(rules.surrender, SurrenderRule::None);
-    let surrender_ev = if can_surrender {
-        Some(ev_surrender())
-    } else {
-        None
-    };
-
-    let evs = ActionEvs {
-        stand: stand_ev,
-        hit: hit_ev,
-        double: double_ev,
-        surrender: surrender_ev,
-    };
-
-    // Find the best action.
-    let mut best_ev = stand_ev;
-    let mut code = CellCode::S;
-
-    if hit_ev > best_ev {
-        best_ev = hit_ev;
-        code = CellCode::H;
+) -> ActionEvs {
+    let two_cards = player.num_cards == 2;
+    let can_double = two_cards && rules.double_on.allows(player.hard_total, player.is_soft);
+    ActionEvs {
+        stand: ev_stand(player.best_total(), dd),
+        hit: ev_hit(player, comp, dd, rules, player_cache),
+        double: can_double.then(|| ev_double(player, comp, dd, rules)),
+        surrender: if two_cards { surrender_value(comp, up_value, rules) } else { None },
     }
-
-    if let Some(dbl) = double_ev {
-        if dbl > best_ev {
-            best_ev = dbl;
-            // Dh if hit > stand fallback, Ds if stand > hit fallback
-            code = if hit_ev >= stand_ev { CellCode::Dh } else { CellCode::Ds };
-        }
-    }
-
-    if let Some(surr) = surrender_ev {
-        if surr > best_ev {
-            // Rh if hit is next best non-surrender, Rs if stand is
-            code = if hit_ev >= stand_ev { CellCode::Rh } else { CellCode::Rs };
-        }
-    }
-
-    (code, evs)
 }
 
 /// EV of splitting a pair.
@@ -548,10 +574,10 @@ pub fn ev_split(
             let stand_ev = ev_stand(best, dd);
             let hit_ev = ev_hit(ps, comp, dd, rules, player_cache);
 
-            let can_double = rules.double_after_split
-                && double_allowed_for_total(ps.hard_total, ps.is_soft, rules);
+            let can_double =
+                rules.double_after_split && rules.double_on.allows(ps.hard_total, ps.is_soft);
             let double_ev = if can_double {
-                Some(ev_double(ps, comp, dd))
+                Some(ev_double(ps, comp, dd, rules))
             } else {
                 None
             };
@@ -566,7 +592,7 @@ pub fn ev_split(
     }
 
     // Two hands
-    one_hand_ev * 2.0
+    one_hand_ev * 2.0 + added_bet_refund(dd, rules)
 }
 
 /// Determine the cell code for a pair, comparing split EV vs best non-split action.
@@ -585,18 +611,14 @@ pub fn pair_cell_code(
         num_cards: 2,
     };
 
-    let (non_split_code, non_split_evs) =
-        best_action(player, comp, dd, rules, player_cache);
+    let non_split_evs = action_evs(player, comp, up_value, dd, rules, player_cache);
 
     let split_ev = ev_split(pair_value, comp, up_value, dd, rules, player_cache);
 
-    // Best non-split EV
+    // Best EV of playing the hand without splitting
     let mut best_non_split = non_split_evs.stand.max(non_split_evs.hit);
     if let Some(dbl) = non_split_evs.double {
         best_non_split = best_non_split.max(dbl);
-    }
-    if let Some(surr) = non_split_evs.surrender {
-        best_non_split = best_non_split.max(surr);
     }
 
     // Also compute split EV with DAS disabled to determine P vs Ph.
@@ -609,16 +631,9 @@ pub fn pair_cell_code(
         split_ev // DAS already disabled
     };
 
-    // Determine surrender EV if available.
-    let surrender_ev = if !matches!(rules.surrender, SurrenderRule::None) {
-        Some(ev_surrender())
-    } else {
-        None
-    };
-
     // Decision logic:
     // 1. If surrender is best overall:
-    if let Some(surr_ev) = surrender_ev {
+    if let Some(surr_ev) = non_split_evs.surrender {
         if surr_ev > split_ev && surr_ev > best_non_split {
             if split_ev > best_non_split {
                 return CellCode::Rp; // Surrender best, split second
@@ -640,7 +655,7 @@ pub fn pair_cell_code(
     }
 
     // 3. Otherwise use non-split code
-    non_split_code
+    non_split_evs.best_code()
 }
 
 #[cfg(test)]
@@ -718,7 +733,7 @@ mod tests {
     #[test]
     fn ev_stand_21_vs_all() {
         // Player 21 beats 17-20, pushes 21, beats bust
-        let dd = [0.2, 0.2, 0.2, 0.2, 0.1, 0.1]; // 17,18,19,20,21,bust
+        let dd = [0.2, 0.2, 0.2, 0.2, 0.1, 0.1, 0.0]; // 17,18,19,20,21,bust
         let ev = ev_stand(21, &dd);
         // Wins vs 17,18,19,20 (+0.8), pushes 21 (0), wins bust (+0.1)
         assert!((ev - 0.9).abs() < 1e-12);
@@ -726,7 +741,7 @@ mod tests {
 
     #[test]
     fn ev_stand_17_vs_all() {
-        let dd = [0.2, 0.2, 0.2, 0.2, 0.1, 0.1];
+        let dd = [0.2, 0.2, 0.2, 0.2, 0.1, 0.1, 0.0];
         let ev = ev_stand(17, &dd);
         // Pushes 17, loses 18,19,20,21 (-0.7), wins bust (+0.1) = -0.6
         assert!((ev - (-0.6)).abs() < 1e-12);
@@ -735,5 +750,43 @@ mod tests {
     #[test]
     fn ev_surrender_is_minus_half() {
         assert!((ev_surrender() - (-0.5)).abs() < 1e-12);
+    }
+
+    /// With no hole card, every bet on the table meets a dealer blackjack with
+    /// probability `p`; otherwise the hand goes as if the dealer had peeked. So
+    /// `EV = (1 - p) * EV(peeked) - p * (bets lost)`, whatever the player draws.
+    /// [FR-STRAT-011] [FR-ENGINE-005]
+    #[test]
+    fn enhc_dealer_blackjack_takes_the_bets_the_rules_say() {
+        let hand = |hard_total, is_soft| PlayerState { hard_total, is_soft, num_cards: 2 };
+        for up in [1u8, 10] {
+            for enhc_lose in [EnhcLose::All, EnhcLose::OriginalBetOnly] {
+                let rules = Rules {
+                    hole_card: HoleCardRule::Enhc,
+                    enhc_lose,
+                    double_after_split: false,
+                    ..Rules::default()
+                };
+                let mut comp = Composition::full_shoe(6);
+                comp.remove(up as usize);
+                let mut cache = DealerCache::new();
+                let peeked = dealer_dist(&comp, up, false, true, &mut cache);
+                let enhc = dealer_dist(&comp, up, false, false, &mut cache);
+                let p = comp.prob(if up == 1 { 10 } else { 1 });
+
+                let check = |name: &str, enhc: f64, peeked: f64, lost: f64| {
+                    let want = (1.0 - p) * peeked - p * lost;
+                    assert!((enhc - want).abs() < 1e-12, "{name} vs {up} {enhc_lose:?}: {enhc}, want {want}");
+                };
+                let extra = if enhc_lose == EnhcLose::All { 2.0 } else { 1.0 };
+                check("stand on 21", ev_stand(21, &enhc), ev_stand(21, &peeked), 1.0);
+                let hit = |dd| ev_hit(hand(16, false), &comp, dd, &rules, &mut PlayerCache::new());
+                check("hit 16", hit(&enhc), hit(&peeked), 1.0);
+                let double = |dd| ev_double(hand(11, false), &comp, dd, &rules);
+                check("double 11", double(&enhc), double(&peeked), extra);
+                let split = |dd| ev_split(8, &comp, up, dd, &rules, &mut PlayerCache::new());
+                check("split 8s", split(&enhc), split(&peeked), extra);
+            }
+        }
     }
 }
