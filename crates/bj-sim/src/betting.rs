@@ -131,28 +131,43 @@ impl Betting {
     /// on the card order; a bettor sees a `BetView`. [FR-BET-011]
     pub fn plan_round(&mut self, table: &Table, strats: &mut [Box<dyn Strategy>], rngs: &[SeatRng]) {
         for seat in 0..strats.len() {
-            let bankroll = self.sessions[seat].bankroll;
-            if !strats[seat].needs_predictable_table() || bankroll < self.limits.min as f64 {
-                continue;
+            if strats[seat].needs_predictable_table() {
+                self.plan_seat(seat, table, strats, rngs);
             }
-            let ctx = OracleContext {
-                table: table.clone(),
-                strategies: strats.to_vec(),
-                seat_rngs: rngs.to_vec(),
-                my_seat: seat,
-            };
-            let money = RoundMoney {
-                limits: self.limits,
-                bankroll,
-                // A bettor whose bets vary is only allowed without a bankroll,
-                // where the plan does not depend on them.
-                bettor_units: self.bettors[seat].fixed_units().unwrap_or(self.limits.min),
-                rounds_left: self
-                    .bankroll
-                    .map_or(u64::MAX, |b| b.session_rounds - self.scheduled % b.session_rounds),
-            };
-            self.chosen[seat] = strats[seat].plan_round(ctx, &money);
         }
+    }
+
+    /// Kept out of the round loop, which is a few percent slower with this
+    /// inlined even when no seat plans.
+    #[inline(never)]
+    fn plan_seat(
+        &mut self,
+        seat: usize,
+        table: &Table,
+        strats: &mut [Box<dyn Strategy>],
+        rngs: &[SeatRng],
+    ) {
+        let bankroll = self.sessions[seat].bankroll;
+        if bankroll < self.limits.min as f64 {
+            return;
+        }
+        let ctx = OracleContext {
+            table: table.clone(),
+            strategies: strats.to_vec(),
+            seat_rngs: rngs.to_vec(),
+            my_seat: seat,
+        };
+        let money = RoundMoney {
+            limits: self.limits,
+            bankroll,
+            // A bettor whose bets vary is only allowed without a bankroll, where
+            // the plan does not depend on them.
+            bettor_units: self.bettors[seat].fixed_units().unwrap_or(self.limits.min),
+            rounds_left: self
+                .bankroll
+                .map_or(u64::MAX, |b| b.session_rounds - self.scheduled % b.session_rounds),
+        };
+        self.chosen[seat] = strats[seat].plan_round(ctx, &money);
     }
 
     /// Ask every bettor for its bet and deal. A seat that cannot cover the
