@@ -34,8 +34,11 @@ import pyarrow.parquet as pq
 
 import bjsim
 
-#: The size and seeds of the proof, fixed before it was run.
-FULL = {"rounds": 0, "seed": 0, "exam_rounds": 10_000_000, "exam_seed": 0}
+#: The size and seeds of the proof, fixed before it was run. A pilot of 400M rounds
+#: on other seeds showed how often each cell comes up. With the calculator's EVs
+#: that gives the expected number of misses that cost more than 0.01: 0.4 at 400M
+#: rounds and 0.006 at this size.
+FULL = {"rounds": 2_000_000_000, "seed": 880_000_000, "exam_rounds": 10_000_000, "exam_seed": 880_001_000}
 
 #: The rules of the proof; what is not named here has the simulator's default.
 RULES = {"surrender": "late"}
