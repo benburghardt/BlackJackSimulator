@@ -88,9 +88,17 @@ pub trait Strategy: Send + CloneStrategy {
 
     /// Whether every answer follows from the view alone. A strategy that draws
     /// from its RNG or remembers earlier rounds must return false: a whole-shoe
-    /// oracle plans around its neighbors' future answers. [FR-STRAT-025]
+    /// oracle plans around the table's future answers. A wrapper is predictable
+    /// only if what it wraps is. [FR-STRAT-025]
     fn is_predictable(&self) -> bool {
         true
+    }
+
+    /// Whether it plans rounds ahead, and so can only play where every seat is
+    /// predictable, its own included. Wrappers must forward this.
+    /// [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        false
     }
 
     fn on_event(&mut self, _event: &GameEvent) {}

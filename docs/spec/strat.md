@@ -243,8 +243,10 @@ Tie-break order: Stand > Hit > Double > Split > Surrender. At most one
 oracle_shoe per table (enforced by the config loader; nested oracles would
 recurse without bound).
 
-Insurance/even-money: checks the hole card for dealer BJ (available via
-table clone).
+`noisy` and `explore` can wrap it. A wrapped oracle counts toward the limit, and
+plans each round as if the wrapper added no random plays.
+
+Insurance/even-money: taken exactly when the hole card gives the dealer BJ.
 
 Privileges: `HOLE_CARD | SHOE_ORDER`. Context provided via `set_oracle_context`
 before each decision call.
@@ -372,12 +374,16 @@ one the value-of-information experiments use.
   the oracle foresees the refilled cards for the rest of that round.
 - The plan is kept for the shoe, and solved again if play is not where the
   plan expected.
-- An unknown objective is rejected at load. So is `shoe` beside a `random`,
-  `noisy` or `explore` seat, or any other whose answers do not follow from its
-  view alone. The limit of one oracle per table stays.
+- An unknown objective is rejected at load. So is `shoe` at a table with a
+  `random`, `noisy` or `explore` seat, or any other whose answers do not follow
+  from its view alone. The oracle's own seat counts: `noisy` or `explore` around
+  a `shoe` oracle is rejected too. The limit of one oracle per table stays.
 - `round_cost` is 0 or more, and is rejected without `shoe`.
 - Under either objective, the look-ahead gives other seats the same view they
   get in play, hole card included for a seat allowed to see it.
+- The look-ahead asks the oracle's own seat about insurance and even money too,
+  so a seat that overrides its oracle's answer (`FR-STRAT-017`) is planned for
+  as it will play.
 
 **Acceptance:**
 - Equals brute force on at least 1,000 random small shoes.

@@ -5,6 +5,7 @@
 //! small enough to search exhaustively and some of them run out mid-round.
 
 use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
+use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::{Action, Card, Decision, Shoe, Step, Table};
 use bj_strategy::{
     book_card, ChartStrategy, DealerMimic, OracleContext, OracleHoleMode, OracleHoleStrategy,
@@ -70,12 +71,26 @@ fn finish_round(
 /// Every decision sequence of `seat`, with no memory, no pruning and no
 /// assumption about insurance. `whole_shoe` searches on to the cut card.
 fn brute_force(
+    table: Table,
+    step: Step,
+    others: &mut [Box<dyn Strategy>],
+    rngs: &mut [SeatRng],
+    seat: usize,
+    whole_shoe: Option<f64>,
+) -> f64 {
+    brute_force_insuring(table, step, others, rngs, seat, whole_shoe, None)
+}
+
+/// `brute_force` for a seat whose insurance answer is not its to choose, if
+/// `insure` is given.
+fn brute_force_insuring(
     mut table: Table,
     step: Step,
     others: &mut [Box<dyn Strategy>],
     rngs: &mut [SeatRng],
     seat: usize,
     whole_shoe: Option<f64>,
+    insure: Option<bool>,
 ) -> f64 {
     let options: Vec<Decision> = match &step {
         Step::RoundComplete(result) => {
@@ -85,7 +100,8 @@ fn brute_force(
                 return net - round_cost;
             }
             let next = table.begin_round(&mut ());
-            return net - round_cost + brute_force(table, next, others, rngs, seat, whole_shoe);
+            let rest = brute_force_insuring(table, next, others, rngs, seat, whole_shoe, insure);
+            return net - round_cost + rest;
         }
         Step::NeedDecision { seat: s, view, .. } if *s == seat => Action::ALL
             .into_iter()
@@ -93,7 +109,7 @@ fn brute_force(
             .map(Decision::Play)
             .collect(),
         Step::NeedInsurance { seat: s, .. } if *s == seat => {
-            vec![Decision::Insurance(true), Decision::Insurance(false)]
+            insure.map_or(vec![true, false], |i| vec![i]).into_iter().map(Decision::Insurance).collect()
         }
         Step::NeedEvenMoney { seat: s, .. } if *s == seat => {
             vec![Decision::EvenMoney(true), Decision::EvenMoney(false)]
@@ -105,7 +121,7 @@ fn brute_force(
         .map(|d| {
             let mut t = table.clone();
             let next = t.apply(d, &mut ());
-            brute_force(t, next, others, rngs, seat, whole_shoe)
+            brute_force_insuring(t, next, others, rngs, seat, whole_shoe, insure)
         })
         .fold(f64::NEG_INFINITY, f64::max)
 }
@@ -168,13 +184,20 @@ struct SmallShoe {
     seat: usize,
 }
 
-fn small_shoe(seed: u64, oracle: OracleShoeStrategy) -> SmallShoe {
+fn small_shoe(
+    seed: u64,
+    oracle: impl Strategy + Clone + 'static,
+    set_rules: impl Fn(&mut Rules),
+) -> SmallShoe {
     let mut rng = SeatRng::seed_from_u64(seed);
-    let rules = random_rules(&mut rng);
+    let mut rules = random_rules(&mut rng);
+    set_rules(&mut rules);
     let seats = rules.seats as usize;
     let seat = rng.gen_range(0..seats);
     let strategies = (0..seats)
-        .map(|s| if s == seat { Box::new(oracle.clone()) } else { neighbor(&mut rng, &rules) })
+        .map(|s| -> Box<dyn Strategy> {
+            if s == seat { Box::new(oracle.clone()) } else { neighbor(&mut rng, &rules) }
+        })
         .collect();
     let mut table = Table::new(rules);
     table.shuffle_and_burn(&mut rng, &mut ());
@@ -188,7 +211,7 @@ fn small_shoe(seed: u64, oracle: OracleShoeStrategy) -> SmallShoe {
 fn round_objective_equals_brute_force_on_random_small_shoes() {
     let mut with_neighbors = 0;
     for seed in 0..1_500 {
-        let mut s = small_shoe(seed, OracleShoeStrategy::new());
+        let mut s = small_shoe(seed, OracleShoeStrategy::new(), |_| {});
         with_neighbors += (s.strategies.len() > 1) as u32;
         while !s.table.needs_shuffle() {
             let step = s.table.begin_round(&mut ());
@@ -231,7 +254,7 @@ fn shoe_objective_equals_brute_force_on_random_small_shoes() {
     let (mut shoes, mut multi_round, mut refilled, mut with_neighbors) = (0, 0, 0, 0);
     for seed in 0..1_100 {
         let round_cost = [0.0, 0.0, 0.4][seed as usize % 3];
-        let mut s = small_shoe(seed, shoe_oracle(round_cost));
+        let mut s = small_shoe(seed, shoe_oracle(round_cost), |_| {});
         if s.table.needs_shuffle() {
             continue;
         }
@@ -306,8 +329,8 @@ fn shoe_objective_never_wins_less_than_round() {
 #[test]
 fn plan_is_solved_again_when_play_is_elsewhere() {
     for seed in 0..300 {
-        let mut s = small_shoe(seed, shoe_oracle(0.0));
-        let mut other = small_shoe(seed + 10_000, shoe_oracle(0.0));
+        let mut s = small_shoe(seed, shoe_oracle(0.0), |_| {});
+        let mut other = small_shoe(seed + 10_000, shoe_oracle(0.0), |_| {});
         // Keep the oracle, now holding a plan for another shoe.
         play_shoe(&mut other.table, &mut other.strategies, &mut other.rngs, other.seat);
         s.strategies[s.seat] = other.strategies[other.seat].clone();
@@ -327,5 +350,66 @@ fn plan_is_solved_again_when_play_is_elsewhere() {
         let best = brute_force(t, step, &mut s.strategies, &mut s.rngs, s.seat, Some(0.0));
         let (net, _, _) = play_shoe(&mut s.table, &mut s.strategies, &mut s.rngs, s.seat);
         assert!((net - best).abs() < 1e-9, "seed {seed}: played {net}, best {best}");
+    }
+}
+
+/// A seat whose insurance answer is fixed, whatever its oracle would say.
+#[derive(Clone)]
+struct FixedInsurance(OracleShoeStrategy, bool);
+
+impl Strategy for FixedInsurance {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+    fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action {
+        self.0.decide(view, rng)
+    }
+    fn insurance(&mut self, _: &InsuranceView, _: &mut SeatRng) -> bool {
+        self.1
+    }
+    fn privileges(&self) -> Privileges {
+        self.0.privileges()
+    }
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.0.set_oracle_context(ctx)
+    }
+}
+
+/// Early surrender is weighed against the insurance the seat will really
+/// take, not the insurance the oracle would like. [FR-STRAT-025]
+#[test]
+fn look_ahead_uses_the_seats_own_insurance_answer() {
+    let early_surrender = |rules: &mut Rules| {
+        rules.hole_card = HoleCardRule::UsPeek;
+        rules.enhc_lose = EnhcLose::All;
+        rules.surrender = SurrenderRule::EarlyAll;
+        rules.insurance_offered = true;
+        rules.even_money_offered = false;
+    };
+    for (objective, whole_shoe) in
+        [(OracleObjective::Round, None), (OracleObjective::Shoe { round_cost: 0.0 }, Some(0.0))]
+    {
+        for take in [false, true] {
+            for seed in 0..500 {
+                let seat = FixedInsurance(OracleShoeStrategy::with_objective(objective), take);
+                let mut s = small_shoe(seed, seat, early_surrender);
+                if s.table.needs_shuffle() {
+                    continue;
+                }
+                let mut t = s.table.clone();
+                let step = t.begin_round(&mut ());
+                let best = brute_force_insuring(
+                    t, step.clone(), &mut s.strategies, &mut s.rngs, s.seat, whole_shoe, Some(take),
+                );
+                let net = if whole_shoe.is_some() {
+                    play_shoe(&mut s.table, &mut s.strategies, &mut s.rngs, s.seat).0
+                } else {
+                    s.table.begin_round(&mut ());
+                    finish_round(&mut s.table, step, &mut s.strategies, &mut s.rngs, s.seat)
+                };
+                let case = format!("{objective:?}, insured {take}, seed {seed}");
+                assert!((net - best).abs() < 1e-9, "{case}: played {net}, best {best}");
+            }
+        }
     }
 }

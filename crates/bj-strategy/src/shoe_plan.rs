@@ -5,15 +5,15 @@
 //! the cards dealt so far fix the count, the composition and what comes next.
 //! So a shoe is solved from the back: the best total from a position is the
 //! best, over every way to play the round there, of the round's net plus the
-//! best total from where that round ends. This needs neighbors whose answers
-//! follow from their view alone (`Strategy::is_predictable`).
+//! best total from where that round ends. This needs a table whose answers
+//! follow from the view alone (`Strategy::is_predictable`).
 
 use std::collections::{BTreeMap, HashSet};
 
 use bj_core::action::{Action, Decision};
 use bj_core::{Shoe, Step, Table};
 
-use crate::oracle_shoe::{dealer_has_blackjack_from_view, TIE_BREAK_ORDER};
+use crate::oracle_shoe::TIE_BREAK_ORDER;
 use crate::strategy::{visible_hole_card, SeatRng, Strategy};
 
 /// `Rules::max_split_hands` allows at most four hands.
@@ -65,14 +65,10 @@ impl<'a> Lookahead<'a> {
                     view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
                     Decision::Play(self.strategies[seat].decide(&view, &mut self.seat_rngs[seat]))
                 }
-                // Neither offer changes which cards are dealt, so the choice
-                // that is best for the round is best for the shoe.
-                Step::NeedInsurance { seat, view } if seat == self.seat => {
-                    Decision::Insurance(dealer_has_blackjack_from_view(&view, &table))
-                }
-                Step::NeedEvenMoney { seat, view } if seat == self.seat => {
-                    Decision::EvenMoney(dealer_has_blackjack_from_view(&view, &table))
-                }
+                // The planning seat is asked like any other, because a seat can
+                // override its oracle's answer. Nothing is lost by not searching:
+                // neither offer changes which cards are dealt, so what is best
+                // for the round is best for the shoe.
                 Step::NeedInsurance { seat, mut view } => {
                     view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
                     let rng = &mut self.seat_rngs[seat];

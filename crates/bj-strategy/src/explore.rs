@@ -5,7 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::random::pick_random_legal;
-use crate::strategy::{Privileges, SeatRng, Strategy};
+use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// First decision of each hand is random (detected via `num_cards == 2`),
 /// then follows the base strategy.
@@ -61,6 +61,16 @@ impl Strategy for ExploreStrategy {
     // [FR-STRAT-025]
     fn is_predictable(&self) -> bool {
         false
+    }
+
+    // [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        self.base.needs_predictable_table()
+    }
+
+    // [FR-STRAT-016]
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.base.set_oracle_context(ctx);
     }
 
     fn on_event(&mut self, event: &GameEvent) {

@@ -4,7 +4,7 @@ use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
     NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleObjective, OracleShoeStrategy,
-    RandomStrategy, Strategy,
+    Privileges, RandomStrategy, Strategy,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
@@ -42,35 +42,32 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         .map(|seat| resolve_strategy(seat, &config.rules))
         .collect::<Result<Vec<_>, _>>()?;
 
-    // At most one oracle_shoe per table. [FR-STRAT-016]
-    if strategies.iter().filter(|s| s.id() == "oracle_shoe").count() > 1 {
+    // At most one oracle_shoe per table, wrapped ones included. [FR-STRAT-016]
+    let is_oracle = |s: &&Box<dyn Strategy>| s.privileges().contains(Privileges::SHOE_ORDER);
+    if strategies.iter().filter(is_oracle).count() > 1 {
         return Err(SimError::Config(
             "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
         ));
     }
-    reject_unpredictable_neighbors(config, &strategies)?;
+    reject_unpredictable_seats(&strategies)?;
     Ok(strategies)
 }
 
-/// A whole-shoe oracle plans rounds ahead, so it must be able to predict every
-/// other seat. [FR-STRAT-025]
-fn reject_unpredictable_neighbors(
-    config: &ExperimentConfig,
-    strategies: &[Box<dyn Strategy>],
-) -> Result<(), SimError> {
-    for seat in config.seats.iter().filter(|s| s.strategy == "oracle_shoe") {
-        if oracle_objective(&seat.params)? == OracleObjective::Round {
-            continue;
-        }
-        if let Some(i) = strategies.iter().position(|s| !s.is_predictable()) {
-            return Err(SimError::Config(format!(
-                "oracle_shoe with objective \"shoe\" cannot share a table with seat {i} ({}): \
-                 its play cannot be predicted",
-                strategies[i].id()
-            )));
-        }
+/// A whole-shoe oracle plans rounds ahead, so every seat's answers must be
+/// predictable. That includes its own: `noisy` around one, for example, would
+/// not play the plan. [FR-STRAT-025]
+fn reject_unpredictable_seats(strategies: &[Box<dyn Strategy>]) -> Result<(), SimError> {
+    if !strategies.iter().any(|s| s.needs_predictable_table()) {
+        return Ok(());
     }
-    Ok(())
+    match strategies.iter().position(|s| !s.is_predictable()) {
+        None => Ok(()),
+        Some(i) => Err(SimError::Config(format!(
+            "oracle_shoe with objective \"shoe\" needs a table it can predict, and the play of \
+             seat {i} ({}) cannot be predicted",
+            strategies[i].id()
+        ))),
+    }
 }
 
 /// The `objective` and `round_cost` params of an `oracle_shoe` seat. [FR-STRAT-025]
@@ -400,6 +397,22 @@ mod tests {
         }
         let err = table("round", "strategy = 'oracle_shoe'").unwrap_err().to_string();
         assert!(err.contains("at most one oracle_shoe"), "{err}");
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn whole_shoe_oracle_cannot_be_wrapped_in_random_play() {
+        let oracle = |objective| -> Box<dyn Strategy> {
+            Box::new(OracleShoeStrategy::with_objective(objective))
+        };
+        let shoe = OracleObjective::Shoe { round_cost: 0.0 };
+        assert!(reject_unpredictable_seats(&[oracle(shoe)]).is_ok());
+        for (objective, ok) in [(OracleObjective::Round, true), (shoe, false)] {
+            let noisy: Box<dyn Strategy> = Box::new(NoisyStrategy::new(oracle(objective), 0.1));
+            let explore: Box<dyn Strategy> = Box::new(ExploreStrategy::new(oracle(objective)));
+            assert_eq!(reject_unpredictable_seats(&[noisy]).is_ok(), ok);
+            assert_eq!(reject_unpredictable_seats(&[explore]).is_ok(), ok);
+        }
     }
 
     #[test]
