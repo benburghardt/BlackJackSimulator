@@ -27,7 +27,8 @@ impl Strategy for DealerMimic {
         let total = view.best_total;
         let must_hit =
             total < 17 || (total == 17 && view.is_soft && self.hit_soft_17);
-        if must_hit {
+        // A split ace that may only be split again or stood on can't be hit.
+        if must_hit && view.allowed.is_allowed(Action::Hit) {
             Action::Hit
         } else {
             Action::Stand

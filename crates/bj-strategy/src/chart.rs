@@ -41,7 +41,9 @@ impl CompiledChart {
     /// against a reference chart must not differ.
     pub fn action(&self, view: &DecisionView, das: bool) -> Action {
         let can_split = view.allowed.is_allowed(Action::Split);
-        self.lookup(view, can_split).resolve(view.allowed, das)
+        let action = self.lookup(view, can_split).resolve(view.allowed, das);
+        // Hitting is barred only on a split ace, which then stands. [FR-ENGINE-007]
+        if view.allowed.is_allowed(action) { action } else { Action::Stand }
     }
 
     /// Look up the cell code for a given hand state.

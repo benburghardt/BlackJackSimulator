@@ -111,3 +111,28 @@ strategy = "book_card"
     assert_eq!(result.total_rounds, 1000);
     assert_eq!(result.seat_accumulators[0].net.count, 1000);
 }
+
+/// When a second ace on a split ace may only be split or stood on, no strategy
+/// answers with an illegal hit. The table checks this with a debug assertion.
+/// [FR-ENGINE-007]
+#[test]
+fn every_strategy_plays_legally_when_only_resplitting_aces() {
+    for strategy in [
+        "strategy = \"book_card\"",
+        "strategy = \"basic_computed\"",
+        "strategy = \"dealer_mimic\"",
+        "strategy = \"random\"",
+        "strategy = \"explore\"\nbase = \"dealer_mimic\"",
+        "strategy = \"noisy\"\nbase = \"dealer_mimic\"\nerror_rate = 0.5",
+        "strategy = \"oracle_hole\"",
+    ] {
+        // Against an ace under ENHC, basic_computed does not split aces.
+        let rounds = if strategy.contains("oracle") { 500 } else { 40_000 };
+        let toml = format!(
+            "[experiment]\nname = \"rsa\"\nrounds = {rounds}\nseed = 7\n\
+             [rules]\ndecks = 1\nresplit_aces = true\nhole_card = \"enhc\"\n[[seats]]\n{strategy}\n"
+        );
+        let config = bj_sim::ExperimentConfig::from_toml(&toml).unwrap();
+        bj_sim::run_experiment(&config, None).unwrap();
+    }
+}

@@ -611,8 +611,12 @@ impl Table {
                         });
                         // Re-read hand after mutation.
                         let hand = &self.seats[s].hands[h];
-                        // Split aces with no hit: auto-stand after receiving one card.
-                        if hand.from_split_aces && !self.rules.hit_split_aces {
+                        // Split aces with no hit: auto-stand after receiving one card,
+                        // unless it is another ace that may be split again. [FR-ENGINE-007]
+                        if hand.from_split_aces
+                            && !self.rules.hit_split_aces
+                            && !self.compute_allowed(s, h).is_allowed(Action::Split)
+                        {
                             self.seats[s].hands[h].stood = true;
                             h += 1;
                             continue;
