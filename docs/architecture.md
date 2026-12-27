@@ -104,7 +104,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `strategy` | `Strategy` trait, `CloneStrategy`, `Privileges`, `SeatRng` | `bj-core::{action, event, view}` | know about chart internals |
 | `cell` | `CellCode` enum, parse, resolve | `bj-core::action` | know about charts or strategies |
 | `chart` | `CompiledChart`, lookup, `ChartStrategy` | `cell`, `strategy`, `bj-core::{action, view}` | know about TOML or file I/O |
-| `loader` | TOML parsing, compilation, `book_card()` | `cell`, `chart` | know about game state |
+| `loader` | TOML parsing, compilation, `book_card()` | `cell`, `chart`, `bj-core::Rules` | know about game state |
 | `dealer_mimic` | Hit-below-17 strategy | `strategy`, `bj-core::{action, view}` | know about charts |
 | `random` | Uniform random strategy | `strategy`, `bj-core::action` | know about charts |
 | `noisy` | Error-rate wrapper strategy | `strategy`, `random` | know about charts |
@@ -114,9 +114,10 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `ev` | EV calculator: composition, dealer dist, player EVs | `cell`, `bj-core::rules` | know about charts or file I/O |
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
-| `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
+| `counter_ev` | Exact action EVs from the unseen composition, splits included | `insurance`, `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
 | `bettor` | `Bettor` trait, `BetView`, `BetLimits`, the flat, spread, Kelly and Martingale bettors | nothing | know how hands are played or cards still to come |
 | `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
+| `oracle_hole` | `OracleHoleStrategy`: the best play against the dealer's two cards | `ev`, `insurance`, `strategy`, `bj-core::{action, rules, view}` | read the order of the shoe |
 | `oracle_shoe` | `OracleShoeStrategy`: per-round search, and playing the plans below | `shoe_plan`, `money_plan`, `strategy` | know about bettors |
 | `shoe_plan` | The oracle's look-ahead, and its plan for unlimited funds, over shoe position | `strategy`, `bettor`, `bj-core::Table` | follow a bankroll |
 | `money_plan` | The oracle's plan for a bankroll, over position, rounds left and money (ADR-0011) | `shoe_plan` | plan for a table with other seats |
@@ -127,7 +128,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | Module | Owns | May import | Must not |
 |---|---|---|---|
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
-| `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `error` | know about strategies or the runner |
+| `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `bj-strategy::BetLimits`, `error` | resolve strategies, or know about the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
 | `seed` | Seeds of points and chunks, a chunk's random streams, and folds | `bj-strategy::SeatRng` | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
@@ -136,15 +137,15 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `betting`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
-| `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
+| `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator`, `seed` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
-| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `bj-core::table` | know about Parquet or file I/O |
+| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `seed`, `bj-strategy::counter_ev`, `bj-core::{table, view}` | know about Parquet or file I/O |
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
-| `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `rows` | know about Python |
+| `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `collector`, `rows` | know about Python |
 | `balance` | What each seat had after every round of a chunk, and the line drawn of it | `live` | hold the view's state |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `betting`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
-| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `balance`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
+| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `balance`, `event_log`, `manifest`, `config`, `resolve` | know about Tauri; drive `Table` itself |
 | `event_log` | The `events.jsonl` format: writing, parsing, checking | `live`, `replay`, `config` | know where the file is stored |
 
 ### bj-io modules
@@ -194,8 +195,8 @@ Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](
    and hands, then plays the dealer and settles
 5. `Step::RoundComplete(RoundResult)` is returned with per-seat nets
 
-**Non-obvious:** The dealer hole card is dealt but not counted in remaining
-counts or the Hi-Lo counter until it is revealed (after peek or at dealer
+**Non-obvious:** The dealer hole card leaves the shoe when it is dealt, but it stays
+among the unseen cards and out of the Hi-Lo count until it is revealed (after peek or at dealer
 play). Under ENHC, the dealer's second card is not dealt until after all
 players act.
 
@@ -357,4 +358,4 @@ Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-013`, `FR-IO-016
 
 | Item | Why it exists | Revisit when |
 |---|---|---|
-| `shoe::fill()` has a double-clear pattern | Fixed a bug where ranks weren't multiplied by 4 suits | Next refactor of shoe internals |
+| `shoe::fill()` has a double-clear pattern | The first fill adds one card of each rank per deck and the second replaces it with all four | Next refactor of shoe internals |

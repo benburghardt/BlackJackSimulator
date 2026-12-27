@@ -1,7 +1,7 @@
 # SPEC §14.6 — Empirical basic strategy. [FR-RUN-014]
 # explore(basic_computed): the first decision on the original two cards is
-# random, then basic_computed plays it out, hands made by a split included. The Action_EV sheet should reproduce the
-# computed chart.
+# random, then basic_computed plays it out, hands made by a split included. The
+# ActionEV_s0_... sheet should reproduce the computed chart.
 
 [experiment]
 name = "empirical_basic"

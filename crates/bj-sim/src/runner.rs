@@ -10,7 +10,7 @@ use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::excel_aggregator::ExcelAccumulator;
-use crate::reference::ReferenceCharts;
+use crate::reference::{FirstPlays, ReferenceCharts};
 use crate::resolve::{resolve_seats, resolve_strategy};
 use crate::rows::{HandRow, DecisionRow};
 
@@ -22,6 +22,8 @@ pub struct ExperimentResult {
     /// ruined seat plays fewer still. [FR-BET-006]
     pub total_rounds: u64,
     pub strategy_ids: Vec<String>,
+    /// What each seat's results are compared with, present with `excel_accumulators`. [FR-IO-012]
+    pub first_plays: Option<Vec<FirstPlays>>,
     /// Output directory, if output was written.
     pub output_dir: Option<PathBuf>,
     /// Per-seat Excel accumulators, present when `excel_summary` was true. [FR-IO-008]
@@ -79,10 +81,10 @@ pub fn run_experiment(
     let wants_excel = config.output.excel_summary;
     let sample_every = config.output.sample_every;
 
-    // Resolve strategies once to validate and get IDs, then resolve per-chunk
-    // since Box<dyn Strategy> is Send+Clone but not Sync.
-    let strategy_ids: Vec<String> =
-        resolve_seats(config)?.iter().map(|s| s.id().to_string()).collect();
+    // Resolved here to validate and get IDs, and again in each thread, since
+    // Box<dyn Strategy> is Send+Clone but not Sync.
+    let strategies = resolve_seats(config)?;
+    let strategy_ids = strategies.iter().map(|s| s.id().to_string()).collect();
     Betting::from_config(config)?;
 
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
@@ -95,6 +97,15 @@ pub fn run_experiment(
     // Reference charts for the collector's columns and the agreement rates. A run
     // that writes neither does not compute them. [FR-IO-007] [FR-IO-017] [FR-IO-018]
     let refs = (wants_row_output || wants_excel).then(|| ReferenceCharts::for_rules(&config.rules));
+
+    let first_plays = refs
+        .as_ref()
+        .filter(|_| wants_excel)
+        .map(|refs| {
+            let seats = config.seats.iter().zip(&strategies);
+            seats.map(|(seat, s)| FirstPlays::new(seat, s.as_ref(), &config.rules, refs)).collect()
+        })
+        .transpose()?;
 
     // Shoe size for penetration computation.
     let shoe_size = config.rules.decks as usize * 52;
@@ -238,6 +249,7 @@ pub fn run_experiment(
         seat_accumulators: merged.seat_accumulators,
         total_rounds: merged.rounds,
         strategy_ids,
+        first_plays,
         output_dir: None, // Set by caller
         excel_accumulators: merged.excel_accumulators,
     })

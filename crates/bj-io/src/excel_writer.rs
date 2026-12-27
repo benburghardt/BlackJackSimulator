@@ -5,15 +5,16 @@
 use std::path::Path;
 
 use rust_xlsxwriter::{
-    ConditionalFormat3ColorScale, ConditionalFormatType, Format, Workbook, Worksheet,
+    ConditionalFormat3ColorScale, ConditionalFormatType, Format, Note, Workbook, Worksheet,
 };
 
 use bj_sim::aggregator::{Estimate, SeatAccumulator, WelfordAccumulator};
 use bj_sim::excel_aggregator::{
-    dealer_up_label, index_to_class, ExcelAccumulator, DECLINED, NUM_ACTIONS, NUM_CLASSES,
-    NUM_DEALER_UP,
+    class_cards, dealer_up_label, index_to_class, ExcelAccumulator, Ranking, Verdict, NUM_ACTIONS,
+    NUM_CLASSES, NUM_DEALER_UP,
 };
 use bj_sim::manifest::Manifest;
+use bj_sim::FirstPlays;
 
 use crate::error::IoError;
 
@@ -23,6 +24,7 @@ pub fn write_summary(
     manifest: &Manifest,
     seat_accumulators: &[SeatAccumulator],
     excel_accumulators: &[ExcelAccumulator],
+    first_plays: &[FirstPlays],
     config_toml: &str,
 ) -> Result<(), IoError> {
     let mut workbook = Workbook::new();
@@ -31,17 +33,17 @@ pub fn write_summary(
     write_betting_sheet(&mut workbook, manifest, seat_accumulators)?;
     write_compare_sheet(&mut workbook, seat_accumulators, excel_accumulators, &manifest.seats)?;
 
-    // One EV_by_situation sheet per seat. [FR-IO-011]
+    // One EV_seat<i>_<strategy> sheet per seat. [FR-IO-011]
     for (i, ea) in excel_accumulators.iter().enumerate() {
         let strategy_id = &manifest.seats[i].strategy_id;
         write_ev_by_situation_sheet(&mut workbook, ea, strategy_id, i)?;
     }
 
-    // Action_EV only for explore seats. [FR-IO-012]
+    // ActionEV_s<i>_<strategy> only for explore seats. [FR-IO-012]
     for (i, ea) in excel_accumulators.iter().enumerate() {
         if ea.action_ev.is_some() {
             let strategy_id = &manifest.seats[i].strategy_id;
-            write_action_ev_sheet(&mut workbook, ea, strategy_id, i)?;
+            write_action_ev_sheet(&mut workbook, ea, strategy_id, i, &first_plays[i])?;
         }
     }
 
@@ -329,7 +331,8 @@ fn excludes_zero(e: Estimate) -> bool {
     e.ci_95_lower.is_some_and(|l| l > 0.0) || e.ci_95_upper.is_some_and(|u| u < 0.0)
 }
 
-/// EV_by_situation sheet: grid of mean net by (start_class × dealer_up). [FR-IO-011]
+/// EV_seat<i>_<strategy> sheet: grid of mean net by (start_class × dealer_up), with
+/// the number of samples in a second grid beside it. [FR-IO-011]
 fn write_ev_by_situation_sheet(
     workbook: &mut Workbook,
     ea: &ExcelAccumulator,
@@ -350,7 +353,12 @@ fn write_ev_by_situation_sheet(
     let hdr = header_fmt();
 
     // Header row: blank + dealer up columns
+    const N_COL: u16 = NUM_DEALER_UP as u16 + 3;
     sheet.write_string_with_format(0, 0, "Start Class", &hdr)?;
+    for col in 0..NUM_DEALER_UP {
+        sheet.write_string_with_format(0, N_COL + col as u16, format!("N {}", dealer_up_label(col)), &hdr)?;
+    }
+    sheet.write_string_with_format(0, N_COL + NUM_DEALER_UP as u16, "N Overall", &hdr)?;
     for col in 0..NUM_DEALER_UP {
         sheet.write_string_with_format(0, (col + 1) as u16, dealer_up_label(col), &hdr)?;
     }
@@ -366,6 +374,7 @@ fn write_ev_by_situation_sheet(
         for (d_col, acc) in ea.situation_net[class_idx].iter().enumerate() {
             if acc.count > 0 {
                 sheet.write_number_with_format(row, (d_col + 1) as u16, acc.mean, &d6)?;
+                sheet.write_number(row, N_COL + d_col as u16, acc.count as f64)?;
                 overall.merge(acc);
             }
         }
@@ -377,6 +386,7 @@ fn write_ev_by_situation_sheet(
                 overall.mean,
                 &d6,
             )?;
+            sheet.write_number(row, N_COL + NUM_DEALER_UP as u16, overall.count as f64)?;
         }
     }
 
@@ -410,19 +420,25 @@ fn write_ev_by_situation_sheet(
     Ok(())
 }
 
-/// Action_EV sheet for explore seats: EV per initial bet of each action in each
-/// situation. [FR-IO-012]
+const ACTION_NAMES: [&str; NUM_ACTIONS] = ["Hit", "Stand", "Double", "Split", "Surrender"];
+
+const BEST_ACTION_NOTE: &str = "The action with the highest EV in this run. A question mark means that \
+    the run cannot tell yet: the 95% interval of another legal action overlaps, or one was played \
+    fewer than 100 times. These are the results of the plays this seat made, each followed by its \
+    base strategy. They can be compared across actions because the seat picks its first play at \
+    random. When the plays that follow are not those of a good strategy, nothing is ranked: the \
+    highest EV may then belong to a play that is only good for a player who goes on badly.";
+
+/// ActionEV_s<i>_<strategy> sheet for explore seats: the result of each action in each
+/// situation, the best one, and whether each chart plays it. A base without a chart
+/// leaves its column empty, and a poor one all of these. [FR-IO-012]
 fn write_action_ev_sheet(
     workbook: &mut Workbook,
     ea: &ExcelAccumulator,
     strategy_id: &str,
     seat_idx: usize,
+    first_plays: &FirstPlays,
 ) -> Result<(), IoError> {
-    let aev = match &ea.action_ev {
-        Some(a) => a,
-        None => return Ok(()),
-    };
-
     let name = format!("ActionEV_s{seat_idx}_{strategy_id}");
     let name = if name.len() > 31 {
         name[..31].to_string()
@@ -435,55 +451,71 @@ fn write_action_ev_sheet(
     let d6 = dec6_fmt();
     let hdr = header_fmt();
 
-    // Header
-    let headers_row = [
-        "Start Class",
-        "Dealer Up",
-        "Hit EV",
-        "Hit N",
-        "Stand EV",
-        "Stand N",
-        "Double EV",
-        "Double N",
-        "Split EV",
-        "Split N",
-        "Surrender EV",
-        "Surrender N",
-        "Decline Surrender EV",
-        "Decline Surrender N",
-    ];
-    for (c, h) in headers_row.iter().enumerate() {
-        sheet.write_string_with_format(0, c as u16, *h, &hdr)?;
+    let mut headers = vec!["Start Class".to_string(), "Dealer Up".to_string()];
+    for name in ACTION_NAMES.into_iter().chain(["Decline Surrender"]) {
+        headers.extend(["EV", "CI±", "N"].map(|what| format!("{name} {what}")));
     }
+    let best_col = headers.len() as u16;
+    headers.extend(["Best Action", "Best Is Clear"].map(String::from));
+    headers.extend(FirstPlays::CHARTS.iter().map(|name| format!("Matches {name}")));
+    for (c, h) in headers.iter().enumerate() {
+        sheet.write_string_with_format(0, c as u16, h, &hdr)?;
+    }
+    sheet.insert_note(0, best_col, &Note::new(BEST_ACTION_NOTE).set_width(360).set_height(200))?;
 
     let mut row = 1u32;
     for class_idx in 0..NUM_CLASSES {
-        for (d_col, cell) in aev[class_idx].iter().enumerate() {
+        let Some(cards) = class_cards(class_idx) else { continue };
+        for d_col in 0..NUM_DEALER_UP {
             // Only write rows that have data
-            let has_data = cell.iter().any(|acc| acc.count > 0);
-            if !has_data {
+            let results = ea.action_results(class_idx, d_col);
+            if results.iter().all(Option::is_none) {
                 continue;
             }
 
             sheet.write_string(row, 0, index_to_class(class_idx))?;
             sheet.write_string(row, 1, dealer_up_label(d_col))?;
-
-            let declined = (cell[DECLINED].count > 0).then_some(cell[DECLINED].mean);
-            let evs = ea.action_evs(class_idx, d_col);
-            for a in 0..=NUM_ACTIONS {
-                let ev = if a == DECLINED { declined } else { evs[a] };
-                if let Some(ev) = ev {
-                    sheet.write_number_with_format(row, (2 + a * 2) as u16, ev, &d6)?;
-                    sheet.write_number(row, (3 + a * 2) as u16, cell[a].count as f64)?;
+            for (a, result) in results.iter().enumerate() {
+                let Some(result) = result else { continue };
+                let col = (2 + a * 3) as u16;
+                sheet.write_number_with_format(row, col, result.ev, &d6)?;
+                if let Some(half) = result.ci_95_half {
+                    sheet.write_number_with_format(row, col + 1, half, &d6)?;
                 }
+                sheet.write_number(row, col + 2, result.count as f64)?;
+            }
+
+            if let Some(reason) = first_plays.unranked() {
+                sheet.write_string(row, best_col + 1, format!("Not ranked: {reason}"))?;
+                row += 1;
+                continue;
+            }
+            let ranking = Ranking::new(&results, first_plays.legal(cards, d_col));
+            if let Some(best) = ranking.best {
+                let doubt = if ranking.verdict == Verdict::Clear { "" } else { "?" };
+                sheet.write_string(row, best_col, format!("{}{doubt}", ACTION_NAMES[best]))?;
+            }
+            sheet.write_string(row, best_col + 1, match ranking.verdict {
+                Verdict::Clear => "Yes",
+                Verdict::Overlap => "No: intervals overlap",
+                Verdict::FewSamples => "No: few samples",
+            })?;
+            for (i, play) in first_plays.plays(cards, d_col).into_iter().enumerate() {
+                let Some(play) = play else { continue };
+                sheet.write_string(row, best_col + 2 + i as u16, match ranking.agrees_with(play) {
+                    Some(true) => "Yes",
+                    Some(false) => "No",
+                    None => "Unclear",
+                })?;
             }
             row += 1;
         }
     }
 
-    for c in 0..headers_row.len() as u16 {
+    for c in 0..headers.len() as u16 {
         sheet.set_column_width(c, 14)?;
     }
+    sheet.set_column_width(best_col + 1, 30)?;
 
     Ok(())
 }

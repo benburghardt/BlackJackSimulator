@@ -3,9 +3,11 @@
     python -m unittest discover -s crates/bj-py/tests -v
 """
 
+import csv
 import importlib.util
 import math
 import shutil
+import statistics
 import tempfile
 import unittest
 import zipfile
@@ -174,6 +176,99 @@ excel_summary = true
                 if name == "free":
                     near(float(buckets["4"]["S0 Mean Bet"]), 6.0, delta=2.0)
                     near(float(buckets["4"]["S1 Mean Bet"]), 2.0)
+
+    def test_workbook_reports_situations_with_their_uncertainty(self):
+        """[FR-IO-011] [FR-IO-012]"""
+        text = """
+[experiment]
+name = "situations"
+rounds = 150000
+seed = 1
+[rules]
+surrender = "late"
+[[seats]]
+strategy = "explore"
+base = "basic_computed"
+[[seats]]
+strategy = "explore"
+base = "dealer_mimic"
+[[seats]]
+strategy = "explore"
+base = "basic_computed"
+scope = "all"
+[output]
+hands = "csv"
+excel_summary = true
+"""
+        ups = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "A"]
+        actions = ["Hit", "Stand", "Double", "Split", "Surrender"]
+        seats = [{}, {}, {}]
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "situations.toml"
+            config.write_text(text)
+            res = bjsim.run(config, threads=2, out=str(Path(tmp) / "out"))
+            grids = [sheet_table(res.summary_path, f"EV_seat{s}_explore") for s in range(3)]
+            plays = [sheet_table(res.summary_path, f"ActionEV_s{s}_explore") for s in range(3)]
+            for part in sorted((Path(tmp) / "out/hands_csv").glob("*.csv")):
+                with open(part, newline="") as f:
+                    for h in csv.DictReader(f):
+                        key = (h["chunk_id"], h["round_in_chunk"])
+                        r = seats[int(h["seat"])].setdefault(key, {"net": 0.0})
+                        r["net"] += float(h["net"]) / float(h["initial_bet"])
+                        if h["hand_idx"] == "0":
+                            up = "A" if h["dealer_up"] == "1" else h["dealer_up"]
+                            r["cell"] = (h["start_class"], up)
+                            r["first"] = h["actions"][:1]
+
+        def interval(values):
+            return 1.96 * statistics.stdev(values) / math.sqrt(len(values))
+
+        doubts = set()
+        for rounds, grid, table in zip(seats, grids, plays):
+            cells = {}
+            for r in rounds.values():
+                cells.setdefault(r["cell"], []).append((r["first"], r["net"]))
+            self.assertEqual(sum(int(row.get("N Overall", 0)) for row in grid), 150_000)
+            for row in grid:
+                for up in ups:
+                    nets = [net for _, net in cells.get((row["Start Class"], up), [])]
+                    self.assertEqual(int(row.get(f"N {up}", 0)), len(nets))
+                    if nets:
+                        self.assertAlmostEqual(float(row[up]), statistics.fmean(nets), places=6)
+            for row in table:
+                tried = {}
+                for code, net in cells[row["Start Class"], row["Dealer Up"]]:
+                    tried.setdefault(code, []).append(net)
+                results = {}
+                for name, code in zip(actions, "HSDPR"):
+                    nets = tried.get(code, [])
+                    self.assertEqual(int(row.get(f"{name} N", 0)), len(nets))
+                    if len(nets) > 1:
+                        half = float(row[f"{name} CI±"])
+                        self.assertAlmostEqual(half, interval(nets), places=6)
+                        results[name] = (float(row[f"{name} EV"]), half, len(nets))
+                best, clear = row.get("Best Action", ""), row["Best Is Clear"]
+                if table is not plays[0]:
+                    # Later plays too poor to say what the first is worth.
+                    self.assertEqual(best, "")
+                    self.assertTrue(clear.startswith("Not ranked"), clear)
+                    self.assertFalse([k for k in row if k.startswith("Matches")])
+                    continue
+                doubts.add(clear)
+                if clear == "Yes":
+                    ev, half, _ = results.pop(best)
+                    self.assertTrue(all(n >= 100 and e + h < ev - half for e, h, n in results.values()), row)
+                else:
+                    self.assertTrue(best == "" or best.endswith("?"), row)
+        self.assertEqual(doubts, {"Yes", "No: intervals overlap", "No: few samples"})
+
+        self.assertIn("dealer_mimic", plays[1][0]["Best Is Clear"])
+        self.assertIn("scope", plays[2][0]["Best Is Clear"])
+
+        twenty = next(r for r in plays[0] if (r["Start Class"], r["Dealer Up"]) == ("P10", "10"))
+        self.assertEqual((twenty["Best Action"], twenty["Best Is Clear"]), ("Stand", "Yes"))
+        for chart in ("Book Card", "Basic Computed", "Base Chart"):
+            self.assertEqual(twenty[f"Matches {chart}"], "Yes")
 
     def test_chart_evs(self):
         """[FR-STRAT-011]"""

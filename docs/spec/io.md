@@ -121,7 +121,7 @@ every strategy, oracles included.
 
 **Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
 
-### FR-IO-006 — Chunk-level file output (part-NNN.parquet)
+### FR-IO-006 — Chunk-level file output (part-NNNNNN.parquet)
 
 **Status:** active
 
@@ -154,7 +154,8 @@ the card never takes either.
 
 When `excel_summary = true` in `[output]`, `bj-io` produces `summary.xlsx` in the
 output directory with the sheets of §9.4: Overview, Betting (`FR-IO-021`),
-Compare, EV_by_situation (per seat), Action_EV (explore seats only),
+Compare, `EV_seat<i>_<strategy>` (one per seat), `ActionEV_s<i>_<strategy>`
+(explore seats only),
 Count_buckets, Sweep (`FR-IO-015`), Config.
 
 **Acceptance:** Workbook opens in Excel/LibreOffice with all sheets present and correct data.
@@ -187,22 +188,26 @@ Pairwise difference in return per initial bet (A−B) for each seat pair, with a
 **Acceptance:** With equal bets the CI is that of the paired differences;
 significance matches the CI bounds.
 
-### FR-IO-011 — EV_by_situation sheet with green–red conditional formatting
+### FR-IO-011 — `EV_seat<i>_<strategy>` sheet with green–red conditional formatting
 
 **Status:** active
 
 Grid of mean net per initial bet by (start_class × dealer_up), one sheet per seat. Green–red
 conditional formatting centered on 0. Each seat-round is one sample, in the
 cell of the seat's two dealt cards; a split counts there with the total net of
-all its hands. Insurance is left out.
+all its hands. Insurance is left out. A second grid beside the first, in the
+same layout, holds the number of samples in each cell.
 
-**Acceptance:** Grid layout matches chart card; formatting visible in Excel.
+**Acceptance:** Grid layout matches chart card; formatting visible in Excel;
+means and sample counts match the `hands` rows.
 
-### FR-IO-012 — Action_EV sheet for explore seats
+### FR-IO-012 — `ActionEV_s<i>_<strategy>` sheet for explore seats
 
 **Status:** active
 
-Per-(situation, action) mean net per initial bet for explore seats only. Not
+Per-(situation, action) mean net per initial bet for explore seats only, with
+its 95% CI and number of samples, the best action, and whether the plays of
+`book_card`, `basic_computed` and the seat's own base chart match it. Not
 generated for non-explore seats. Samples are those of `FR-IO-011`, by the seat's
 first play decision, so split EVs appear in the pair rows. Rounds in which the
 seat made no play count only where it declined early surrender.
@@ -212,13 +217,26 @@ seat made no play count only where it declined early surrender.
   played when the dealer has no blackjack. Where early surrender was offered,
   the other actions' EVs therefore include their share of the rounds a dealer
   blackjack ended, so all are over the same rounds. "Decline Surrender" is the
-  mean result of declining, whatever was played next.
+  mean result of declining, whatever was played next. The CIs take in the
+  uncertainty of that share.
+- A best action is only called clear when every legal action has at least 100
+  samples and the CI of the best lies above all others. Otherwise it is marked
+  as unclear, with the reason. A chart's play matches only a clear best action,
+  and fails to match once some action's CI lies above its own.
+- The base chart's column is empty when the base strategy has no chart.
+- A first play is worth what the plays after it make of it. When the seat's scope
+  is `all`, or its base does not go on like basic strategy, nothing is ranked or
+  matched, and the sheet gives the reason. Bases that pass are `book_card`,
+  `basic_computed`, `illustrious_18`, `perfect_counter`, and chart files that hit
+  and stand on the same totals as `basic_computed`.
+- The actions of a cell can be compared because an explore seat picks its first
+  play at random. The sheet says so.
 
 **Depends on:** `FR-IO-011`
 
 **Acceptance:** Only present when an explore seat exists. EVs under early
 surrender equal those under late surrender adjusted for the chance of a dealer
-blackjack.
+blackjack. EVs, CIs and sample counts match the `hands` rows.
 
 ### FR-IO-013 — Count_buckets sheet with return by true-count bucket
 
@@ -500,6 +518,7 @@ so bj-sim doesn't depend on bj-io.
 
 ## Out of scope
 
-- Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
+- Per-situation sheets (`EV_seat<i>_<strategy>`, `ActionEV_s<i>_<strategy>`,
+  Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
 - Training a model, or loading one back into the simulator

@@ -6,7 +6,8 @@
     action = env.action_space.sample(info["action_mask"])
     obs, reward, terminated, truncated, info = env.step(action)
 
-Needs the ``gym`` extra: ``pip install bjsim[gym]``.
+Needs the ``gym`` extra: ``pip install -e "crates/bj-py[gym]"``, from the
+repository root.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ try:
     import gymnasium
     from gymnasium import spaces
 except ImportError as e:
-    raise ImportError("bjsim.gym needs gymnasium: pip install bjsim[gym]") from e
+    raise ImportError(
+        'bjsim.gym needs gymnasium. From the repository root: pip install -e "crates/bj-py[gym]"'
+    ) from e
 
 from . import _bjsim, _warn
 

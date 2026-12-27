@@ -49,7 +49,7 @@ Fisher-Yates using the shoe RNG. It tracks `cards_dealt`, `cards_remaining`,
 and per-rank remaining counts. When `cards_dealt >= penetration × total`, the
 current round finishes, then the shoe reshuffles before the next round. After
 each shuffle, `burn_cards` cards are discarded face-down — counted as dealt
-but not included in counts (unseen).
+but not included in the running count (unseen).
 
 The composition given to strategies, the decisions table and `Env` counts what
 a player at the table has not seen: the undealt cards, the burn cards, and the
@@ -86,7 +86,7 @@ non-busting total), `is_soft` (an ace counted as 11 without busting),
 
 **Status:** active
 **Behavior:** The round engine is a state machine that yields `Step` variants:
-`NeedDecision`, `NeedInsurance`, or `RoundComplete`. An external driver loop
+`NeedDecision`, `NeedInsurance`, `NeedEvenMoney` or `RoundComplete`. An external driver loop
 calls `begin_round()` and repeatedly calls `apply(decision)`. The engine never
 calls into strategies directly.
 
@@ -137,10 +137,10 @@ seat's bet (`FR-BET-008`).
 
 **Status:** active
 **Behavior:** The engine emits typed `GameEvent` values to a `&mut dyn Observer`
-during play: `Shuffle`, `Burn`, `SessionStart`, `BetPlaced`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
-`InsuranceTaken`, `Peek`, `Decision`, `Split`, `DealerDraw`, `Settle`,
-`RoundEnd`. Phase 1 recorders (Parquet writers, aggregators) are implemented
-as observers.
+during play: every shuffle, burn, bet, card, offer, decision, peek, split and
+settlement. The visualizer and `bjsim replay` read them. A run's tables and
+statistics do not: the driver loop records those from the views and the round
+result.
 
 **Constraints:**
 - No allocation in the hot path for event emission.

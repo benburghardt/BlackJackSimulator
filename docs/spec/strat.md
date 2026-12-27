@@ -50,24 +50,17 @@ defined as TOML files and compiled to flat lookup tables at load time.
 
 **Status:** active
 
-```rust
-pub trait Strategy: Send + CloneBox {
-    fn id(&self) -> &str;
-    fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action;
-    fn insurance(&mut self, view: &InsuranceView, rng: &mut SeatRng) -> bool;
-    fn even_money(&mut self, view: &InsuranceView, rng: &mut SeatRng) -> bool;
-    fn privileges(&self) -> Privileges;
-    fn on_event(&mut self, event: &GameEvent);
-}
-```
+One trait covers everything a player at a seat decides during a round: each
+play, insurance and even money. A strategy sees only what the player could see,
+and draws random numbers from a stream of its own seat.
 
-`SeatRng` is `Xoshiro256PlusPlus`. Each seat gets its own RNG stream. The
-`CloneStrategy` trait enables `Clone for Box<dyn Strategy>` via manual blanket
-impl (no extra crate).
+A strategy that needs more must ask for it through its privileges: the hole
+card, or the order of the shoe (`NFR-STRAT-003`). No other strategy can reach
+them.
 
-`Privileges` is a bitflag struct with `NONE`, `HOLE_CARD`, and `SHOE_ORDER`
-variants. Privileged fields in `DecisionView` are populated only when
-requested.
+`on_event` is a hook for strategies that follow the event stream. No driver
+calls it yet, and no built-in strategy needs it: the count and the unseen cards
+come with every decision.
 
 ### FR-STRAT-002 — Chart TOML format with hard/soft/pairs tables and cell codes
 
@@ -141,7 +134,7 @@ and even money are always the base strategy's.
 **Status:** active
 
 `bjsim strategy show <id|path>` prints the chart as a formatted terminal grid
-with hard, soft, and pairs sections.
+with hard, soft, and pairs sections, each cell under its up-card.
 
 ### NFR-STRAT-001 — CloneBox enables `Box<dyn Strategy>` cloning for oracle look-ahead
 
@@ -190,9 +183,9 @@ Composition is NOT updated on player draws (D-004). Player cache keys on
 
 **Status:** active
 
-`BasicComputedStrategy` computes the optimal total-dependent chart from rules
-at construction time, then delegates to a `ChartStrategy`. Process-level cache
-keyed by rules hash avoids recomputation across threads.
+The optimal total-dependent chart is computed from the table's rules when the
+experiment is loaded, and played like any other chart. Seats, threads and sweep
+points with the same rules share one computation (`NFR-STRAT-002`).
 
 A hard total has one cell for several two-card hands. Each action's EV is
 averaged over the hands played by that row, weighted by how often they are
@@ -203,15 +196,23 @@ dealt against the up-card; a pair that is split is left out, having its own row.
 **Status:** active
 
 `bjsim strategy compute --rules <rules.toml> -o <out.toml>` generates a
-computed basic strategy chart and writes it as TOML. Accepts both experiment
-config files and standalone rules files.
+computed basic strategy chart and writes it as TOML. `-o` is short for
+`--output`. Accepts both experiment config files and standalone rules files, with
+or without a `[rules]` heading.
+
+**Constraints:**
+- Rules left out of either kind of file take the defaults of an experiment. A key
+  that is no rule is an error.
+- An experiment whose `[sweep]` varies a rule is refused with what to do instead,
+  since it has several sets of rules. Any other sweep is no obstacle.
 
 ### FR-STRAT-014 — `strategy diff` CLI shows cell differences between two charts
 
 **Status:** active
 
 `bjsim strategy diff <a> <b> [--rules <rules.toml>]` loads two charts and
-prints all cells that differ, organized by section (hard/soft/pairs).
+prints all cells that differ, organized by section (hard/soft/pairs). `--rules`
+takes the files that `FR-STRAT-013` does.
 
 ### NFR-STRAT-002 — Memoized by (composition, dealer/player state); chart computed once per rules hash
 
@@ -271,8 +272,8 @@ before each decision call.
 
 **Status:** active
 
-The driver loop in `chunk.rs` populates privileged view fields before each
-`decide()`/`insurance()`/`even_money()` call:
+Whatever drives the table (a run, a replay or the visualizer) populates the
+privileged view fields before each `decide()`/`insurance()`/`even_money()` call:
 
 - `HOLE_CARD` or `SHOE_ORDER`: sets `view.hole_card = table.dealer_hole_card()`
 - `SHOE_ORDER`: builds `OracleContext` from cloned table + strategies + RNGs,
@@ -325,7 +326,7 @@ basic strategy uses it (`FR-IO-020`).
 
 `scope = "first_decision"`, the default, randomizes only the first
 play on the original two cards, then follows `base`, on split hands too. This
-matches the one sample per round that Action_EV takes (D-014).
+matches the one sample per round that `ActionEV_s<i>_<strategy>` takes (D-014).
 
 ### FR-STRAT-019 — random takes insurance half the time unless told otherwise
 

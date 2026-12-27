@@ -69,9 +69,9 @@ House edges for sensible strategies are 0.3–2%. Small differences, such as a c
 | Columnar output | `arrow` + `parquet` crates | zstd compression, one file per chunk |
 | CSV | `csv` crate | Optional mirror of the raw tables |
 | Excel | `rust_xlsxwriter` | Summary workbook only |
-| CLI | `clap` (derive) + `indicatif` | Progress bars |
+| CLI | `clap` (derive) | |
 | Errors | `thiserror` (libs), `anyhow` (bin) | |
-| Testing | built-in tests, `proptest`, `criterion` | Section 12 |
+| Testing | built-in tests, `proptest` | Section 12 |
 
 ### 2.1 Cargo workspace layout
 ```
@@ -82,10 +82,11 @@ bjsim/
 ├── crates/
 │   ├── bj-core/               # cards, shoe, rules, hand evaluation, round state machine, events
 │   ├── bj-strategy/           # Strategy trait, chart loader, built-in strategies, EV calculator, oracles
-│   ├── bj-sim/                # experiment runner, chunking, parallelism, streaming aggregators
-│   ├── bj-io/                 # Parquet/CSV writers, Excel summary writer, JSONL event log
+│   ├── bj-sim/                # experiment runner, chunking, parallelism, streaming aggregators, replay, JSONL event log
+│   ├── bj-io/                 # Parquet/CSV writers, Excel summary writer
 │   ├── bj-cli/                # `bjsim` binary
-│   └── bj-py/                 # PyO3 bindings (maturin)
+│   ├── bj-py/                 # PyO3 bindings (maturin)
+│   └── bj-viz/                # visualizer (Section 15)
 ├── strategies/                # chart files (TOML)
 │   ├── book_card.toml         # transcription of the provided card (Section 6.3)
 │   └── ...
@@ -106,7 +107,7 @@ bjsim/
 - `num_decks × 52` cards. Fisher–Yates shuffle with the seat-independent "shoe RNG".
 - Track `cards_dealt`, `cards_remaining`, and per-rank remaining counts (needed by the true count, the EV calculator and the oracles).
 - **Cut card:** when `cards_dealt >= penetration × total`, finish the current round, then reshuffle before the next one.
-- **Burn:** `burn_cards` cards are discarded face down after each shuffle. Discarded cards are counted as dealt but **not** included in counts, since they are unseen.
+- **Burn:** `burn_cards` cards are discarded face down after each shuffle. Discarded cards are counted as dealt but **not** included in the running count, since they are unseen.
 - **Test hook:** `Shoe::from_order(Vec<u8>)` builds a stacked shoe for deterministic scenario tests. This is required (Section 12).
 
 ### 3.3 Hands
@@ -127,7 +128,7 @@ Derived values: `hard_total`, `best_total`, `is_soft` (an ace counted as 11 with
 ### 3.4 Actions
 `Hit`, `Stand`, `Double`, `Split`, `Surrender`, plus the round-level decisions `TakeInsurance(bool)` and `TakeEvenMoney(bool)`.
 
-The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: panic in debug builds, log and apply the fallback in release (Section 6.2).
+The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: panic in debug builds, and undefined in release, where the check is left out. `Env` returns an error instead.
 
 ---
 
@@ -168,6 +169,7 @@ The engine **must not** be a deep chain of calls into strategies. It is a state 
 enum Step {
     NeedDecision { seat: usize, hand_idx: usize, view: DecisionView },
     NeedInsurance { seat: usize, view: InsuranceView },
+    NeedEvenMoney { seat: usize, view: InsuranceView },
     RoundComplete(RoundResult),
 }
 impl Table {
@@ -210,15 +212,17 @@ A thin driver loop asks each seat's `Strategy` for its decision. This design is 
 | Even money | +1 unit, and the hand ends |
 
 ### 5.4 Event stream (for Phase 2 and debugging)
-The engine emits typed `GameEvent`s to a `&mut dyn Observer` with no allocation in the hot path: `Shuffle`, `Burn`, `Deal{to, card}`, `HoleCardRevealed`, `InsuranceOffered/Taken`, `Peek{bj}`, `Decision{seat, hand, action, view_hash}`, `Split`, `DealerDraw`, `Settle{seat, hand, net}`, `RoundEnd`.
+The engine emits typed `GameEvent`s to a `&mut dyn Observer` with no allocation in the hot path, one for everything a person at the table would see happen (`FR-ENGINE-006`).
 
-The Phase 1 recorders (Parquet writers, aggregators) are implemented **as observers**. An optional `JsonlEventLog` observer writes complete events for small runs, for example `--events 1000` records the first 1,000 rounds. The Phase 2 visualizer replays this log.
+The driver loop fills the tables and aggregates from the decisions and the round result, not from events. `--events 1000` writes the first 1,000 rounds' events to `events.jsonl`, regenerated after the run (D-012), and the Phase 2 visualizer replays this log.
 
 ---
 
 ## 6. Strategies
 
 ### 6.1 Strategy trait
+The original outline. The trait has gained methods since, for example for the oracles and for the charts the visualizer shows, and nothing calls `on_event` yet (`FR-STRAT-001`).
+
 ```rust
 pub trait Strategy: Send + CloneBox {
     fn id(&self) -> &str;
@@ -293,8 +297,8 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 
 | ID | Behavior | Parameters |
 |---|---|---|
-| `chart` | Any chart file (Section 6.2) | `path` |
-| `book_card` | `chart` with `strategies/book_card.toml` | |
+| a path ending in `.toml` | Any chart file (Section 6.2) | |
+| `book_card` | The chart in `strategies/book_card.toml`, built into the program | |
 | `basic_computed` | Generated chart for the active rules | |
 | `dealer_mimic` | Hit below 17, stand on 17+. Never doubles, splits, surrenders or takes insurance. | `hit_soft_17` (default: same as the table rule) |
 | `noisy` | Wraps a base strategy. With probability `error_rate`, it picks a uniformly random **other** legal action instead of the base action. | `base`, `base_params` (a table of the base strategy's own parameters), `error_rate` (sweepable, e.g. 0.01–0.20) |
@@ -370,14 +374,14 @@ counter_ev = false           # add the perfect counter's EV of each action to de
 excel_summary = true
 events_jsonl_rounds = 0
 
-[sweep]                       # optional: cartesian product over any rules.* or seats[i].params.* key
+[sweep]                       # optional: cartesian product over rules.*, betting.*, bankroll.* and seats[i].params.* keys
 "rules.decks" = [1, 2, 6, 8]
 "rules.dealer_hits_soft_17" = [false, true]
 "seats[2].params.error_rate" = [0.01, 0.02, 0.05, 0.10]
 ```
 
 ### 8.2 Determinism and parallelism
-- Work is divided into chunks of `chunk_rounds` rounds. Chunk *k* gets its seed from `hash(master_seed, config_hash, k)` using SplitMix64. Each chunk starts with a fresh shuffle.
+- Work is divided into chunks of `chunk_rounds` rounds. Chunk *k* gets its seed by hashing the point's master seed and *k* with SplitMix64 ([ADR-0014](docs/decisions/0014-chunk-seeds-hash-the-master-seed.md)). Each sweep point has a master seed of its own. Each chunk starts with a fresh shuffle.
 - Chunks run on a rayon pool. **Results are identical for a given seed regardless of thread count.** A test is required.
 - Every row stores `chunk_id` and `round_in_chunk`, so any single round can be regenerated exactly with `bjsim replay --run <dir> --chunk k --round r --events`.
 
@@ -389,7 +393,7 @@ Aggregates are computed **during** the run, not by reading the output back, so s
 - true-count bucket (integers −10…+10, clamped) by seat. This is recorded for Phase 3, and it already shows how a strategy's edge changes with the count.
 
 ### 8.4 Run manifest
-Each run directory contains `manifest.json` with the full resolved config, git commit, crate versions, seed, start and end time, throughput and row counts. Analysis code must be able to rebuild everything from the manifest.
+Each run directory contains `manifest.json` with the config as run (overrides applied), git commit, software version, seed, start and end time, throughput and each seat's results. Any round of the run can be replayed from the manifest.
 
 ---
 
@@ -489,7 +493,7 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 | `Betting` | Per seat: mean initial bet, return per initial bet, N0, SCORE, and the bankroll sessions' risk of ruin and drawdown, with CIs |
 | `Compare` | Pairwise differences in return per initial bet between seats, with CIs. A cell shows "not significant" when the CI includes 0. |
 | `EV_seat<i>_<strategy>` | **A grid in the card's own layout** (rows = hand classes, columns = 2…A) of mean net and n for each cell, with green–red conditional formatting. |
-| `Action_EV` | For `explore` seats, the EV ± CI of each action in each cell, the best action, and whether it matches each chart. This is the empirical basic-strategy check. |
+| `ActionEV_s<i>_<strategy>` | For `explore` seats, the EV ± CI of each action in each cell, the best action, and whether it matches each chart. This is the empirical basic-strategy check. |
 | `Count_buckets` | Return per initial bet and mean bet by true-count bucket per strategy. |
 | `Sweep` | One row per sweep point: varied parameters and the key metrics per seat. |
 | `Config` | The resolved manifest. |
@@ -542,8 +546,8 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 2. **Property tests** (`proptest`): card conservation (dealt + remaining = total); per-rank counts never negative; a seat's round net is within [−8, +8] units with the default rules (the bound depends on the rules); no illegal action is ever applied.
 3. **Determinism:** identical output hashes for 1, 4 and 16 threads with the same seed.
 4. **Chart transcription:** `book_card.toml` reproduces Section 6.3 cell for cell.
-5. **Statistical checks** (`#[ignore]`, run in CI nightly): EV calculator vs simulation (Section 7), and returns within expected ranges. Rough sanity anchors for basic strategy: 6 decks, S17, DAS, 3:2, late surrender ≈ −0.3% to −0.4%; H17 costs about 0.2% more; 6:5 blackjack costs about 1.4% more. Claude Code should check these against a published house-edge calculator and tighten the tolerances.
-6. **Benchmarks** (`criterion`): rounds per second per core for `book_card` with output off and with Parquet on, `oracle_hole`, and `oracle_shoe`.
+5. **Statistical checks** (`#[ignore]`, run by hand; AGENTS.md has the command): EV calculator vs simulation (Section 7), and returns within expected ranges. Rough sanity anchors for basic strategy: 6 decks, S17, DAS, 3:2, late surrender ≈ −0.3% to −0.4%; H17 costs about 0.2% more; 6:5 blackjack costs about 1.4% more. Claude Code should check these against a published house-edge calculator and tighten the tolerances.
+6. **Benchmarks** (timed tests and `bjsim bench`): rounds per second per core for `book_card` with output off and with Parquet on, `oracle_hole`, and `oracle_shoe`.
 
 ### 12.1 Performance targets
 - Chart strategies, raw output off: **≥ 1M seat-rounds/sec per core**.
@@ -584,7 +588,7 @@ M14 follows M13 because the table formats should change once, after the betting 
 3. **Mistake curve:** `noisy(basic_computed)` with error_rate ∈ {0, 0.01, 0.02, 0.05, 0.10, 0.20}.
 4. **Beginner strategies:** `dealer_mimic` vs `random` vs `book_card`.
 5. **Value of information:** `basic_computed` vs `oracle_hole` vs `oracle_shoe` (headline objective: `shoe`, `FR-STRAT-025`), each alone at the table, plus one table with an `oracle_shoe` and two `book_card` seats to measure its effect on the other players.
-6. **Empirical basic strategy:** `explore(basic_computed)` over 100M+ rounds. The `Action_EV` sheet should reproduce the computed chart.
+6. **Empirical basic strategy:** `explore(basic_computed)` over 100M+ rounds. The `ActionEV_s<i>_<strategy>` sheet should reproduce the computed chart.
 7. **Seat position:** 7 seats all on `basic_computed`. Returns per seat should be equal within the CI (a correctness check).
 
 ---

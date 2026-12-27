@@ -1,6 +1,9 @@
 
 # Specification Index
 
+What the system must do. For how to use it, see the
+[user guide](../how-to-use.md).
+
 ## Domains
 
 | Domain     | Covers                                                                            | File                  | Next ID           |
@@ -78,13 +81,13 @@
 | `FR-IO-003`      | Output config parsing (hands/decisions/sample_every)                               | active |
 | `FR-IO-004`      | sample_every gating — only write 1-of-N rounds                                    | active |
 | `FR-IO-005`      | Replay command regenerates any round from seed                                     | active |
-| `FR-IO-006`      | Chunk-level file output (part-NNN.parquet)                                                           | active |
+| `FR-IO-006`      | Chunk-level file output (part-NNNNNN.parquet)                                                        | active |
 | `FR-IO-007`      | book_action reference column from book_card chart                                  | active |
 | `FR-IO-008`      | Excel summary workbook writer with all §9.4 sheets                                | active |
 | `FR-IO-009`      | Overview sheet with per-seat statistics and outcome rates                          | active |
 | `FR-IO-010`      | Compare sheet with pairwise return differences and CIs                             | active |
-| `FR-IO-011`      | EV_by_situation sheet with green–red conditional formatting                       | active |
-| `FR-IO-012`      | Action_EV sheet for explore seats                                                  | active |
+| `FR-IO-011`      | `EV_seat<i>_<strategy>` sheet with green–red conditional formatting | active |
+| `FR-IO-012`      | `ActionEV_s<i>_<strategy>` sheet for explore seats | active |
 | `FR-IO-013`      | Count_buckets sheet with return by true-count bucket                               | active |
 | `FR-IO-014`      | Config sheet with manifest and resolved config                                     | active |
 | `FR-IO-015`        | Sweep sheet: one row per sweep point and seat | active |

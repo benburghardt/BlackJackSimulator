@@ -70,9 +70,8 @@ impl Shoe {
                 self.remaining[c.value() as usize] += 1;
             }
         }
-        // Each rank appears `num_decks` times, but we pushed once per rank per
-        // deck. A standard deck has 4 of each rank, so we need 4× per deck.
-        // Fix: push 4 copies of each rank per deck.
+        // The loop above adds one card of each rank per deck and is redundant:
+        // this one starts over with all four.
         self.cards.clear();
         self.remaining = [0; NUM_VALUES];
         for _ in 0..self.num_decks {
@@ -88,7 +87,7 @@ impl Shoe {
         self.refilled = false;
     }
 
-    /// Fisher–Yates shuffle from the current position to the end.
+    /// Refill the shoe with every card and shuffle it (Fisher–Yates).
     pub fn shuffle<R: Rng>(&mut self, rng: &mut R) {
         self.fill();
         let n = self.cards.len();
@@ -98,12 +97,11 @@ impl Shoe {
         }
     }
 
-    /// Burn `n` cards face-down. They count as dealt but are NOT tracked
-    /// in remaining counts (since they are unseen).
+    /// Burn `n` cards face down. They count as dealt but, being unseen, stay in
+    /// the unseen counts.
     pub fn burn(&mut self, n: u8) {
         for _ in 0..n {
             if self.position < self.cards.len() {
-                // Don't update remaining — burn cards are unseen.
                 self.position += 1;
             }
         }

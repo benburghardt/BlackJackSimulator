@@ -415,12 +415,13 @@ fn action_evs_count_the_blackjacks_a_declined_offer_risks() {
         for (up, blackjack) in [(10, 4.0 / 52.0), (1, 16.0 / 52.0), (6, 0.0)] {
             let up = dealer_up_col(up);
             let cell = &early.action_ev.as_ref().unwrap()[class][up];
-            let values = early.action_evs(class, up);
+            let results = early.action_results(class, up);
+            let values: Vec<_> = results[..=SURRENDER as usize].iter().map(|r| r.map(|r| r.ev)).collect();
             assert_eq!(values[SURRENDER as usize], Some(-0.5));
             // Weighted by how often each play was chosen, they give the EV of declining.
             let plays = &cell[..SURRENDER as usize];
             let n: f64 = plays.iter().map(|a| a.count as f64).sum();
-            let mean: f64 = plays.iter().zip(values).map(|(a, v)| a.count as f64 / n * v.unwrap_or(0.0)).sum();
+            let mean: f64 = plays.iter().zip(&values).map(|(a, v)| a.count as f64 / n * v.unwrap_or(0.0)).sum();
             assert!((mean - cell[DECLINED].mean).abs() < 1e-9);
             // Late surrender gives the plays' EVs after the peek; before it, they
             // lose the bet to a blackjack.
@@ -428,7 +429,10 @@ fn action_evs_count_the_blackjacks_a_declined_offer_risks() {
             for action in 0..SURRENDER as usize {
                 let (Some(before), a) = (values[action], &after[action]) else { continue };
                 let expected = (1.0 - blackjack) * a.mean - blackjack;
-                let se = (a.sample_variance() / a.count as f64 * 2.5).sqrt();
+                // The interval counts the blackjacks too: both runs' errors, in one unit.
+                let half = results[action].unwrap().ci_95_half.unwrap();
+                assert!(half > 0.9 * (1.0 - blackjack) * early.action_ev.as_ref().unwrap()[class][up][action].ci_95_half());
+                let se = (half / 1.96).hypot((1.0 - blackjack) * a.ci_95_half() / 1.96);
                 assert!((before - expected).abs() < 4.5 * se, "{class} {up} {action}: {before} {expected}");
                 compared += 1;
             }

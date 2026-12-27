@@ -3,3 +3,6 @@ resolver = "2"
 members = ["crates/bj-core", "crates/bj-strategy", "crates/bj-sim", "crates/bj-io", "crates/bj-cli", "crates/bj-py", "crates/bj-viz"]
 # bj-viz (Tauri) is built only when named: see ADR-0005. [NFR-VIZ-001]
 default-members = ["crates/bj-core", "crates/bj-strategy", "crates/bj-sim", "crates/bj-io", "crates/bj-cli", "crates/bj-py"]
+
+[workspace.package]
+license = "MIT"

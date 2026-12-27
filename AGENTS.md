@@ -24,7 +24,9 @@ crates/
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
 notebooks/       Example notebook, and the script that finds basic strategy from recorded outcomes
+notebooks/       Example notebook, and the script that finds basic strategy
 docs/            Documentation set
+  how-to-use.md  User guide
   spec/          Requirements by domain
   decisions/     Architecture decision records
 ```
@@ -33,6 +35,7 @@ docs/            Documentation set
 
 | I need to know… | Read |
 |---|---|
+| How a user runs it and reads the output | `docs/how-to-use.md` |
 | What the system must do | `docs/spec/index.md`, then the domain file |
 | Full project specification | `SPEC.md` |
 | Why a technology was chosen | `docs/decisions/` |
@@ -45,7 +48,7 @@ docs/            Documentation set
 Requirements are tagged in the code. To locate any behavior:
 
 ```bash
-grep -rn "\[FR-ENGINE-003\]" crates/ tests/
+grep -rn "\[FR-ENGINE-003\]" crates/
 ```
 
 ## Conventions
@@ -112,7 +115,8 @@ Run `clippy` before considering any change complete.
 
 A change is not complete until:
 
-1. New or changed behavior is reflected in `docs/spec/<domain>.md`
+1. New or changed behavior is reflected in `docs/spec/<domain>.md`, and in
+   `docs/how-to-use.md` when a user can see it
 2. Implementation and tests carry their requirement tags
 3. Any decision made along the way is recorded as an ADR
 4. `cargo clippy --workspace --exclude bj-viz` passes with no warnings

@@ -229,3 +229,77 @@ fn replaying_a_sweeps_top_folder_points_to_its_points() {
     assert!(replay(&tmp.join("point-001")).status.success());
     std::fs::remove_dir_all(tmp).unwrap();
 }
+
+/// Rules files may leave keys out, as an experiment may. [FR-STRAT-013] [FR-STRAT-014]
+#[test]
+fn rules_files_are_filled_in_as_an_experiment_is() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let compute = |name: &str, text: &str| {
+        let (rules, chart) = (dir.join(format!("{name}.toml")), dir.join(format!("{name}_chart.toml")));
+        std::fs::write(&rules, text).unwrap();
+        let _ = std::fs::remove_file(&chart);
+        let args = ["strategy", "compute", "--rules", rules.to_str().unwrap(), "-o", chart.to_str().unwrap()];
+        let out = bjsim(&args);
+        let diff = bjsim(&["strategy", "diff", "book_card", "basic_computed", "--rules", rules.to_str().unwrap()]);
+        assert_eq!(out.status.success(), diff.status.success(), "{text}");
+        std::fs::read_to_string(&chart).map_err(|_| stderr(&out))
+    };
+    let experiment = "[experiment]\nname = 'r'\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = 'book_card'\n";
+    let rules = "decks = 2\nsurrender = 'late'\n";
+    let expected = compute("rules_experiment", &format!("{experiment}[rules]\n{rules}")).unwrap();
+    assert_eq!(compute("rules_bare", rules).unwrap(), expected);
+    assert_eq!(compute("rules_table", &format!("[rules]\n{rules}")).unwrap(), expected);
+    assert_ne!(compute("rules_other", "decks = 2\n").unwrap(), expected);
+
+    for (name, text, wrong) in [
+        ("rules_typo_bare", "deck = 2\n", "`deck`"),
+        ("rules_typo_table", "[rules]\ndeck = 2\n", "`deck`"),
+        ("rules_typo_section", "[rule]\ndecks = 2\n", "`rule`"),
+        ("rules_beside_table", "surender = 'late'\n[rules]\ndecks = 2\n", "`surender`"),
+        ("rules_invalid", "decks = 9\n", "decks must be"),
+    ] {
+        let error = compute(name, text).unwrap_err();
+        assert!(error.contains(wrong), "{error}");
+    }
+
+    // A sweep that leaves the rules alone has one set of them.
+    let sweep = |key: &str| format!("{experiment}[rules]\n{rules}[sweep]\n{key}\n");
+    assert_eq!(compute("rules_swept_bet", &sweep("'betting.max_bet' = [100, 200]")).unwrap(), expected);
+    let error = compute("rules_swept", &sweep("'rules.decks' = [2, 6]")).unwrap_err();
+    assert!(error.contains("rules.decks") && error.contains("[rules]"), "{error}");
+    assert!(!error.contains("expand_sweep"), "{error}");
+}
+
+/// [FR-STRAT-013]
+#[test]
+fn strategy_compute_names_its_output_option() {
+    let help = bjsim(&["strategy", "compute", "--help"]);
+    let help = String::from_utf8_lossy(&help.stdout).into_owned();
+    assert!(help.contains("-o, --output <FILE>"), "{help}");
+    assert!(!help.contains("--o "), "{help}");
+    let chart = Path::new(env!("CARGO_TARGET_TMPDIR")).join("output_option.toml");
+    for option in ["-o", "--output", "--o"] {
+        let _ = std::fs::remove_file(&chart);
+        let out = bjsim(&["strategy", "compute", "--rules", "experiments/example.toml", option, chart.to_str().unwrap()]);
+        assert!(out.status.success() && chart.exists(), "{option}: {}", stderr(&out));
+    }
+}
+
+/// [FR-RUN-008]
+#[test]
+fn run_says_when_an_output_folder_gets_nothing() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (config, dir) = (tmp.join("no_output.toml"), tmp.join(format!("no-output-{}", std::process::id())));
+    let text = "[experiment]\nname = 'n'\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = 'book_card'\n";
+    let run = |text: &str, args: &[&str]| {
+        std::fs::write(&config, text).unwrap();
+        let out = bjsim(&[&["run", config.to_str().unwrap()], args].concat());
+        assert!(out.status.success(), "{}", stderr(&out));
+        stderr(&out).contains("nothing was written")
+    };
+    let out = ["--out", dir.to_str().unwrap()];
+    assert!(run(text, &out) && !dir.exists());
+    assert!(!run(text, &[]));
+    assert!(!run(&format!("{text}[output]\nhands = 'csv'\n"), &out));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -92,4 +92,24 @@ mod tests {
         // A-A should be all P
         assert!(output.contains("A,A"));
     }
+
+    /// [FR-STRAT-009]
+    #[test]
+    fn cells_stand_under_their_up_card() {
+        let output = format_chart(&book_card());
+        let header = output.lines().find(|l| l.trim_start().starts_with("2 ")).unwrap();
+        let columns: Vec<usize> = header.char_indices().filter(|(_, c)| *c != ' ').map(|(i, _)| i).collect();
+        assert_eq!(columns.len(), 10);
+        let mut rows = 0;
+        for line in output.lines().filter(|l| l.contains(' ') && !l.contains('(') && *l != header) {
+            let starts: Vec<usize> = line
+                .match_indices(' ')
+                .map(|(i, _)| i + 1)
+                .filter(|&i| i >= columns[0] && line[i..].starts_with(|c| c != ' '))
+                .collect();
+            assert_eq!(starts, columns, "{line}");
+            rows += 1;
+        }
+        assert_eq!(rows, 18 + 10 + 10);
+    }
 }

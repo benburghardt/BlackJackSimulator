@@ -6,6 +6,7 @@ build-backend = "maturin"
 name = "bjsim"
 version = "0.1.0"
 description = "Python bindings for the bjsim blackjack strategy simulator"
+license = "MIT"
 requires-python = ">=3.9"
 dependencies = ["pandas>=2"]
 
