@@ -1,3 +1,4 @@
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -37,6 +38,10 @@ enum Commands {
         /// Write the first N rounds' events to events.jsonl [FR-IO-016]
         #[arg(long, value_name = "N")]
         events: Option<u64>,
+        /// Do not show how far a long run has got. It is only shown in a terminal
+        /// [FR-RUN-020]
+        #[arg(long)]
+        no_progress: bool,
     },
     /// Check an experiment without simulating [FR-RUN-015]
     Validate {
@@ -134,10 +139,11 @@ fn main() -> Result<()> {
             threads,
             out_dir,
             events,
+            no_progress,
         } => {
             let overrides =
                 bj_sim::RunOverrides { rounds, seed, threads, out_dir, events_jsonl_rounds: events };
-            run_experiment(&config, &overrides)
+            run_experiment(&config, &overrides, !no_progress && std::io::stderr().is_terminal())
         }
         Commands::Validate { config } => validate(&config),
         Commands::Bench { strategy } => bench(&strategy),
@@ -151,12 +157,19 @@ fn main() -> Result<()> {
 }
 
 /// Run a simulation experiment (or sweep) from a TOML config file. [FR-RUN-008] [FR-RUN-011]
-fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Result<()> {
-    let outcome = bj_io::run::run_experiment_file(config_path, overrides, &mut |id, total, desc| {
+fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides, progress: bool) -> Result<()> {
+    let mut on_point = |id: u32, total: usize, desc: &str| {
         if total > 1 {
             eprintln!("Sweep point {}/{} (config_id {id}): {desc}", id + 1, total);
         }
-    })
+    };
+    // [FR-RUN-020] A run does not fail because this cannot be shown.
+    let mut show = |text: &str| {
+        let mut err = std::io::stderr().lock();
+        let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
+    };
+    let show = progress.then_some(&mut show as bj_io::progress::ShowProgress);
+    let outcome = bj_io::run::run_experiment_file_with(config_path, overrides, &mut on_point, show)
     .with_context(|| config_path.display().to_string())?;
     print_warnings(&outcome.warnings);
 
@@ -299,8 +312,18 @@ fn replay(
             run_dir.join("point-000").display()
         );
     }
+    if !manifest_path.exists() {
+        anyhow::bail!(
+            "there is no manifest.json in {}: it is not a run's folder, or the run did not finish",
+            run_dir.display()
+        );
+    }
     let manifest_text = std::fs::read_to_string(&manifest_path)
         .with_context(|| format!("reading manifest from {}", manifest_path.display()))?;
+    // Replay does not need the tables, but its user may be about to. [FR-IO-026]
+    if let Ok(manifest) = bj_sim::Manifest::from_json(&manifest_text) {
+        print_warnings(bj_io::tables::table_problems(run_dir, &manifest.tables)?);
+    }
     let mut replay = bj_sim::RunReplay::from_manifest(&manifest_text)
         .with_context(|| format!("replaying {}", manifest_path.display()))?
         .at_chunk(chunk_idx)?;

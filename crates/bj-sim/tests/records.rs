@@ -143,7 +143,7 @@ fn only_plays_that_took_effect_are_recorded() {
         let mut view = TableView::new(3, &config.rules);
         let mut played = BTreeMap::new();
         while table.round() < config.rounds {
-            let live = table.next_event();
+            let live = table.next_event().unwrap();
             view.apply(&live.event).unwrap();
             if matches!(live.event, GameEvent::RoundEnd) {
                 for (s, seat) in view.seats.iter().enumerate() {

@@ -1,0 +1,99 @@
+//! A manifest says what a run wrote and with which settings, so that missing and
+//! damaged files are noticed. [FR-IO-025] [FR-IO-026]
+
+use std::path::Path;
+
+use bj_io::run::run_experiment_text;
+use bj_io::tables::table_problems;
+use bj_sim::{Manifest, RunOverrides};
+use parquet::file::reader::{FileReader, SerializedFileReader};
+
+fn run(dir: &Path, output: &str, rest: &str) -> Manifest {
+    let text = format!(
+        "[experiment]\nname = 't'\nrounds = 1000\nseed = 3\nchunk_rounds = 300\n{rest}\n\
+         [[seats]]\nstrategy = 'random'\n[output]\ndir = '{}'\n{output}\n",
+        dir.display().to_string().replace('\\', "/")
+    );
+    run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+    Manifest::from_json(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap()
+}
+
+fn parquet_rows(dir: &Path) -> u64 {
+    let rows = |path| {
+        let file = SerializedFileReader::new(std::fs::File::open(path).unwrap()).unwrap();
+        file.metadata().file_metadata().num_rows() as u64
+    };
+    dir.read_dir().unwrap().map(|f| rows(f.unwrap().path())).sum()
+}
+
+fn csv_rows(dir: &Path) -> u64 {
+    let rows = |path| csv::Reader::from_path(path).unwrap().records().count() as u64;
+    dir.read_dir().unwrap().map(|f| rows(f.unwrap().path())).sum()
+}
+
+#[test]
+fn the_manifest_counts_the_rows_of_each_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let manifest = run(&dir, "hands = 'both'\ndecisions = 'parquet'\nsample_every = 2", "");
+    assert_eq!(manifest.tables.keys().collect::<Vec<_>>(), ["decisions", "hands"]);
+    let (hands, decisions) = (&manifest.tables["hands"], &manifest.tables["decisions"]);
+    assert!(hands.rows >= 500);
+    assert_eq!(hands.rows, parquet_rows(&dir.join("hands")));
+    assert_eq!(hands.rows, csv_rows(&dir.join("hands_csv")));
+    assert_eq!(decisions.rows, parquet_rows(&dir.join("decisions")));
+    assert_eq!((hands.csv.unwrap().files, decisions.parquet.unwrap().files), (4, 4));
+    assert_eq!(decisions.csv, None);
+    assert_eq!(table_problems(&dir, &manifest.tables).unwrap(), Vec::<String>::new());
+
+    let nothing = run(&tmp.path().join("none"), "excel_summary = true", "");
+    assert!(nothing.tables.is_empty());
+}
+
+#[test]
+fn missing_and_damaged_files_are_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let manifest = run(&dir, "hands = 'csv'\ndecisions = 'csv'", "");
+    let problems = || table_problems(&dir, &manifest.tables).unwrap();
+
+    let part = dir.join("hands_csv/part-000001.csv");
+    let whole = std::fs::read(&part).unwrap();
+    std::fs::write(&part, &whole[..whole.len() / 2]).unwrap();
+    let cut = problems();
+    assert!(cut.len() == 1 && cut[0].contains("hands_csv") && cut[0].contains("cut short"), "{cut:?}");
+
+    std::fs::remove_file(&part).unwrap();
+    let missing = problems();
+    assert!(missing.len() == 1 && missing[0].contains("holds 3 files, but the run wrote 4"), "{missing:?}");
+
+    std::fs::write(&part, &whole).unwrap();
+    std::fs::remove_dir_all(dir.join("decisions_csv")).unwrap();
+    let gone = problems();
+    assert!(gone.len() == 1 && gone[0].contains("decisions_csv") && gone[0].contains("holds 0 files"), "{gone:?}");
+}
+
+#[test]
+fn a_run_records_its_settings_beside_the_original_text() {
+    // [FR-IO-025] Also those of each sweep point.
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = run(&tmp.path().join("plain"), "excel_summary = true", "");
+    let resolved = manifest.resolved_config.as_ref().unwrap();
+    assert!(!manifest.config_toml.contains("penetration"));
+    assert_eq!(resolved["rules"]["penetration"].as_float(), Some(0.75));
+    assert_eq!(resolved["output"]["excel_summary"].as_bool(), Some(true));
+    assert_eq!(resolved["seats"][0]["params"]["p_insurance"].as_float(), Some(0.5));
+
+    let dir = tmp.path().join("sweep");
+    let text = format!(
+        "[experiment]\nname = 's'\nrounds = 100\nseed = 3\n[[seats]]\nstrategy = 'book_card'\n\
+         [output]\ndir = '{}'\nexcel_summary = true\n[sweep]\n'rules.decks' = [1, 2]\n",
+        dir.display().to_string().replace('\\', "/")
+    );
+    let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+    for (point, decks) in out.points.iter().zip([1, 2]) {
+        let resolved = point.manifest.resolved_config.as_ref().unwrap();
+        assert_eq!(resolved["rules"]["decks"].as_integer(), Some(decks));
+        assert_eq!(resolved["output"]["excel_summary"].as_bool(), Some(true), "as the file says");
+    }
+}

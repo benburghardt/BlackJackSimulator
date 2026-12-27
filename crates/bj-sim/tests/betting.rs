@@ -468,7 +468,7 @@ fn agent_environment_bets_like_a_run() {
         AgentEnv::with_betting(config.rules.clone(), seats, config.betting, config.seed).unwrap();
     let mut played = 0;
     loop {
-        let mut obs = env.reset();
+        let mut obs = env.reset().unwrap();
         let index = (played + env.skipped_rounds) as usize;
         if index >= nets.len() {
             break;

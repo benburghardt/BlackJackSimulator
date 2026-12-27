@@ -142,10 +142,23 @@ impl OutputFormat {
         matches!(self, OutputFormat::Csv | OutputFormat::Both)
     }
 
+    /// As in an experiment file.
+    pub fn name(self) -> &'static str {
+        match self {
+            OutputFormat::Parquet => "parquet",
+            OutputFormat::Csv => "csv",
+            OutputFormat::Both => "both",
+            OutputFormat::None => "none",
+        }
+    }
+
     pub fn is_none(self) -> bool {
         matches!(self, OutputFormat::None)
     }
 }
+
+/// The output directory unless `dir` names another. `bj-io` fills in the braces.
+pub const DEFAULT_OUTPUT_DIR: &str = "runs/{name}/{timestamp}";
 
 /// Output configuration. [FR-IO-003]
 #[derive(Debug, Clone)]
@@ -263,8 +276,16 @@ fn parse_output_format(s: &str) -> Result<OutputFormat, SimError> {
 impl ExperimentConfig {
     /// Parse an experiment config from TOML text. [FR-RUN-001]
     pub fn from_toml(text: &str) -> Result<Self, SimError> {
-        let raw: RawConfig = toml::from_str(text)?;
+        Self::from_raw(toml::from_str(text)?)
+    }
 
+    /// An experiment that has been parsed already, such as the one in a manifest.
+    /// [FR-IO-025]
+    pub fn from_table(table: toml::Table) -> Result<Self, SimError> {
+        Self::from_raw(table.try_into()?)
+    }
+
+    fn from_raw(raw: RawConfig) -> Result<Self, SimError> {
         if raw.sweep.is_some() {
             return Err(SimError::Config(
                 "config has a [sweep] section; expand it with sweep::expand_sweep first".into(),

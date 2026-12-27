@@ -17,9 +17,10 @@ use bj_sim::{AgentEnv, AgentObs, BettingConfig, EnvStep, RunOverrides};
 /// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
 const ACTION_LETTERS: [char; 5] = ['H', 'S', 'D', 'P', 'R'];
 
-/// Run an experiment file; returns the outcome as a JSON string. [FR-RUN-012]
+/// Run an experiment file; returns the outcome as a JSON string. `show_progress` is
+/// called with the text to show, from another thread. [FR-RUN-012] [FR-RUN-020]
 #[pyfunction]
-#[pyo3(signature = (path, rounds=None, seed=None, threads=None, out=None))]
+#[pyo3(signature = (path, rounds=None, seed=None, threads=None, out=None, show_progress=None))]
 fn run_json(
     py: Python<'_>,
     path: PathBuf,
@@ -27,10 +28,18 @@ fn run_json(
     seed: Option<u64>,
     threads: Option<usize>,
     out: Option<String>,
+    show_progress: Option<Py<PyAny>>,
 ) -> PyResult<String> {
     let overrides = RunOverrides { rounds, seed, threads, out_dir: out, ..Default::default() };
+    let mut show = show_progress.map(|show| {
+        // A run does not fail because this cannot be shown.
+        move |text: &str| Python::attach(|py| drop(show.call1(py, (text,))))
+    });
     let outcome = py
-        .detach(|| bj_io::run::run_experiment_file(&path, &overrides, &mut |_, _, _| {}))
+        .detach(|| {
+            let show = show.as_mut().map(|s| s as bj_io::progress::ShowProgress);
+            bj_io::run::run_experiment_file_with(&path, &overrides, &mut |_, _, _| {}, show)
+        })
         .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", path.display())))?;
 
     let points: Vec<serde_json::Value> = outcome
@@ -56,6 +65,20 @@ fn run_json(
         "warnings": outcome.warnings,
     });
     Ok(json.to_string())
+}
+
+/// What is wrong with the files of `table` that a run wrote to `dir`, going by the
+/// `tables` of its manifest. Only the format that `RunResult` lists is looked at:
+/// Parquet if it was written, otherwise CSV. [FR-IO-026]
+#[pyfunction]
+fn table_problems(dir: PathBuf, tables_json: &str, table: &str) -> PyResult<Vec<String>> {
+    let mut tables: std::collections::BTreeMap<String, bj_sim::manifest::ManifestTable> =
+        serde_json::from_str(tables_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    tables.retain(|name, _| name == table);
+    for t in tables.values_mut().filter(|t| t.parquet.is_some()) {
+        t.csv = None;
+    }
+    Ok(bj_io::tables::table_problems(&dir, &tables)?)
 }
 
 /// `(name, role)` of each column of `"hands"` or `"decisions"`. [FR-IO-020]
@@ -88,6 +111,10 @@ fn toml_to_json(v: &toml::Value) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or(serde_json::Value::Null)
 }
 
+fn value_error(e: bj_sim::SimError) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
 /// `(obs or None, reward, done, info)` as returned by `Env.step`.
 type StepTuple<'py> = (Option<Bound<'py, PyDict>>, f64, bool, Bound<'py, PyDict>);
 
@@ -118,7 +145,6 @@ impl NativeEnv {
     ) -> PyResult<Self> {
         let rules = parse_rules(rules_json)?;
         let seats = parse_seats(seats_json)?;
-        let value_error = |e: bj_sim::SimError| PyValueError::new_err(e.to_string());
         let warnings = bj_sim::resolve::chart_warnings(&seats, &rules).map_err(value_error)?;
         let betting = BettingConfig::from_json(betting_json).map_err(value_error)?;
         let mut inner = AgentEnv::with_betting(rules, seats, betting, seed).map_err(value_error)?;
@@ -129,7 +155,7 @@ impl NativeEnv {
     }
 
     fn reset<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let obs = self.inner.reset();
+        let obs = self.inner.reset().map_err(value_error)?;
         obs_to_dict(py, &obs)
     }
 
@@ -146,7 +172,7 @@ impl NativeEnv {
     /// Like `reset`, but the observation is the features of the decisions table.
     /// [FR-RUN-017]
     fn reset_features<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let obs = self.inner.reset();
+        let obs = self.inner.reset().map_err(value_error)?;
         features_to_dict(py, &obs)
     }
 
@@ -188,7 +214,7 @@ impl NativeEnv {
         to_dict: ObsToDict,
     ) -> PyResult<StepTuple<'py>> {
         let info = PyDict::new(py);
-        match step.map_err(|e| PyValueError::new_err(e.to_string()))? {
+        match step.map_err(value_error)? {
             EnvStep::Decision(obs) => Ok((Some(to_dict(py, &obs)?), 0.0, false, info)),
             EnvStep::Done { reward, result } => {
                 let seat = &result.seats[self.inner.agent_seat()];
@@ -318,6 +344,7 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
 #[pymodule]
 fn _bjsim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run_json, m)?)?;
+    m.add_function(wrap_pyfunction!(table_problems, m)?)?;
     m.add_function(wrap_pyfunction!(column_roles, m)?)?;
     m.add_function(wrap_pyfunction!(chart_evs, m)?)?;
     m.add_class::<NativeEnv>()?;

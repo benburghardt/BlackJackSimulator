@@ -38,7 +38,10 @@ impl RunReplay {
 
     /// The rounds of the run that wrote this `manifest.json`.
     pub fn from_manifest(text: &str) -> Result<Self, SimError> {
-        Self::new(manifest_config(text)?)
+        let manifest = parse_manifest(text)?;
+        let config = manifest.config()?;
+        manifest.check_files(&config)?;
+        Self::new(config)
     }
 
     /// Chunk 0 of an experiment, dealt without end. [FR-VIZ-001]
@@ -80,7 +83,7 @@ impl RunReplay {
             }
             *self = self.at_chunk(self.table.chunk() + 1)?;
         }
-        Ok(Some(self.table.next_event()))
+        self.table.next_event().map(Some)
     }
 
     /// The result of the last round whose `RoundEnd` has been handed out.
@@ -99,13 +102,12 @@ impl RunReplay {
     }
 }
 
-fn manifest_config(text: &str) -> Result<ExperimentConfig, SimError> {
-    let manifest = Manifest::from_json(text).map_err(|e| {
+fn parse_manifest(text: &str) -> Result<Manifest, SimError> {
+    Manifest::from_json(text).map_err(|e| {
         SimError::Config(format!(
             "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
         ))
-    })?;
-    manifest.config()
+    })
 }
 
 /// Where a [`Player`]'s events come from.
@@ -301,9 +303,11 @@ impl Player {
                 Source::Run(Box::new(RunReplay::live(config)?))
             }
             Some("json") => {
-                let mut config = manifest_config(text)?;
+                let manifest = parse_manifest(text)?;
+                let mut config = manifest.config()?;
                 names = strategy_names(&config);
                 locate_charts(&mut config.seats, folders)?;
+                manifest.check_files(&config)?;
                 Source::Run(Box::new(RunReplay::new(config)?))
             }
             Some("jsonl") => {

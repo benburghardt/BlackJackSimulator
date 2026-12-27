@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::aggregator::Estimate;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
+use crate::resolved::{check_files, StrategyFile};
 use crate::runner::ExperimentResult;
 use crate::seed::CHUNK_SEEDING;
 
@@ -29,9 +30,38 @@ pub struct Manifest {
     /// Swept keys and their values at this point; empty without a sweep. [FR-RUN-011]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweep_params: Vec<ManifestSweepParam>,
-    /// Original TOML config text, stored for replay. [FR-IO-005]
+    /// The experiment as it was given, with any overrides. [FR-IO-005]
     #[serde(default)]
     pub config_toml: String,
+    /// The same with every default filled in, which is what replays. Older manifests
+    /// lack it. [FR-IO-025]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_config: Option<toml::Table>,
+    /// The files the seats played from. [FR-IO-025]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategy_files: Vec<StrategyFile>,
+    /// What was written to the hands and decisions tables, by table. Older manifests
+    /// lack it. [FR-IO-026]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<String, ManifestTable>,
+}
+
+/// One table of a run, in the formats it was written in. [FR-IO-026]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ManifestTable {
+    /// The same in each format.
+    pub rows: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parquet: Option<ManifestFiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csv: Option<ManifestFiles>,
+}
+
+/// The files of a table's directory, together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestFiles {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 fn first_seeding() -> u32 {
@@ -203,6 +233,9 @@ impl Manifest {
             chunk_seeding: CHUNK_SEEDING,
             sweep_params: Vec::new(),
             config_toml,
+            resolved_config: None,
+            strategy_files: Vec::new(),
+            tables: BTreeMap::new(),
         }
     }
 
@@ -211,11 +244,11 @@ impl Manifest {
         serde_json::from_str(text)
     }
 
-    /// The config that regenerates this run's rounds. The stored TOML already
-    /// carries any overrides; `config_id` selects the sweep point's random
-    /// stream. [FR-IO-005] [FR-RUN-010]
+    /// The config that regenerates this run's rounds: with the defaults of its time,
+    /// if the manifest has them. Overrides are in it already; `config_id` selects the
+    /// sweep point's random stream. [FR-IO-005] [FR-IO-025] [FR-RUN-010]
     pub fn config(&self) -> Result<ExperimentConfig, SimError> {
-        if self.config_toml.is_empty() {
+        if self.config_toml.is_empty() && self.resolved_config.is_none() {
             return Err(SimError::Config(
                 "the manifest stores no config, so its rounds cannot be replayed".into(),
             ));
@@ -227,9 +260,18 @@ impl Manifest {
                     .into(),
             ));
         }
-        let mut config = ExperimentConfig::from_toml(&self.config_toml)?;
+        let mut config = match &self.resolved_config {
+            Some(resolved) => ExperimentConfig::from_table(resolved.clone())?,
+            None => ExperimentConfig::from_toml(&self.config_toml)?,
+        };
         config.config_id = self.experiment.config_id;
         Ok(config)
+    }
+
+    /// Refuse to replay if a file that the run played from has changed. `located` is
+    /// this manifest's `config` with the paths where the files are now. [FR-IO-025]
+    pub fn check_files(&self, located: &ExperimentConfig) -> Result<(), SimError> {
+        check_files(&self.strategy_files, &self.config()?.seats, &located.seats)
     }
 
     /// Serialize to pretty JSON.

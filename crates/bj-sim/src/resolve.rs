@@ -10,6 +10,7 @@ use bj_strategy::{
 
 use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
+use crate::resolved;
 
 /// The built-in strategies with the options each reads. A `.toml` chart path is
 /// a strategy too, and reads none. [FR-RUN-002]
@@ -339,17 +340,17 @@ fn reject_unpredictable_seats(strategies: &[Box<dyn Strategy>]) -> Result<(), Si
 fn oracle_objective(
     params: &std::collections::HashMap<String, toml::Value>,
 ) -> Result<OracleObjective, SimError> {
-    let round_cost = get_f64_param(params, "round_cost", 0.0)?;
+    let round_cost = get_f64_param(params, "round_cost", resolved::ROUND_COST)?;
     if !round_cost.is_finite() || round_cost < 0.0 {
         return Err(SimError::Strategy(format!(
             "oracle_shoe round_cost must be 0 or more, got {round_cost}"
         )));
     }
     match get_string_param(params, "objective")?.as_deref() {
-        None | Some("round") if params.contains_key("round_cost") => Err(SimError::Strategy(
+        None | Some(resolved::OBJECTIVE) if params.contains_key("round_cost") => Err(SimError::Strategy(
             "oracle_shoe round_cost needs objective = \"shoe\"".into(),
         )),
-        None | Some("round") => Ok(OracleObjective::Round),
+        None | Some(resolved::OBJECTIVE) => Ok(OracleObjective::Round),
         Some("shoe") => Ok(OracleObjective::Shoe { round_cost }),
         Some(other) => Err(SimError::Strategy(format!(
             "oracle_shoe objective must be \"round\" or \"shoe\", got {other:?}"
@@ -441,11 +442,11 @@ fn resolve_unwrapped(
             Ok(Box::new(DealerMimic::new(hit_soft_17)))
         }
         "random" => {
-            let p_insurance = get_probability(&seat.params, "p_insurance", 0.5)?; // [FR-STRAT-019]
+            let p_insurance = get_probability(&seat.params, "p_insurance", resolved::P_INSURANCE)?; // [FR-STRAT-019]
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
-            let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
+            let error_rate = get_probability(&seat.params, "error_rate", resolved::ERROR_RATE)?;
             let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
@@ -453,7 +454,7 @@ fn resolve_unwrapped(
             let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             // [FR-STRAT-018]
             let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
-                None | Some("first_decision") => ExploreScope::FirstDecision,
+                None | Some(resolved::SCOPE) => ExploreScope::FirstDecision,
                 Some("all") => ExploreScope::All,
                 Some(other) => {
                     return Err(SimError::Strategy(format!(
@@ -465,7 +466,7 @@ fn resolve_unwrapped(
         }
         "oracle_hole" => {
             let mode_str = get_string_param(&seat.params, "mode")?
-                .unwrap_or_else(|| "approx".to_string());
+                .unwrap_or_else(|| resolved::HOLE_MODE.to_string());
             let mode = match mode_str.as_str() {
                 "approx" => OracleHoleMode::Approx,
                 "exact" => OracleHoleMode::Exact,
@@ -482,7 +483,7 @@ fn resolve_unwrapped(
             let objective = oracle_objective(&seat.params)?;
             let oracle = OracleShoeStrategy::with_objective(objective);
             // [FR-BET-011]
-            if !get_bool_param(&seat.params, "choose_bets", false)? {
+            if !get_bool_param(&seat.params, "choose_bets", resolved::CHOOSE_BETS)? {
                 return Ok(Box::new(oracle));
             }
             if objective == OracleObjective::Round {
@@ -549,7 +550,7 @@ fn sets_p_insurance<'a>(params: impl IntoIterator<Item = (&'a String, &'a toml::
 
 /// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
 /// `base_params` table. [FR-STRAT-021]
-fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
+pub(crate) fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
     let strategy = get_string_param(&seat.params, "base")?.ok_or_else(|| {
         SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
     })?;
