@@ -201,7 +201,8 @@ then evaluates all allowed actions using the existing EV functions and picks the
 highest. Two modes:
 
 - **Approx**: uses start-of-shoe composition minus visible cards. Cacheable.
-- **Exact**: uses live `remaining_by_value` from the view.
+- **Exact**: uses live `remaining_by_value` from the view, minus the hole card,
+  which that visible composition still counts as unseen (`FR-ENGINE-002`).
 
 Insurance/even-money: accepts exactly when the hole card reveals dealer BJ.
 

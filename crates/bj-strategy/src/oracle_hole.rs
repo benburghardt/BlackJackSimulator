@@ -48,9 +48,8 @@ impl OracleHoleStrategy {
                 for v in 1..=10usize {
                     comp.0[v] = view.remaining_by_value[v];
                 }
-                // remaining_by_value already excludes dealt (visible) cards,
-                // but NOT the hole card (dealt without count update).
-                // Remove the hole card from the composition.
+                // The visible composition counts the face-down hole card as
+                // unseen; this oracle has seen it, so take it out here.
                 comp.remove(hole_value as usize);
                 comp
             }
@@ -300,5 +299,30 @@ mod tests {
         let view = make_view(&[TEN, SIX], SIX, Some(TEN), allowed);
         let action = oracle.decide(&view, &mut rng);
         assert_eq!(action, Action::Stand);
+    }
+
+    /// The exact composition is what the shoe still holds: the hole card is
+    /// taken out of the visible composition once, not twice. [FR-STRAT-015]
+    #[test]
+    fn exact_composition_removes_hole_card_once() {
+        use bj_core::{Decision, Shoe, Step, Table};
+
+        // P: T+3, D: 6 up, 5 in the hole, the shoe's only 5.
+        let order = [TEN, SIX, THREE, FIVE, TWO, TEN, NINE, SEVEN].map(Card::new).to_vec();
+        let rules = Rules::default();
+        let mut table = Table::with_shoe(rules.clone(), Shoe::from_order(order));
+        let oracle = OracleHoleStrategy::new(&rules, OracleHoleMode::Exact);
+
+        let mut step = table.begin_round(&mut ());
+        for undealt in [&[TWO, TEN, NINE, SEVEN][..], &[TEN, NINE, SEVEN][..]] {
+            let Step::NeedDecision { ref view, .. } = step else { panic!("expected decision") };
+            let hole = table.dealer_hole_card().unwrap();
+            let mut expected = Composition([0; 11]);
+            for &rank in undealt {
+                expected.add(Card::new(rank).value() as usize);
+            }
+            assert_eq!(oracle.build_composition(view, hole.value()), expected);
+            step = table.apply(Decision::Play(Action::Hit), &mut ());
+        }
     }
 }
