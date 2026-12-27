@@ -43,8 +43,8 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         .collect::<Result<Vec<_>, _>>()?;
 
     // At most one oracle_shoe per table, wrapped ones included. [FR-STRAT-016]
-    let is_oracle = |s: &&Box<dyn Strategy>| s.privileges().contains(Privileges::SHOE_ORDER);
-    if strategies.iter().filter(is_oracle).count() > 1 {
+    let oracles = strategies.iter().filter(|s| s.privileges().contains(Privileges::SHOE_ORDER));
+    if oracles.count() > 1 {
         return Err(SimError::Config(
             "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
         ));
