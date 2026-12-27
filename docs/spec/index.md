@@ -1,6 +1,9 @@
 
 # Specification Index
 
+What the system must do. For how to use it, see the
+[user guide](../how-to-use.md).
+
 ## Domains
 
 | Domain     | Covers                                                                            | File                  | Next ID           |

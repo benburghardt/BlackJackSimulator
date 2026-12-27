@@ -1,0 +1,1227 @@
+# How to use bjsim
+
+bjsim plays blackjack on the computer, millions of rounds at a time, to measure
+how much a way of playing, a table rule or a betting plan wins or loses. This
+guide covers everything it can do and how to read what comes out. You need to
+know the basic game of blackjack, but no programming to run experiments. The
+Python chapters assume a little Python.
+
+**Contents**
+
+1. [Words used here](#1-words-used-here)
+2. [Install](#2-install)
+3. [Your first run](#3-your-first-run)
+4. [Which experiment answers my question?](#4-which-experiment-answers-my-question)
+5. [Write your own experiment](#5-write-your-own-experiment)
+6. [Playing strategies](#6-playing-strategies)
+7. [Your own strategy chart](#7-your-own-strategy-chart)
+8. [Bets and bankrolls](#8-bets-and-bankrolls)
+9. [Sweeps: one experiment, many settings](#9-sweeps-one-experiment-many-settings)
+10. [Check, time and replay](#10-check-time-and-replay)
+11. [What a run writes](#11-what-a-run-writes)
+12. [Read the results](#12-read-the-results)
+13. [The hands and decisions tables](#13-the-hands-and-decisions-tables)
+14. [Python: run and analyze](#14-python-run-and-analyze)
+15. [Python: play a seat yourself, or train an agent](#15-python-play-a-seat-yourself-or-train-an-agent)
+16. [The notebook and the learning script](#16-the-notebook-and-the-learning-script)
+17. [The visualizer](#17-the-visualizer)
+18. [Troubleshooting](#18-troubleshooting)
+19. [What it does not do](#19-what-it-does-not-do)
+
+## 1. Words used here
+
+**Unit.** All money is counted in units. One unit is the smallest bet at the
+table unless you change the limits.
+
+**Up-card, hole card.** The dealer's face-up and face-down cards.
+
+**Hard and soft.** A hand is *soft* when it has an ace that can count as 11
+without going over 21. A-6 is soft 17, 10-7 is hard 17.
+
+**Shoe, penetration, cut card.** The *shoe* holds the shuffled decks.
+*Penetration* is the share of it that is dealt before a reshuffle: 0.75 means
+three quarters. The *cut card* marks that point.
+
+**Running count and true count.** bjsim counts cards with the *Hi-Lo* system:
+each 2 to 6 seen is +1, each ten, jack, queen, king or ace is −1, and 7 to 9 do
+not count. The sum is the *running count*. Divided by the decks still to be
+dealt it is the *true count*. A high one means that many high cards are left, which favors
+the player.
+
+**EV (expected value).** The average result of a bet or a play if it were
+repeated forever, in units. An EV of −0.005 per unit bet is a loss of half a
+unit per 100 units bet. A run estimates it by the average of its rounds.
+
+**Confidence interval (CI).** The range that the true value probably lies in.
+Luck moves every average, and a 95% interval says by how much: over many
+experiments, 95% of such intervals hold the true value. More rounds make it
+narrower, four times as many for half the width. When an interval includes 0,
+the run has not shown whether the true value is a gain or a loss.
+
+**Initial bet.** The bet before the deal, without later doubles, splits or
+insurance. *Return per initial bet* is what is usually called the player's edge;
+the house edge is the same number with the opposite sign.
+
+**Session.** One bankroll played from its starting amount until a set number of
+rounds is over or the money is gone.
+
+**Risk of ruin.** The share of sessions that go broke.
+
+**Drawdown.** The largest fall of a bankroll from an earlier high point within a
+session.
+
+**N0.** How many rounds it takes until the expected win is as large as one
+standard deviation of luck. Smaller is better. Only a winning player has one.
+
+**SCORE.** 1,000,000 divided by N0, so larger is better. It puts betting plans
+with different bet sizes and risk on one scale.
+
+**Chunk.** Runs are cut into chunks of rounds so that all processor cores can
+work at once. Each chunk begins with a fresh shuffle. You mostly meet chunks as
+part of a round's address: chunk 3, round 120.
+
+**Seed.** The number that all shuffles and random choices follow from. The same
+experiment with the same seed gives the same results, on any number of cores.
+
+## 2. Install
+
+### Windows
+
+This is the system bjsim is developed on.
+
+1. Install [Git](https://git-scm.com/) and Rust from
+   [rustup.rs](https://rustup.rs/). Rust asks for the Visual Studio C++ Build
+   Tools if they are missing; accept that.
+2. In a new PowerShell window, get the code and build it. The first build takes
+   some minutes.
+
+   ```bash
+   git clone https://github.com/benburghardt/BlackJackSimulator.git
+   cd BlackJackSimulator
+   cargo install --path crates/bj-cli --locked
+   ```
+
+   That puts the `bjsim` command on your path. Repeat the last line after
+   updating the code.
+3. Check it:
+
+   ```bash
+   bjsim --help
+   ```
+
+If you would rather not install the command, write
+`cargo run --release --bin bjsim --` wherever this guide says `bjsim`. Do not
+leave out `--release`: without it bjsim is many times slower.
+
+Run every command in this guide from the repository's folder. Paths in
+experiment files start from the folder you are in.
+
+### Python (optional)
+
+For notebooks, analysis and training. Needs [Python](https://www.python.org/)
+3.9 or later, and Rust as above.
+
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym,notebook]"
+```
+
+The words in brackets are optional extras:
+
+| Extra | For |
+|---|---|
+| `parquet` | Reading the `hands` and `decisions` tables |
+| `gym` | `bjsim.gym`, the Gymnasium environment |
+| `notebook` | The notebook in `notebooks/`, with Jupyter and matplotlib |
+
+Run Python as `.venv/Scripts/python`. Repeat the install line after updating the
+code, since it compiles the simulator into the package.
+
+### Visualizer (optional)
+
+Needs [Node.js](https://nodejs.org/) 18 or later, Rust 1.92 or later, and the
+Tauri command:
+
+```bash
+cargo install tauri-cli --version "^2" --locked
+npm --prefix crates/bj-viz/ui install
+```
+
+[Chapter 17](#17-the-visualizer) says how to start it.
+
+### Linux and macOS
+
+Not tested. The same steps should work, with `.venv/bin/python` in place of
+`.venv/Scripts/python`. On Linux the visualizer also needs the
+[system packages that Tauri lists](https://v2.tauri.app/start/prerequisites/).
+
+## 3. Your first run
+
+An *experiment* is a text file that says which rules, players and output you
+want. Several come with bjsim, in `experiments/`. Check one, then run it with
+fewer rounds than it asks for:
+
+```bash
+bjsim validate experiments/example.toml
+bjsim run experiments/example.toml --rounds 200000 --out runs/first
+```
+
+It takes about a second and ends with a summary like this:
+
+```
+  Seat 0 (book_card): mean_net=-0.012125, 95% CI [-0.017190, -0.007060]
+    per shoe (7152 shoes): mean_net=-0.3412, 95% CI [-0.4832, -0.1993]
+    per initial bet (mean 1.000): -1.212%, 95% CI [-1.719%, -0.706%]
+  Seat 1 (dealer_mimic): mean_net=-0.059357, 95% CI [-0.063645, -0.055070]
+    per shoe (7152 shoes): mean_net=-1.6624, 95% CI [-1.7829, -1.5419]
+    per initial bet (mean 1.000): -5.936%, 95% CI [-6.365%, -5.507%]
+```
+
+Two players sat at one table. Seat 0 played from a strategy card and lost about
+1.2% of each bet. Seat 1 copied the dealer and lost about 5.9%. The brackets
+show how far luck may have moved each number. The two ranges are far apart, so
+copying the dealer really is worse. With 200,000 rounds you cannot say much more
+precisely than that; use more rounds for small differences.
+
+The same results, and more, are now in `runs/first`. Open
+`runs/first/summary.xlsx` in Excel or LibreOffice.
+
+The options of `bjsim run` replace what the file says, for this run only:
+
+| Option | Meaning |
+|---|---|
+| `--rounds N` | Rounds to play, for each point of a sweep |
+| `--seed S` | The seed |
+| `--threads T` | Processor threads; 0 uses all cores. It never changes the results |
+| `--out DIR` | The output folder. It must not hold a run already |
+| `--events N` | Also write what happened in the first N rounds to `events.jsonl`, for the visualizer |
+
+The summary goes to the error stream and the full results, as JSON, to the
+normal one. `bjsim run ... > results.json` therefore keeps the JSON and still
+shows the summary.
+
+## 4. Which experiment answers my question?
+
+| Question | Use |
+|---|---|
+| How good is this strategy card? | `experiments/card_vs_computed.toml`, or [your own chart](#7-your-own-strategy-chart) at a table with `basic_computed` |
+| What is the right play for my table's rules? | `bjsim strategy compute` ([chapter 7](#7-your-own-strategy-chart)) |
+| Which table rules cost me most? | `experiments/rule_sensitivity.toml` |
+| How much do my mistakes cost? | `experiments/mistake_curve.toml` |
+| How bad are simple habits, such as copying the dealer? | `experiments/beginner_strategies.toml` |
+| Is the best play in the chart really the best? | `experiments/empirical_basic.toml` |
+| Does it matter where I sit? | `experiments/seat_position.toml` |
+| What is it worth to know the hole card, or the whole shoe? | The files in `experiments/value_of_information/` |
+| Does a player who knows the shoe change what the others get? | `experiments/value_of_information/oracle_shoe_with_neighbours.toml` |
+| Does counting cards beat the game? | `experiments/betting/spread_illustrious_18.toml`, and `spread_basic_computed.toml` and `spread_perfect_counter.toml` beside it |
+| Is Kelly betting better than a count spread? | `experiments/betting/half_kelly.toml` |
+| Does doubling after a loss work? | `experiments/betting/martingale.toml` |
+| How much could a player who sees every card win by betting on it? | `experiments/betting/oracle_chosen_bets.toml` |
+| How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
+| Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
+
+The files say how they are set up in their first lines. Their full sizes are
+meant for firm answers: up to a billion rounds per setting. Try them smaller
+first:
+
+```bash
+bjsim run experiments/mistake_curve.toml --rounds 1000000 --out runs/mistakes
+```
+
+`oracle_shoe` and `perfect_counter` calculate far more per round than the
+others. Start those with 10,000 to 100,000 rounds. In experiments with a
+bankroll the rounds must be a multiple of the session length, 500 by default.
+
+## 5. Write your own experiment
+
+Save this as `my_table.toml` in the repository's folder:
+
+```toml
+# my_table.toml
+[experiment]
+name = "my_table"
+rounds = 500_000
+seed = 1
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = true
+surrender = "late"
+
+[[seats]]
+strategy = "basic_computed"
+
+[[seats]]
+strategy = "noisy"
+base = "basic_computed"
+error_rate = 0.05
+
+[output]
+hands = "parquet"
+decisions = "parquet"
+excel_summary = true
+```
+
+```bash
+bjsim run my_table.toml --out runs/my_table
+```
+
+The file format is [TOML](https://toml.io/). Underscores in numbers are only for
+reading. Everything you leave out has a default, except `name`, `rounds`, `seed`
+and at least one seat. A misspelled key is an error, never ignored.
+
+### `[experiment]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | Used in the output folder and the results |
+| `rounds` | required | Rounds to play. Every seat plays each of them |
+| `seed` | required | Any whole number from 0 up |
+| `chunk_rounds` | 10,000 | Rounds per chunk. Part of the setup: changing it changes the shuffles. Use 100,000 or more for long runs that write tables, to get fewer files |
+| `threads` | 0 | Processor threads; 0 uses all cores |
+
+### `[rules]`
+
+[SPEC.md](../SPEC.md) §4 defines each rule. In short:
+
+| Key | Default | Other values | Meaning |
+|---|---|---|---|
+| `decks` | 6 | 1 to 8 | Decks in the shoe |
+| `dealer_hits_soft_17` | false | true | Whether the dealer draws on soft 17. `false` is often called S17, `true` H17 |
+| `blackjack_payout` | 1.5 | 1.2, 1.0 | What a blackjack pays per unit: 3:2, 6:5 or even |
+| `penetration` | 0.75 | 0.5 to 0.95 | Share of the shoe dealt before a reshuffle |
+| `burn_cards` | 1 | a whole number | Cards put aside unseen after a shuffle |
+| `seats` | the number of `[[seats]]` | 1 to 7 | Best left out. If given, it must match |
+| `hole_card` | `"us_peek"` | `"enhc"` | US: the dealer takes a hole card and checks for blackjack before you play. ENHC (European): the dealer's second card comes after you have played |
+| `enhc_lose` | `"all"` | `"original_bet_only"` | With `enhc`: whether a dealer blackjack also takes the bets added by doubling and splitting |
+| `insurance_offered` | true | false | Insurance when the dealer shows an ace |
+| `even_money_offered` | false | true | Offer a player with a blackjack a sure win of one bet against an ace, instead of insurance |
+| `surrender` | `"none"` | `"late"`, `"early_all"`, `"early_except_ace"` | Giving up half the bet on the first two cards. Late: after the dealer has checked for blackjack. Early: before, against any up-card or any but an ace |
+| `double_on` | `"any_two"` | `"nine_to_eleven"`, `"ten_eleven"` | Which hands may double. The last two count hard totals only |
+| `double_after_split` | true | false | Often called DAS |
+| `max_split_hands` | 4 | 1 to 4 | Most hands one seat can split into. 1 forbids splitting |
+| `resplit_aces` | false | true | Split again when a split ace gets another ace |
+| `hit_split_aces` | false | true | When false, a split ace gets one card and stands |
+| `dealer_plays_if_all_resolved` | false | true | Whether the dealer still draws when no player is waiting for the result. It only changes how fast cards are used |
+
+### `[[seats]]`
+
+One block for each player, up to seven. Seats are numbered from 0 in the output,
+in the order of the file. The visualizer numbers them from 1.
+
+| Key | Meaning |
+|---|---|
+| `strategy` | How the seat plays: a name from [chapter 6](#6-playing-strategies), or the path of a chart file |
+| `bettor` | How it bets ([chapter 8](#8-bets-and-bankrolls)). The table minimum if left out |
+| `insurance` | `"never"`, `"always"`, or `{ p = 0.3 }` for 30% of the time. If left out, the strategy decides. It does not cover even money |
+
+A strategy's own options go beside these, as `error_rate` does above. You can
+also collect all of them in one table; the two forms mean the same:
+
+```toml
+# my_seat_params.toml
+[experiment]
+name = "seat_params"
+rounds = 100_000
+seed = 1
+
+[[seats]]
+strategy = "noisy"
+params = { base = "basic_computed", error_rate = 0.05, insurance = "never" }
+```
+
+Players at one table affect each other a little, because they take cards from
+the same shoe. To measure one strategy cleanly, give it a table of its own.
+
+### `[betting]` and `[bankroll]`
+
+See [chapter 8](#8-bets-and-bankrolls).
+
+### `[output]`
+
+Without this section a run only prints its results.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dir` | `runs/{name}/{timestamp}` | The output folder. `{name}` and `{timestamp}` are filled in |
+| `excel_summary` | false | Write `summary.xlsx` |
+| `hands` | `"none"` | One row per hand: `"parquet"`, `"csv"`, `"both"` or `"none"` |
+| `decisions` | `"none"` | One row per decision, same choices |
+| `sample_every` | 1 | Write only every Nth round to the tables. The summary always uses all rounds |
+| `events_jsonl_rounds` | 0 | Like `--events` |
+| `counter_ev` | false | Add what a perfect card counter expects from each action to `decisions`. Slow |
+
+*Parquet* is a compact table format that Python reads quickly. *CSV* opens
+anywhere but is about ten times as large; [SPEC.md](../SPEC.md) §9.3 has sizes.
+A spreadsheet holds about a million rows, so use Parquet and Python for anything
+big.
+
+### `[sweep]`
+
+See [chapter 9](#9-sweeps-one-experiment-many-settings).
+
+## 6. Playing strategies
+
+| `strategy` | Plays |
+|---|---|
+| `book_card` | A printed strategy card, copied into [strategies/book_card.toml](../strategies/book_card.toml). Its rules are not quite those of any table |
+| `basic_computed` | Basic strategy: the best play by total and up-card, calculated for the table's rules. The usual yardstick |
+| a path such as `"strategies/my_chart.toml"` | [Your own chart](#7-your-own-strategy-chart) |
+| `dealer_mimic` | Like the dealer: hits below 17, never doubles, splits or surrenders |
+| `random` | Any legal play, at random |
+| `noisy` | Another strategy, with mistakes |
+| `explore` | Tries random plays, to measure what each one is worth |
+| `illustrious_18` | Basic strategy, changed in 18 known situations by the true count, insurance among them. What a good human card counter does |
+| `perfect_counter` | The best play for the exact cards it has not seen. The most that counting can do. Slow |
+| `oracle_hole` | Sees the dealer's hole card. No honest player can play this |
+| `oracle_shoe` | Knows the order of all cards to come. The limit of what is possible. Slow |
+
+Without a seat's `insurance` setting, only `random`, `illustrious_18`,
+`perfect_counter` and the oracles ever take insurance.
+
+### Their options
+
+| Strategy | Option | Default | Meaning |
+|---|---|---|---|
+| `dealer_mimic` | `hit_soft_17` | the table's rule | Whether it draws on soft 17 |
+| `random` | `p_insurance` | 0.5 | How often it takes insurance or even money. Not together with `insurance` |
+| `noisy` | `base` | required | The strategy to follow |
+| | `error_rate` | 0 | How often, from 0 to 1, it plays some other legal action instead |
+| | `base_params` | none | The base strategy's own options, as a table |
+| `explore` | `base` | required | The strategy that takes over after the random play |
+| | `scope` | `"first_decision"` | `"first_decision"`: only the first play on the original two cards is random. `"all"`: every play is |
+| | `base_params` | none | As for `noisy` |
+| `oracle_hole` | `mode` | `"approx"` | `"approx"` assumes a fresh shoe, `"exact"` uses the cards that are left |
+| `oracle_shoe` | `objective` | `"round"` | `"round"`: win the most this round. `"shoe"`: win the most until the reshuffle, even if a round costs something |
+| | `round_cost` | 0 | With `"shoe"`: count each round played as costing this much, to favor the average per round |
+| | `choose_bets` | false | With `"shoe"`: pick the bets too, within the table limits. Not together with `bettor` |
+
+A noisy player that follows a dealer mimic, and an explorer that never stops:
+
+```toml
+# my_wrappers.toml
+[experiment]
+name = "wrappers"
+rounds = 100_000
+seed = 1
+
+[[seats]]
+strategy = "noisy"
+base = "dealer_mimic"
+base_params = { hit_soft_17 = true }
+error_rate = 0.02
+
+[[seats]]
+strategy = "explore"
+base = "random"
+scope = "all"
+
+[output]
+excel_summary = true
+```
+
+Limits of `oracle_shoe`: only one may sit at a table. With `objective = "shoe"`
+the other seats must play predictably, so no `random`, `noisy` or `explore`.
+With a bankroll as well, it must be alone, with flat bets or `choose_bets`, and
+without `round_cost`.
+
+An oracle also changes the cards the others get. Its neighbors' results are not
+those of a normal table.
+
+## 7. Your own strategy chart
+
+Look at a chart, calculate one, and compare two:
+
+```bash
+bjsim strategy show book_card
+bjsim strategy compute --rules experiments/example.toml -o computed.toml
+bjsim strategy show computed.toml
+bjsim strategy diff book_card basic_computed --rules experiments/example.toml
+```
+
+- `show` takes `book_card` or a chart file. Rows are your hand, columns the
+  dealer's up-card, 2 to T (ten) and A.
+- `compute` writes the best chart for the rules in an experiment file. The file
+  must not have a `[sweep]`.
+- `diff` lists the cells that differ, as `hard 16  vs T: H → Rh`. Either side is
+  `book_card`, `basic_computed` or a chart file. `--rules` is needed for
+  `basic_computed`.
+
+With one or two decks a few computed cells are slightly off the best play; see
+[ADR-0010](decisions/0010-limits-of-the-ev-approximation.md).
+
+To write your own, copy `strategies/book_card.toml` or a computed chart and
+change cells, or start small:
+
+```toml
+# my_chart.toml
+[meta]
+id = "never_bust"
+name = "Never risk a bust"
+applies_to = { decks = 6 }
+
+[hard]
+#      2    3    4    5    6    7    8    9    T    A
+"12" = ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]
+"13" = ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]
+"14" = ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]
+"15" = ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]
+"16" = ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"]
+
+[pairs]
+"A" = ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"]
+"8" = ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"]
+```
+
+```toml
+# my_chart_test.toml
+[experiment]
+name = "my_chart_test"
+rounds = 500_000
+seed = 1
+
+[[seats]]
+strategy = "my_chart.toml"
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+excel_summary = true
+```
+
+```bash
+bjsim validate my_chart_test.toml
+bjsim run my_chart_test.toml --out runs/my_chart
+```
+
+- `[hard]` has rows `"4"` to `"21"`, `[soft]` rows `"12"` to `"21"` by total
+  (A-6 is `"17"`; `"12"` is a pair of aces that cannot be split), `[pairs]` rows
+  `"A"` and `"2"` to `"10"`. Every row has ten cells.
+- Rows you leave out stand on hard 17 and up and soft 19 and up, and hit
+  otherwise. A missing pair is played by its total. bjsim tells you which rows
+  it filled in.
+- `applies_to` names the rules the chart is meant for, and is optional. Other
+  rules at the table give a warning; the run goes on.
+
+| Cell | Play |
+|---|---|
+| `H`, `S` | Hit, stand |
+| `Dh` (or `D`), `Ds` | Double; if that is not allowed, hit or stand |
+| `P` | Split |
+| `Ph` | Split if the table allows doubling after a split, otherwise hit |
+| `Rh`, `Rs`, `Rp` | Surrender; if that is not allowed, hit, stand or split |
+
+## 8. Bets and bankrolls
+
+Without any of this, each seat bets one unit per round from unlimited money.
+
+```toml
+# my_bankroll.toml
+[experiment]
+name = "my_bankroll"
+rounds = 1_000_000
+seed = 1
+
+[betting]
+min_bet = 1
+max_bet = 12
+dollars_per_unit = 10
+
+[bankroll]
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "illustrious_18"
+bettor = "spread"
+
+[output]
+hands = "parquet"
+excel_summary = true
+```
+
+```bash
+bjsim run my_bankroll.toml --out runs/my_bankroll
+```
+
+| Section | Key | Default | Meaning |
+|---|---|---|---|
+| `[betting]` | `min_bet`, `max_bet` | 1, 12 | The table limits, in units |
+| | `dollars_per_unit` | none | Show amounts in dollars too. It changes no result |
+| `[bankroll]` | `units` | 200 | Each seat's money at the start of a session |
+| | `session_rounds` | 500 | The most rounds a session lasts |
+
+An empty `[bankroll]` section turns sessions on with the defaults. Each session
+starts with a fresh shuffle and the full amount, so one run gives thousands of
+sessions to average over. `rounds` and `chunk_rounds` must be multiples of
+`session_rounds`. A seat that cannot pay the minimum bet is *ruined* and sits
+out until the session ends. A seat that cannot pay for a double, split or
+insurance does not get to choose it. Ruin can be studied most cleanly with one
+seat per table.
+
+### Bettors
+
+| `bettor` | Bets |
+|---|---|
+| `"flat"` | The same every round |
+| `"spread"` | More when the true count is high. By default 1 unit, then 2, 4, 8 and 12 units from a true count of 2, 3, 4 and 5 |
+| `"kelly"` | A share of the bankroll that grows with the estimated edge. Needs `[bankroll]` |
+| `"martingale"` | Doubles after each loss, up to the table maximum, and starts over after a win |
+
+A name alone uses the defaults. To change settings, use a table with `type`:
+
+```toml
+# my_bettors.toml
+[experiment]
+name = "my_bettors"
+rounds = 100_000
+seed = 1
+
+[bankroll]
+units = 1000
+
+[[seats]]
+strategy = "basic_computed"
+bettor = { type = "flat", units = 5 }
+
+[[seats]]
+strategy = "illustrious_18"
+bettor = { type = "spread", units = 1, steps = [[1, 2], [2, 6], [3, 12]] }
+
+[[seats]]
+strategy = "illustrious_18"
+bettor = { type = "kelly", fraction = 0.5, base_edge = -0.005, edge_per_count = 0.005 }
+
+[[seats]]
+strategy = "basic_computed"
+bettor = { type = "martingale", units = 1 }
+```
+
+- `units` is the bet to start from: the table minimum if left out.
+- `steps` are pairs of true count and bet. A step applies from exactly that
+  count on, and bets may not fall as the count rises.
+- `kelly` takes the edge to be `base_edge` plus `edge_per_count` for each true
+  count, and bets `fraction` of the full Kelly bet. With 200 units half Kelly
+  hardly ever leaves the minimum bet; use about 1,000.
+
+The formulas and definitions are in [bet.md](spec/bet.md).
+
+## 9. Sweeps: one experiment, many settings
+
+A `[sweep]` section runs the experiment once for every combination of the values
+you list:
+
+```toml
+# my_sweep.toml
+[experiment]
+name = "my_sweep"
+rounds = 500_000
+seed = 1
+
+[[seats]]
+strategy = "noisy"
+base = "basic_computed"
+error_rate = 0.0
+
+[output]
+excel_summary = true
+
+[sweep]
+"rules.blackjack_payout" = [1.5, 1.2]
+"seats[0].params.error_rate" = [0.0, 0.05, 0.10]
+```
+
+```bash
+bjsim run my_sweep.toml --out runs/my_sweep
+```
+
+That is 2 × 3 = 6 *points*. Quote the keys. They can be:
+
+| Key | Sweeps |
+|---|---|
+| `rules.<rule>` | Any rule except `seats` |
+| `betting.<key>`, `bankroll.<key>` | Any key of those sections |
+| `seats[0].params.<option>` | Any option of that seat, `bettor` and `insurance` included. Always written with `params`, even if the seat has none |
+
+`strategy` itself cannot be swept: put strategies in different seats or files.
+
+The output folder gets a folder for each point, `point-000` and so on, a
+`sweep.json` that lists them, and one `summary.xlsx` whose `Sweep` sheet has a
+row for each point and seat. The other sheets belong to single runs: for that
+detail, run the setting you want as an experiment of its own.
+
+Each point plays its own cards. [Chapter 14](#compare-two-strategies) shows how
+sure you can be of the difference between two separate results. With many
+points, expect some differences by luck: of 100 comparisons with no real
+difference, about 5 look significant.
+
+## 10. Check, time and replay
+
+**Check** an experiment without playing. This finds every error a run would stop
+at, and warns about charts that do not fit the rules:
+
+```bash
+bjsim validate experiments/rule_sensitivity.toml
+```
+
+**Time** a strategy, on one thread for about two seconds:
+
+```bash
+bjsim bench --strategy illustrious_18
+```
+
+It takes a strategy name or a chart file, `book_card` if you name none. `noisy`
+and `explore` cannot be timed, as they need a base strategy. Divide the rounds
+you want by the rounds per second and by your number of cores for a first guess
+at a run's length.
+
+**Replay** one round of a finished run, card by card:
+
+```bash
+bjsim replay --run runs/first --chunk 0 --round 5 --events
+```
+
+The result is printed as JSON; `--events` adds everything that happened. Chunk
+and round are the columns `chunk_id` and `round_in_chunk` of the tables, both
+from 0. For a sweep, name the point's folder, such as `runs/my_sweep/point-003`.
+The round is played again from the run's `manifest.json`, so tables are not
+needed, but a chart file that the run used must still be there, unchanged.
+
+In the event list, `Card(n)` is a code: 0 is an ace, 1 a two and so on, up to 9
+for a ten, 10 jack, 11 queen and 12 king. The JSON has ordinary values, with 10
+for all of those and 1 for an ace.
+
+**Keep the first rounds** in a file for the visualizer or your own program:
+
+```bash
+bjsim run experiments/example.toml --rounds 100000 --events 1000 --out runs/with_events
+```
+
+`events.jsonl` has one line for each event. Its first line describes the table.
+
+## 11. What a run writes
+
+| File | What it is |
+|---|---|
+| `summary.xlsx` | The results as a workbook. Start here |
+| `manifest.json` | The whole experiment as it was run, version, seed, times, and the main results of each seat. Keep it: a round can be replayed from it |
+| `hands/`, `hands_csv/` | The hands table, one file per chunk |
+| `decisions/`, `decisions_csv/` | The decisions table, one file per chunk |
+| `events.jsonl` | The first rounds, event by event |
+| `point-NNN/`, `sweep.json` | For a sweep: each point's folder, and the list of points |
+
+Folders are never overwritten. To use one again, empty it first.
+
+## 12. Read the results
+
+### The number to look at
+
+*Return per initial bet* is the one to compare: −0.5% means losing half a unit
+per 100 units of starting bets. For flat bets of one unit it equals the mean net
+per round. When bets differ, the mean net also depends on how much was bet.
+
+Then look at its confidence interval before believing it. A result is about as
+sure as the interval is narrow. With flat bets the 95% interval is roughly
+±0.23% after 1 million rounds and ±0.07% after 10 million ([SPEC.md](../SPEC.md)
+§1.3), and typical differences between sensible strategies are smaller than 1%.
+
+### The workbook, sheet by sheet
+
+**Overview** has a row per seat.
+
+| Columns | Meaning |
+|---|---|
+| Rounds, Hands, Wagered | A split makes more than one hand per round. Wagered includes doubles and splits |
+| Mean Net, 95% CI Lower/Upper | Average units won per round, and its interval |
+| Return/Initial Bet, Return/Unit Wagered | Per unit of starting bets, and per unit of all money bet |
+| Std Dev | How much one round typically varies |
+| Win Rate to Dealer BJ Loss Rate | How hands ended, as shares of all hands. They add up to 100%, so Loss Rate leaves out busts and losses to a dealer blackjack, which have columns of their own |
+| Double Freq, Split Freq | Shares of hands |
+| Insurance Taken, Insurance Won | How many times |
+| Book Agreement, basic_computed Agreement | How often the first play of a hand was what that chart says |
+| Shoes, Mean Net/Shoe and its interval | The result per whole shoe. Always 0 with a bankroll, where it is not measured. For `oracle_shoe` with `objective = "shoe"`, this is the interval to quote |
+
+**Betting** has a row per seat: return per initial bet, N0, SCORE, and with a
+bankroll the number and mean length of sessions, risk of ruin and mean drawdown,
+each with its interval. Empty cells mean that a value does not apply. N0 and
+SCORE stay empty for a seat that lost. With `dollars_per_unit` there are dollar
+columns.
+
+**Compare** has a row for each pair of seats: the difference in return per
+initial bet, A minus B, its interval, and whether it is significant, meaning
+that the interval leaves out 0. Seats at one table face the same dealer, and the
+interval takes that into account. Do not work it out from the two seats' own
+intervals. With one seat the sheet is empty.
+
+**EV_seat0_book_card** and so on, one per seat: the average result per initial
+bet for each starting hand (rows) and up-card (columns), red for losses and
+green for wins. `H16` is hard 16, `S18` soft 18, `P8` a pair of eights, `BJ` a
+blackjack. It shows how good a *situation* is, not which play is best. Rare
+cells rest on few rounds.
+
+**ActionEV_s0_…** appears for `explore` seats only: for each starting hand and
+up-card, the average result of each first play (`Hit EV` …) and how many rounds
+are behind it (`Hit N` …). The highest EV is the best play, if there are enough
+rounds. A cell's error is about 1.2 ÷ √N units, or twice that for doubles.
+
+**Count_buckets** has the average result, its interval (±), the number of rounds
+and the mean bet by the true count at the start of the round, rounded to the
+nearest whole number. The first and last rows, −10 and +10, include everything
+beyond.
+
+**Sweep** has a row for each sweep point and seat: the swept values, then the
+results. A single run has just its own.
+
+**Config** holds the manifest and the experiment file as text.
+
+### With a bankroll
+
+- Risk of ruin is for one session of the length you set. Playing the same money
+  for longer is riskier.
+- Ruin needs many sessions to measure. If none of 2,000 was ruined, the true
+  risk may still be up to about 0.2%, as the interval says.
+- A plan that wins more per round can still go broke more often. SCORE weighs
+  the two.
+
+## 13. The hands and decisions tables
+
+`hands` has one row per player hand; a split hand gives several. `decisions` has
+one row per question a player was asked. [SPEC.md](../SPEC.md) §9.1 and §9.2
+describe every column. The ones you will use most:
+
+| Column | Table | Meaning |
+|---|---|---|
+| `chunk_id`, `round_in_chunk`, `seat` | both | Which round and player. Together they name one player's round |
+| `config_id` | both | The sweep point |
+| `session_in_chunk`, `round_in_session` | both, `hands` | The session, and the round within it. Empty without a bankroll |
+| `net`, `insurance_net` | `hands` | Units won by the hand, and by insurance. Insurance is on the first hand only |
+| `initial_bet`, `bankroll_start` | both | Known before the deal |
+| `tc_start` | `hands` | True count before the deal |
+| `start_class`, `actions`, `outcome` | `hands` | The starting hand, the plays as letters (`"HHS"`), how it ended |
+| `p_total`, `p_soft`, `p_pair`, `dealer_up` | `decisions` | The situation |
+| `tc`, `remaining_by_rank` | `decisions` | The true count now, and the unseen cards by value, ace first |
+| `allowed_mask` | `decisions` | The legal actions |
+| `action`, `action_prob` | `decisions` | What was done, and how likely the strategy was to do it |
+| `basic_action`, `book_action` | `decisions` | What the two charts would do |
+| `out_reward`, `out_return` | `decisions` | What the decision paid at once, and with everything after it, per initial bet |
+
+**A round's result is the sum of its rows:** add `net` and `insurance_net` over
+all rows with the same chunk, round and seat. Counting rows as rounds is wrong
+wherever there are splits.
+
+**Cards** are values: 1 for an ace, 10 for any ten or face card.
+
+**Action codes**
+
+| Code | Action | Code | Action |
+|---|---|---|---|
+| 0 | hit | 5 / 6 | insurance declined / taken |
+| 1 | stand | 7 / 8 | even money declined / taken |
+| 2 | double | 9 | no play was made (only in `hands`) |
+| 3 | split | 10 | early surrender declined |
+| 4 | surrender | | |
+
+An action with code *k* is legal when bit *k* of `allowed_mask` is set:
+`mask >> k & 1`.
+
+**Outcome codes:** 0 win, 1 loss, 2 push, 3 blackjack win, 4 surrender, 5 bust,
+6 loss to a dealer blackjack.
+
+### Which columns a model may see
+
+Each column has a role:
+
+| Role | Use |
+|---|---|
+| key | To find and group rows, not as an input |
+| feature | The player knew it at that moment. **The only columns a model that is to play may use as inputs** |
+| action | What the seat did |
+| reference | What another player would do, or expects. Something to learn from, not an input |
+| outcome | Known only afterwards, or never. Never an input. In `decisions` they start with `out_` |
+
+A model that reads an outcome column looks brilliant in tests and cannot play.
+Ask for the columns by role: `bjsim.columns("decisions", role="feature")`.
+Parquet files carry the roles too.
+
+Three rules for clean training data:
+
+1. **Leave out rows where `table_sees_hidden` is true.** An oracle sat at that
+   table, and even its neighbors' cards then depend on cards nobody should know.
+2. **Use `fold` to split the data:** fold 0 to test, folds 1 to 9 to train.
+   Rounds of one shoe or session are always in one fold. Splitting at random
+   puts the same cards on both sides.
+3. **Combine runs only if their seeds differ.** Two runs with one seed deal the
+   same cards. Combining them adds no information, and `fold` does not keep them
+   apart.
+
+[ADR-0013](decisions/0013-learning-from-the-decisions-table.md) explains how
+decisions of a round are linked.
+
+## 14. Python: run and analyze
+
+Start Python from the repository's folder with `.venv/Scripts/python`, or save
+an example to a file and run that.
+
+```python
+import bjsim
+
+res = bjsim.run("experiments/mistake_curve.toml", rounds=200_000, out="runs/py_mistakes")
+print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet", "ci_95_lower", "ci_95_upper"]])
+```
+
+`bjsim.run(path, rounds=, seed=, threads=, out=)` takes the same replacements as
+the command. For events, set `events_jsonl_rounds` in the file. It returns a
+result with:
+
+| Attribute | Meaning |
+|---|---|
+| `summary` | A pandas table with one row per sweep point and seat. Swept values are columns |
+| `manifest` | The manifest as a dict, of the first point for a sweep |
+| `points` | A dict for each point: `config_id`, `params`, `output_dir`, `manifest` |
+| `name`, `run_id`, `is_sweep`, `keys` | The experiment's name, the run's id, whether it was a sweep, and its swept keys |
+| `output_dir`, `summary_path` | The folder and the workbook, or `None` |
+| `hands_files`, `decisions_files` | Every file of a table, for all points |
+| `hands_path`, `decisions_path` | The table's folder; for a sweep, the folder of the whole run. `None` if it was not written |
+
+There are three more helpers: `bjsim.columns(table, role=None)` lists column
+names, `bjsim.chart_evs(rules)` gives the calculated EV of each play in each
+chart cell, and `bjsim.ACTIONS` has the letters of codes 0 to 4.
+
+```python
+import bjsim
+
+evs = bjsim.chart_evs({"surrender": "late"})
+print(evs[(evs.p_total == 16) & ~evs.p_soft & ~evs.p_pair & (evs.dealer_up == 10)])
+```
+
+This shows how close hitting, standing and surrendering 16 against a ten are.
+
+### Compare two strategies
+
+Seat both at one table, as `my_table.toml` in
+[chapter 5](#5-write-your-own-experiment) does, and compare them round by round.
+Both face the same dealer cards, which removes some of the luck:
+
+```python
+import pandas as pd
+import bjsim
+
+run = bjsim.run("my_table.toml", out="runs/compare")
+hands = pd.read_parquet(run.hands_path)
+hands["total"] = hands["net"] + hands["insurance_net"].fillna(0)
+rounds = hands.pivot_table(index=["chunk_id", "round_in_chunk"], columns="seat", values="total", aggfunc="sum")
+
+diff = rounds[0] - rounds[1]
+error = 1.96 * diff.std() / len(diff) ** 0.5
+print(f"seat 0 wins {diff.mean():+.4f} units per round more than seat 1, 95% CI ±{error:.4f}")
+```
+
+The `Compare` sheet has the same answer. For seats with different bets, use the
+sheet: it compares returns per initial bet.
+
+Two strategies in separate runs need different seeds. The difference of their
+returns then has the interval ±√(a² + b²), where a and b are half the widths of
+the two intervals.
+
+### Results by true count
+
+```python
+import numpy as np
+import pandas as pd
+import bjsim
+
+run = bjsim.run("my_bankroll.toml", out="runs/by_count")
+hands = pd.read_parquet(run.hands_path)
+hands["total"] = hands["net"] + hands["insurance_net"].fillna(0)
+rounds = hands.groupby(["seat", "chunk_id", "round_in_chunk"]).agg(
+    net=("total", "sum"), bet=("initial_bet", "first"), tc=("tc_start", "first"))
+
+rounds["count"] = np.floor(rounds["tc"]).clip(-5, 5).astype(int)
+rounds["per_bet"] = rounds["net"] / rounds["bet"]
+table = rounds.groupby("count").agg(
+    rounds=("net", "size"), mean_bet=("bet", "mean"), edge=("per_bet", "mean"), sd=("per_bet", "std"))
+table["ci"] = 1.96 * table["sd"] / table["rounds"] ** 0.5
+print(table.round(4))
+```
+
+The edge should rise with the count, and the mean bet with it. High counts are
+rare, so their intervals are wide. This rounds the count down, as the bettors'
+steps do; the workbook rounds to the nearest number.
+
+### Bankroll and ruin
+
+```python
+import pandas as pd
+import bjsim
+
+run = bjsim.run("my_bankroll.toml", out="runs/ruin")
+print(run.summary[["risk_of_ruin", "risk_of_ruin_ci_95_lower", "risk_of_ruin_ci_95_upper", "mean_drawdown", "score"]])
+
+hands = pd.read_parquet(run.hands_path)
+hands["total"] = hands["net"] + hands["insurance_net"].fillna(0)
+rounds = hands.groupby(["chunk_id", "session_in_chunk", "round_in_session"]).agg(
+    net=("total", "sum"), start=("bankroll_start", "first"))
+rounds["end"] = rounds["start"] + rounds["net"]
+sessions = rounds.groupby(["chunk_id", "session_in_chunk"])["end"].last()
+
+print(f"{len(sessions)} sessions, {(sessions < 0.95).mean():.2%} ruined")
+print(sessions.quantile([0.1, 0.5, 0.9]))
+```
+
+The last line shows the money at the end of a poor, a middling and a good
+session that began with 200 units. A session is ruined when less than the
+minimum bet is left. The test is for 0.95 instead of 1 because small rounding
+errors are possible.
+
+### A training set
+
+An `explore` seat that plays everything at random shows a model all actions, not
+only the good ones:
+
+```toml
+# my_training.toml
+[experiment]
+name = "my_training"
+rounds = 200_000
+seed = 101
+
+[rules]
+surrender = "late"
+
+[[seats]]
+strategy = "explore"
+base = "random"
+scope = "all"
+
+[output]
+decisions = "parquet"
+```
+
+```python
+import pandas as pd
+import bjsim
+
+# A seed of its own for each run that is combined.
+runs = [bjsim.run("my_training.toml", seed=s, out=f"runs/training_{s}") for s in (101, 102)]
+data = pd.concat(pd.read_parquet(r.decisions_path) for r in runs)
+data = data[~data["table_sees_hidden"] & (data["decision_kind"] == "play")]
+
+train, test = data[data["fold"] != 0], data[data["fold"] == 0]
+features = bjsim.columns("decisions", role="feature")
+print(len(train), len(test), features)
+
+# The simplest possible model: for each situation, the play basic strategy makes most often.
+situation = ["p_total", "p_soft", "p_pair", "dealer_up", "allowed_mask"]
+model = train.groupby(situation)["basic_action"].agg(lambda a: a.mode()[0]).rename("guess")
+checked = test.join(model, on=situation)
+print(f"{(checked['guess'] == checked['basic_action']).mean():.2%} of unseen decisions match basic strategy")
+```
+
+That model *imitates*: its target is the reference column `basic_action`. To
+*discover* good play from results instead, use `out_reward` and `out_return`.
+Averaging `out_return` by action gives wrong answers here, because it also
+contains the random plays that came after.
+[Chapter 16](#16-the-notebook-and-the-learning-script) shows the right way.
+
+`bjsim.gym.observations(data)` turns rows into the arrays the environment of the
+next chapter shows, so that a model trained on recorded data can play there.
+
+## 15. Python: play a seat yourself, or train an agent
+
+### `bjsim.Env`
+
+One seat, with the strategy `"agent"`, is played by your code. The others play
+their strategies.
+
+```python
+import bjsim
+
+env = bjsim.Env(rules={"decks": 6}, seats=[{"strategy": "agent"}, {"strategy": "book_card"}], seed=1)
+total = 0.0
+for _ in range(1000):
+    obs = env.reset()
+    done = False
+    while not done:
+        action = "H" if obs["total"] < 17 else "S"
+        obs, reward, done, info = env.step(action)
+    total += reward
+print((total + env.skipped_net) / (1000 + env.skipped_rounds))
+```
+
+- `reset()` deals until you have a decision and returns what you can see:
+  `decision_kind`, `cards`, `total`, `is_soft`, `is_pair`, `hand_idx`,
+  `is_split_hand`, `split_depth`, `dealer_up`, `allowed` (letters) and
+  `allowed_mask`, `running_count`, `true_count`, `cards_remaining` and
+  `remaining_by_rank`.
+- `step(action)` takes `H`, `S`, `D`, `P`, `R` or a code from 0 to 4. The reward
+  is the round's net in units, and 0 until the round is over; `obs` is then
+  `None` and `info` has the cards and results. An action that is not allowed
+  raises an error.
+- Some rounds end before you are asked, such as on a dealer blackjack.
+  `skipped_rounds` and `skipped_net` add them up. Leave them out and your
+  average is wrong.
+- The agent never takes insurance or even money here. With an early surrender
+  rule, that offer comes first: `R` accepts and anything else declines.
+- `agent_seat` is the agent's seat number. `betting=` and `bankroll=` take the
+  keys of those sections as dicts. The seat's `bettor` makes the bets. Oracles
+  cannot join.
+
+### Gymnasium
+
+[Gymnasium](https://gymnasium.farama.org/) is the common interface for
+reinforcement learning. `bjsim.gym` offers the same seat through it, and here
+the agent also answers insurance and even money.
+
+```python
+import gymnasium
+import bjsim.gym
+
+env = gymnasium.make("bjsim/Blackjack-v0", rules={"decks": 6, "surrender": "late"})
+obs, info = env.reset(seed=1)
+total, rounds = 0.0, 0
+for _ in range(1000):
+    done = False
+    while not done:
+        action = env.action_space.sample(info["action_mask"])
+        obs, reward, done, truncated, info = env.step(action)
+        total += reward
+    rounds += 1
+    obs, info = env.reset()
+    total += info["skipped_return"]
+    rounds += info["skipped_rounds"]
+print(total / rounds)
+```
+
+- The observation has the feature columns of the `decisions` table, and the
+  actions are its codes 0 to 10. A missing value is −1.
+- `info["action_mask"]` marks the legal actions; others raise `ValueError`.
+- The reward is the round's net per initial bet, at the end of the round. A
+  round is an episode.
+- `seats`, `betting` and `bankroll` work as for `bjsim.Env`.
+- Bets are made by the seat's `bettor`; the agent cannot choose them.
+
+## 16. The notebook and the learning script
+
+`notebooks/explore_a_run.ipynb` simulates three players, looks at their results
+by strategy, count and bankroll with charts, and then finds basic strategy from
+random play. It takes a minute or two.
+
+```bash
+.venv/Scripts/jupyter lab notebooks/explore_a_run.ipynb
+```
+
+`notebooks/discover_basic_strategy.py` does the last part on its own:
+
+```bash
+.venv/Scripts/python notebooks/discover_basic_strategy.py --rounds 2e6 --exam-rounds 2e5
+```
+
+It plays random rounds, works backwards from the last decision of each round to
+the first, and compares the chart it finds with `basic_computed`. The last line
+says whether it passed the test that was set for it: at least 95% of decisions
+match and every miss costs at most 0.01 units. Runs as small as this one do not
+pass.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--rounds`, `--seed` | 20 million, 1 | The random rounds to learn from |
+| `--exam-rounds`, `--exam-seed` | 1 million, 1,000,001 | The rounds of `basic_computed` to be tested on |
+| `--full` | off | The size of the project's proof: 2 billion rounds. Takes long |
+| `--save FILE.npz` | none | Keep the learned values |
+
+[FR-IO-020](spec/io.md) records the results of the full-size runs.
+
+## 17. The visualizer
+
+A window that shows a table being played, one event at a time. Start it from the
+repository's folder:
+
+```bash
+cd crates/bj-viz
+cargo tauri dev
+```
+
+The first start compiles for some minutes. The command keeps running until you
+close the window.
+
+### Open something
+
+Press **Open…** and choose one of these:
+
+| File | Shows |
+|---|---|
+| An experiment (`.toml`) | A live table with its rules and seats, dealt on without end. Not one with a `[sweep]` |
+| A run's `manifest.json` | That run, round for round. For a sweep, take the one in a point's folder |
+| An `events.jsonl` | The recorded rounds |
+
+If a seat uses a chart file that the viewer cannot find, it asks for the
+**Folder you run bjsim in**. Enter the repository's folder and press **Open
+again**.
+
+### Controls
+
+| Control | Does |
+|---|---|
+| **Chunk**, **Round**, **Go to** | Jump to a round, numbered from 0 as in the tables. Far into a large chunk this takes a moment |
+| **Step back**, **Step** | One event back or forward |
+| **Play** / **Pause** | Keep going, or stop |
+| **Speed** | From 1 to 1000 events per second. Can be changed while playing |
+
+### What you see
+
+- **At the top:** chunk, round and number of shuffles, the session if there is a
+  bankroll, running count, true count and cards left.
+- **The table:** the dealer's cards, with the hole card face down until it is
+  turned up, and each seat with its strategy, money, bets, plays and results. ▸
+  marks the seat that played last. `≠ Hit (chart: Stand)` means that a play
+  departed from the seat's chart, on purpose or by mistake. `✕ Ruined` means
+  that the seat is broke.
+- **Bankroll,** below: a line of a seat's money. The first list picks the seat,
+  the second **Whole chunk** or **Latest session**. Point at the line, or select
+  it and use the arrow keys, Home and End, to read single rounds. ✕ marks a
+  ruin. Without a bankroll the chart is called **Units won**.
+- **Strategy chart,** on the right: the chart of the seat that is playing, with
+  the cell in use marked. The list can keep it on one seat instead of **Follow
+  the play**. Strategies that do not play from a chart show "No chart".
+- **Events,** on the right: the latest 200 events, newest first.
+
+Seats are numbered from 1 here.
+
+## 18. Troubleshooting
+
+| Message or problem | What to do |
+|---|---|
+| `bjsim` is not recognized / command not found | Open a new terminal after installing. Or use `cargo run --release --bin bjsim --` |
+| `linker link.exe not found` while building | Install the Visual Studio Build Tools with "Desktop development with C++" |
+| A run is very slow | Use the installed command or `--release`. `oracle_shoe` and `perfect_counter` are slow by nature: play fewer rounds |
+| `output directory ... already holds a run: choose another, or empty it first` | Give another `--out`, or delete the old folder |
+| `unknown strategy: "..."` | The message lists the valid names. A chart file must end in `.toml` |
+| `rules: unknown field ...`, `unknown option ... for ...` | A misspelled key, or one in the wrong section. The message lists the valid ones |
+| `cannot read chart file ...` | The path starts from the folder you are in, not from the experiment file |
+| `... is not a multiple of bankroll.session_rounds = ...` | Use the value it suggests. It can be about `rounds` or `chunk_rounds` |
+| `kelly bets a share of the bankroll, so it needs a [bankroll]` | Add a `[bankroll]` section |
+| `counter_ev adds columns to the decisions table, so it needs decisions` | Set `decisions = "parquet"` |
+| `needs a table it can predict` | `oracle_shoe` with `objective = "shoe"` cannot sit with `random`, `noisy` or `explore` |
+| `config has a [sweep] section; expand it with sweep::expand_sweep first` | `strategy compute` and `diff` need an experiment file without `[sweep]` |
+| `missing field ...` or ``unknown field `rules` `` from `strategy compute` | A file with only a few rules is not enough. Give a complete experiment file |
+| `the chart of basic_computed depends on the rules` | Write it with `strategy compute`, then show that file |
+| `chunk ... is out of range`, `round index ... is out of range` | The message names the last valid one. With a bankroll, chunks can end early |
+| Replay refuses an old run | It was made before the way of shuffling changed. Run the experiment again |
+| Warnings about a chart: `made for ...`, `rows filled in by default` | The run went on. Check that the chart fits the table's rules |
+| `ModuleNotFoundError: No module named 'bjsim'` | Use `.venv/Scripts/python`, not the system's Python |
+| `bjsim.gym needs gymnasium`, or pandas asks for `pyarrow` | Install the extras: `.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym]"`. Do not install a package called `bjsim` from the internet |
+| N0 and SCORE are empty | They only exist for a player who wins |
+| Two runs give the same numbers | They have the same seed. Change it with `--seed` |
+
+## 19. What it does not do
+
+- It does not train models, and cannot load a trained one as a strategy. It
+  produces the data and the environment for that.
+- Agents choose plays, not bets.
+- It only knows the Hi-Lo count, and no continuous shuffling machines.
+- You cannot play by hand in the visualizer.
+
+What the program is required to do is in [docs/spec/](spec/index.md), and why it
+is built the way it is in [architecture.md](architecture.md) and
+[docs/decisions/](decisions/).
