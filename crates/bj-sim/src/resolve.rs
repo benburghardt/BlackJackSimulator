@@ -2,9 +2,9 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
-    Strategy,
+    book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    OracleShoeStrategy, RandomStrategy, Strategy, WithInsurance,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
@@ -34,6 +34,16 @@ fn rules_hash(rules: &Rules) -> u64 {
     h.finish()
 }
 
+/// The `basic_computed` chart for these rules, computed once per rules hash
+/// and process. [NFR-STRAT-002]
+pub(crate) fn computed_chart(rules: &Rules) -> bj_strategy::CompiledChart {
+    let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
+    cache
+        .entry(rules_hash(rules))
+        .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
+        .clone()
+}
+
 /// Resolve every seat of an experiment, rejecting tables that cannot be played.
 pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>, SimError> {
     let strategies = config
@@ -51,11 +61,42 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
     Ok(strategies)
 }
 
+/// What to tell the user about the chart files the seats play from, each
+/// message once. [FR-STRAT-022] [FR-STRAT-023]
+pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>, SimError> {
+    let mut out = Vec::new();
+    for seat in seats {
+        let mut seat = seat.clone();
+        while matches!(seat.strategy.as_str(), "noisy" | "explore") {
+            seat = base_seat(&seat)?;
+        }
+        if !seat.strategy.ends_with(".toml") {
+            continue;
+        }
+        for warning in read_chart_file(Path::new(&seat.strategy))?.warnings(Some(rules)) {
+            let warning = format!("chart {}: {warning}", seat.strategy);
+            if !out.contains(&warning) {
+                out.push(warning);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]
 pub fn resolve_strategy(
     seat: &SeatConfig,
     rules: &Rules,
 ) -> Result<Box<dyn Strategy>, SimError> {
+    let strategy = resolve_unwrapped(seat, rules)?;
+    Ok(match insurance_setting(seat)? {
+        Some(setting) => Box::new(WithInsurance::new(strategy, setting)),
+        None => strategy,
+    })
+}
+
+/// The seat's strategy, before its `insurance` setting is applied.
+fn resolve_unwrapped(seat: &SeatConfig, rules: &Rules) -> Result<Box<dyn Strategy>, SimError> {
     let das = rules.double_after_split;
 
     match seat.strategy.as_str() {
@@ -64,47 +105,34 @@ pub fn resolve_strategy(
             Ok(Box::new(ChartStrategy::new(chart, das)))
         }
         "basic_computed" => {
-            // Check the process-level cache first; compute once if missing. [NFR-STRAT-002]
-            let hash = rules_hash(rules);
-            let chart = {
-                let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
-                cache
-                    .entry(hash)
-                    .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
-                    .clone()
-            };
-            Ok(Box::new(ChartStrategy::new(chart, das)))
+            Ok(Box::new(ChartStrategy::new(computed_chart(rules), das)))
         }
         "dealer_mimic" => {
-            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
+            let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", rules.dealer_hits_soft_17)?; // [FR-STRAT-020]
             Ok(Box::new(DealerMimic::new(hit_soft_17)))
         }
         "random" => {
-            let p_insurance = get_f64_param(&seat.params, "p_insurance", 0.0)?;
+            let p_insurance = get_probability(&seat.params, "p_insurance", 0.5)?; // [FR-STRAT-019]
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| SimError::Strategy("noisy strategy requires 'base' param".into()))?;
-            let error_rate = get_f64_param(&seat.params, "error_rate", 0.0)?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
-            };
-            let base = resolve_strategy(&base_seat, rules)?;
+            let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
+            let base = resolve_strategy(&base_seat(seat)?, rules)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
         "explore" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| {
-                    SimError::Strategy("explore strategy requires 'base' param".into())
-                })?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
+            let base = resolve_strategy(&base_seat(seat)?, rules)?;
+            // [FR-STRAT-018]
+            let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
+                None | Some("first_decision") => ExploreScope::FirstDecision,
+                Some("all") => ExploreScope::All,
+                Some(other) => {
+                    return Err(SimError::Strategy(format!(
+                        "explore scope must be 'first_decision' or 'all', got {other:?}"
+                    )))
+                }
             };
-            let base = resolve_strategy(&base_seat, rules)?;
-            Ok(Box::new(ExploreStrategy::new(base)))
+            Ok(Box::new(ExploreStrategy::new(base).with_scope(scope)))
         }
         "oracle_hole" => {
             let mode_str = get_string_param(&seat.params, "mode")?
@@ -138,6 +166,60 @@ pub fn resolve_strategy(
     }
 }
 
+/// A seat's `insurance`: `"never"`, `"always"` or `{ p = 0.x }`. [FR-STRAT-017]
+fn insurance_setting(seat: &SeatConfig) -> Result<Option<InsuranceSetting>, SimError> {
+    let setting = match seat.params.get("insurance") {
+        None => return Ok(None),
+        Some(toml::Value::String(s)) if s == "never" => InsuranceSetting::Never,
+        Some(toml::Value::String(s)) if s == "always" => InsuranceSetting::Always,
+        Some(toml::Value::Table(t)) if t.len() == 1 && t.contains_key("p") => {
+            let p = get_probability(&t.clone().into_iter().collect(), "p", 0.0)
+                .map_err(|e| SimError::Strategy(format!("insurance: {e}")))?;
+            InsuranceSetting::Probability(p)
+        }
+        Some(other) => {
+            return Err(SimError::Strategy(format!(
+                "insurance must be \"never\", \"always\" or {{ p = 0.x }}, got {other}"
+            )))
+        }
+    };
+    if sets_p_insurance(&seat.params) {
+        return Err(SimError::Strategy(
+            "a seat sets both 'insurance' and 'p_insurance'; give only one".into(),
+        ));
+    }
+    Ok(Some(setting))
+}
+
+/// Whether a seat's params, or those of a strategy it wraps, set `p_insurance`.
+fn sets_p_insurance<'a>(params: impl IntoIterator<Item = (&'a String, &'a toml::Value)>) -> bool {
+    params.into_iter().any(|(key, value)| match value {
+        toml::Value::Table(base) if key == "base_params" => sets_p_insurance(base),
+        _ => key == "p_insurance",
+    })
+}
+
+/// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
+/// `base_params` table. [FR-STRAT-021]
+fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
+    let strategy = get_string_param(&seat.params, "base")?.ok_or_else(|| {
+        SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
+    })?;
+    let params = match seat.params.get("base_params") {
+        Some(toml::Value::Table(t)) if t.contains_key("insurance") => {
+            return Err(SimError::Strategy(
+                "'insurance' belongs on the seat, not in 'base_params'".into(),
+            ))
+        }
+        Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
+        Some(other) => {
+            return Err(SimError::Strategy(format!("param 'base_params' must be a table, got {other}")))
+        }
+        None => Default::default(),
+    };
+    Ok(SeatConfig { strategy, params })
+}
+
 fn get_bool_param(
     params: &std::collections::HashMap<String, toml::Value>,
     key: &str,
@@ -152,19 +234,23 @@ fn get_bool_param(
     }
 }
 
-fn get_f64_param(
+fn get_probability(
     params: &std::collections::HashMap<String, toml::Value>,
     key: &str,
     default: f64,
 ) -> Result<f64, SimError> {
-    match params.get(key) {
-        Some(toml::Value::Float(f)) => Ok(*f),
-        Some(toml::Value::Integer(i)) => Ok(*i as f64),
-        Some(other) => Err(SimError::Strategy(format!(
-            "param '{key}' must be a number, got {other}"
-        ))),
-        None => Ok(default),
+    let p = match params.get(key) {
+        Some(toml::Value::Float(f)) => *f,
+        Some(toml::Value::Integer(i)) => *i as f64,
+        Some(other) => {
+            return Err(SimError::Strategy(format!("param '{key}' must be a number, got {other}")))
+        }
+        None => default,
+    };
+    if !(0.0..=1.0).contains(&p) {
+        return Err(SimError::Strategy(format!("param '{key}' must be between 0 and 1, got {p}")));
     }
+    Ok(p)
 }
 
 fn get_string_param(

@@ -114,6 +114,11 @@ impl AgentEnv {
         let mut strategies = Vec::with_capacity(seats.len());
         for (i, seat) in seats.iter().enumerate() {
             if i == agent_seat {
+                if seat.params.contains_key("insurance") {
+                    return Err(SimError::Config(
+                        "the agent seat always declines insurance, so it cannot set 'insurance'".into(),
+                    ));
+                }
                 strategies.push(None);
                 continue;
             }

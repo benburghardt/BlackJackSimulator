@@ -460,6 +460,7 @@ mod tests {
         [rules]
         decks = 2
         surrender = "late"
+        even_money_offered = true
         double_after_split = true
 
         [[seats]]

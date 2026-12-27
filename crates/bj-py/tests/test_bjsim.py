@@ -5,11 +5,30 @@
 
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import bjsim
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def first_sheet(path):
+    """Cell values of a workbook's first sheet, by address."""
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(path) as z:
+        strings = [
+            "".join(t.text or "" for t in si.iter(ns + "t"))
+            for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml"))
+        ]
+        sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+    cells = {}
+    for c in sheet.iter(ns + "c"):
+        v = c.find(ns + "v")
+        if v is not None:
+            cells[c.get("r")] = strings[int(v.text)] if c.get("t") == "s" else v.text
+    return cells
 
 
 class RunTests(unittest.TestCase):
@@ -38,6 +57,33 @@ class RunTests(unittest.TestCase):
             )
             self.assertIsNone(res.hands_path)
             self.assertTrue((Path(tmp) / "summary.xlsx").exists())
+
+    def test_overview_agreement_with_basic_computed(self):
+        """[FR-IO-018]"""
+        text = """
+[experiment]
+name = "agreement"
+rounds = 2000
+seed = 1
+[rules]
+dealer_hits_soft_17 = true
+surrender = "late"
+[[seats]]
+strategy = "basic_computed"
+[[seats]]
+strategy = "book_card"
+[output]
+excel_summary = true
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "agreement.toml"
+            config.write_text(text)
+            res = bjsim.run(config, threads=2, out=str(Path(tmp) / "out"))
+            overview = first_sheet(res.summary_path)
+        self.assertEqual(overview["X1"], "basic_computed Agreement")
+        self.assertEqual(float(overview["X2"]), 1.0)
+        self.assertEqual(float(overview["W3"]), 1.0)
+        self.assertTrue(0.85 < float(overview["X3"]) < 1.0, overview["X3"])
 
     def test_bad_path_raises(self):
         with self.assertRaises(RuntimeError):
@@ -98,6 +144,21 @@ class EnvTests(unittest.TestCase):
             bjsim.Env(rules={"no_such_rule": 1})
         with self.assertRaises(ValueError):
             bjsim.Env(seats=[{"strategy": "agent"}, {"strategy": "oracle_shoe"}])
+
+    def test_chart_warnings(self):
+        """[FR-STRAT-022] [FR-STRAT-023]"""
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = Path(tmp) / "s17.toml"
+            chart.write_text('[meta]\napplies_to = { dealer_hits_soft_17 = false }\n')
+            seats = [{"strategy": "agent"}, {"strategy": chart.as_posix()}]
+            with self.assertWarnsRegex(UserWarning, "dealer_hits_soft_17 = true"):
+                bjsim.Env(rules={"dealer_hits_soft_17": True}, seats=seats)
+            config = Path(tmp) / "run.toml"
+            config.write_text(
+                f'[experiment]\nname = "w"\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = "{chart.as_posix()}"\n'
+            )
+            with self.assertWarnsRegex(UserWarning, "filled in by default: hard 4"):
+                bjsim.run(config)
 
     def test_noisy_neighbour_params(self):
         env = bjsim.Env(

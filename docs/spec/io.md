@@ -55,6 +55,9 @@ remaining shoe composition, and final net labels.
   1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
   taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
   insurance and even-money rows, which have `allowed_mask` 0.
+- There `book_action` and `basic_action` are always "declined" (5 or 7):
+  neither chart takes either bet. They are never 9, because a hand that made no
+  play decision has no play row.
 - `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
   `decision_idx` identify a row. `decision_idx` counts all of a hand's
   decisions in order, so after an insurance answer the first play is 1. A

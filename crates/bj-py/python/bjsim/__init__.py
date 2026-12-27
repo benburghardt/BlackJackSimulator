@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -101,9 +102,12 @@ def run(
     """Run an experiment file (with or without a ``[sweep]``). [FR-RUN-012]
 
     Keyword arguments override the file, like the CLI flags of ``bjsim run``.
+    A chart file that does not fit the rules, or leaves rows out, gives a
+    ``UserWarning``.
     """
-    raw = _bjsim.run_json(str(path), rounds=rounds, seed=seed, threads=threads, out=out)
-    return RunResult(json.loads(raw))
+    raw = json.loads(_bjsim.run_json(str(path), rounds=rounds, seed=seed, threads=threads, out=out))
+    _warn(raw["warnings"])
+    return RunResult(raw)
 
 
 class Env:
@@ -127,6 +131,7 @@ class Env:
         if seats is None:
             seats = [{"strategy": "agent"}]
         self._env = _bjsim.NativeEnv(json.dumps(rules or {}), json.dumps(seats), seed)
+        _warn(self._env.warnings)
 
     def reset(self) -> dict[str, Any]:
         return self._env.reset()
@@ -145,6 +150,12 @@ class Env:
     @property
     def skipped_net(self) -> float:
         return self._env.skipped_net
+
+
+def _warn(messages: list[str]) -> None:
+    """[FR-STRAT-022] [FR-STRAT-023]"""
+    for message in messages:
+        warnings.warn(message, stacklevel=3)
 
 
 def _path(p: Optional[str]) -> Optional[Path]:

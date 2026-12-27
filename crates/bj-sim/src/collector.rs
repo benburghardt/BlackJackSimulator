@@ -3,8 +3,8 @@
 use bj_core::action::Action;
 use bj_core::table::RoundResult;
 use bj_core::view::DecisionView;
-use bj_strategy::chart::CompiledChart;
 
+use crate::reference::ReferenceCharts;
 use crate::rows::*;
 
 /// Partial decision row, missing final net values that are only known after settlement.
@@ -50,15 +50,14 @@ pub struct RoundCollector {
     config_id: u32,
     collecting_this_round: bool,
 
-    // Book chart for reference column:
-    book_chart: CompiledChart,
-    das: bool,
+    // Charts for the reference columns:
+    refs: ReferenceCharts,
     shoe_size: usize,
 }
 
 impl RoundCollector {
     /// Create a new collector for one chunk.
-    pub fn new(chunk_id: u32, book_chart: CompiledChart, das: bool, shoe_size: usize) -> Self {
+    pub fn new(chunk_id: u32, refs: ReferenceCharts, shoe_size: usize) -> Self {
         Self {
             hand_rows: Vec::new(),
             decision_rows: Vec::new(),
@@ -71,8 +70,7 @@ impl RoundCollector {
             chunk_id,
             config_id: 0,
             collecting_this_round: false,
-            book_chart,
-            das,
+            refs,
             shoe_size,
         }
     }
@@ -124,9 +122,6 @@ impl RoundCollector {
             return;
         }
 
-        // Compute book action via chart lookup. [FR-IO-007]
-        let book_action = self.book_chart.action(view, self.das);
-
         let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
 
         self.partial_decisions.push(PartialDecisionRow {
@@ -146,9 +141,8 @@ impl RoundCollector {
             split_depth: view.split_depth,
             allowed_mask: view.allowed.bits(),
             action: action_to_u8(action),
-            book_action: action_to_u8(book_action),
-            // Not yet wired to basic_computed: currently repeats book_action (see io.md Out of scope).
-            basic_action: action_to_u8(book_action),
+            book_action: action_to_u8(self.refs.book_action(view)),
+            basic_action: action_to_u8(self.refs.basic_action(view)),
             rc: view.running_count,
             tc: view.true_count,
             cards_remaining: view.cards_remaining as u16,
@@ -170,8 +164,8 @@ impl RoundCollector {
             return;
         }
 
-        // The book card never takes either bet. [FR-IO-007]
-        let book_action = insurance_to_u8(is_even_money, false);
+        // Neither reference chart takes either bet. [FR-IO-007] [FR-IO-017]
+        let declined = insurance_to_u8(is_even_money, false);
         let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
         let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
 
@@ -192,8 +186,8 @@ impl RoundCollector {
             split_depth: 0,
             allowed_mask: 0,
             action: insurance_to_u8(is_even_money, taken),
-            book_action,
-            basic_action: book_action,
+            book_action: declined,
+            basic_action: declined,
             rc: view.running_count,
             tc: view.true_count,
             cards_remaining: view.cards_remaining as u16,
@@ -397,7 +391,6 @@ mod tests {
     use bj_core::card::{Card, NUM_VALUES};
     use bj_core::action::AllowedActions;
     use bj_core::view::DecisionView;
-    use bj_strategy::book_card;
 
     fn make_test_view(cards: &[u8], dealer_up: u8) -> DecisionView {
         let card_objs: Vec<Card> = cards.iter().map(|&r| Card::new(r)).collect();
@@ -431,8 +424,8 @@ mod tests {
         use bj_core::table::{HandResult, SeatResult, RoundResult};
         use smallvec::smallvec;
 
-        let chart = book_card();
-        let mut collector = RoundCollector::new(0, chart, true, 312);
+        let refs = ReferenceCharts::for_rules(&bj_core::Rules::default());
+        let mut collector = RoundCollector::new(0, refs, 312);
 
         collector.begin_round(0, 0, 0.0, 300, 0);
         assert!(collector.is_collecting());

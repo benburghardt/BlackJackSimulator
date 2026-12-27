@@ -7,7 +7,7 @@ use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index};
 use bj_sim::resolve::resolve_seats;
-use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, RoundCollector, TableView};
+use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, ReferenceCharts, RoundCollector, TableView};
 
 const SPLIT: usize = 3;
 const SURRENDER: u8 = 4;
@@ -32,19 +32,20 @@ fn record_config(
     let rounds = config.rounds;
     let strategies = resolve_seats(config).unwrap();
     let shoe_size = config.rules.decks as usize * 52;
-    let mut collector =
-        RoundCollector::new(0, bj_strategy::book_card(), config.rules.double_after_split, shoe_size);
+    let refs = ReferenceCharts::for_rules(&config.rules);
+    let mut collector = RoundCollector::new(0, refs.clone(), shoe_size);
     let mut excel: Vec<_> = strategies.iter().map(|_| ExcelAccumulator::new(true)).collect();
     let result = run_chunk(
         &config.rules, &strategies, config.seed, 0, rounds,
-        Some(&mut collector), 1, Some(&mut excel), Some(&bj_strategy::book_card()),
+        Some(&mut collector), 1, Some(&mut excel), Some(&refs),
     );
     (collector, excel, result.seat_accumulators)
 }
 
-fn random_table() -> (RoundCollector, Vec<ExcelAccumulator>) {
+fn random_table(even_money: bool) -> (RoundCollector, Vec<ExcelAccumulator>) {
     let seat = "strategy = \"random\"\np_insurance = 0.5";
-    record(20_000, "decks = 6\nsurrender = \"late\"", &[seat, seat])
+    let rules = format!("decks = 6\nsurrender = \"late\"\neven_money_offered = {even_money}");
+    record(20_000, &rules, &[seat, seat])
 }
 
 /// Hand rows grouped by the seat and round they belong to, in hand order.
@@ -59,7 +60,17 @@ fn seat_rounds(rows: &[HandRow]) -> BTreeMap<(u32, u8), Vec<&HandRow>> {
 #[test]
 fn insurance_answers_are_not_play_actions() {
     // [FR-IO-001] [FR-IO-002]
-    let (c, _) = random_table();
+    check_insurance_answers(true);
+}
+
+#[test]
+fn a_blackjack_answers_insurance_when_even_money_is_off() {
+    // [FR-ENGINE-011]
+    check_insurance_answers(false);
+}
+
+fn check_insurance_answers(even_money: bool) {
+    let (c, _) = random_table(even_money);
     let hands = seat_rounds(&c.hand_rows);
     let mut keys = HashSet::new();
     let mut plays: BTreeMap<(u32, u8, u8), Vec<u8>> = BTreeMap::new();
@@ -76,7 +87,7 @@ fn insurance_answers_are_not_play_actions() {
         }
         // An insurance or even-money answer: always the seat's first, on its original hand.
         assert_eq!((d.hand_idx, d.decision_idx, d.dealer_up), (0, 0, 1));
-        let natural = d.p_total == 21;
+        let natural = even_money && d.p_total == 21;
         assert!(if natural { [7, 8] } else { [5, 6] }.contains(&d.action), "{d:?}");
         assert_eq!(d.book_action, if natural { 7 } else { 5 }, "book_card always declines");
         if !natural {
@@ -84,7 +95,8 @@ fn insurance_answers_are_not_play_actions() {
         }
         answers.insert(d.action);
     }
-    assert_eq!(answers, HashSet::from([5, 6, 7, 8]));
+    let expected: &[u8] = if even_money { &[5, 6, 7, 8] } else { &[5, 6] };
+    assert_eq!(answers, expected.iter().copied().collect());
 
     for h in &c.hand_rows {
         let played = plays.get(&(h.round_in_chunk, h.seat, h.hand_idx)).cloned().unwrap_or_default();
@@ -187,10 +199,58 @@ fn only_plays_that_took_effect_are_recorded() {
     }
 }
 
+/// The rules where `book_card` and `basic_computed` part ways most.
+const H17_SURRENDER: &str = "dealer_hits_soft_17 = true\nsurrender = \"late\"";
+
+#[test]
+fn basic_action_is_what_basic_computed_plays() {
+    // [FR-IO-017]
+    let seats = ["strategy = \"basic_computed\"", "strategy = \"book_card\"", "strategy = \"random\""];
+    let (c, _) = record(20_000, H17_SURRENDER, &seats);
+    let mut charts_differ = [0; 3];
+    for d in &c.decision_rows {
+        match d.seat {
+            0 => assert_eq!(d.basic_action, d.action, "{d:?}"),
+            1 => assert_eq!(d.book_action, d.action, "{d:?}"),
+            _ => {}
+        }
+        if d.allowed_mask == 0 {
+            // Neither chart insures, whatever the seat answered.
+            assert_eq!((d.basic_action, d.book_action), (5, 5));
+        } else {
+            assert_ne!(d.allowed_mask & (1 << d.basic_action), 0, "{d:?}");
+            charts_differ[d.seat as usize] += (d.basic_action != d.book_action) as u32;
+        }
+    }
+    assert!(charts_differ.iter().all(|&n| n > 100), "{charts_differ:?}");
+}
+
+#[test]
+fn basic_agreement_compares_first_plays() {
+    // [FR-IO-018]
+    let seats = ["strategy = \"basic_computed\"", "strategy = \"book_card\"", "strategy = \"random\""];
+    let (c, _, acc) = record_config(&config(20_000, H17_SURRENDER, &seats));
+    let mut expected = [(0, 0); 3];
+    let mut seen = HashSet::new();
+    for d in c.decision_rows.iter().filter(|d| d.allowed_mask != 0) {
+        if seen.insert((d.round_in_chunk, d.seat, d.hand_idx)) {
+            let (n, same) = &mut expected[d.seat as usize];
+            *n += 1;
+            *same += (d.action == d.basic_action) as u64;
+        }
+    }
+    for (a, e) in acc.iter().zip(expected) {
+        assert_eq!((a.basic_comparisons, a.basic_agreements), e);
+    }
+    let rate = |i: usize| acc[i].basic_agreements as f64 / acc[i].basic_comparisons as f64;
+    assert_eq!(rate(0), 1.0);
+    assert!(rate(1) > 0.85 && rate(1) < 1.0 && rate(2) < 0.6, "{} {}", rate(1), rate(2));
+}
+
 #[test]
 fn insurance_is_recorded_once_per_seat() {
     // [FR-IO-001]
-    let (c, _) = random_table();
+    let (c, _) = random_table(false);
     let seat_net: BTreeMap<_, _> =
         c.decision_rows.iter().map(|d| ((d.round_in_chunk, d.seat), d.round_seat_net)).collect();
     let mut insured_splits = 0;
