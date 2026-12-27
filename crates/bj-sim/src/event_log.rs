@@ -21,7 +21,10 @@ const FORMAT_VERSION: u32 = 2;
 fn version_for(config: &ExperimentConfig) -> u32 {
     let one_unit = config.betting.limits.min == 1
         && config.betting.bankroll.is_none()
-        && config.seats.iter().all(|s| !s.params.contains_key("bettor"));
+        && config.seats.iter().all(|s| {
+            let chooses = s.params.get("choose_bets").and_then(|v| v.as_bool());
+            !s.params.contains_key("bettor") && chooses != Some(true)
+        });
     if one_unit { 1 } else { FORMAT_VERSION }
 }
 
@@ -169,6 +172,26 @@ mod tests {
             assert_eq!(format!("{e:?}"), format!("{:?}", replay.next_event().unwrap().unwrap()));
         }
         assert!(replay.next_event().unwrap().is_none());
+    }
+
+    /// A log is version 1 only if older readers can play it. [FR-BET-001]
+    /// [FR-BET-011]
+    #[test]
+    fn logs_with_bets_are_version_2() {
+        let log = |seat: &str| {
+            let text = format!(
+                "[experiment]\nname = \"v\"\nrounds = 100\nseed = 1\nchunk_rounds = 100\n\
+                 [[seats]]\nstrategy = \"oracle_shoe\"\n{seat}\n"
+            );
+            let mut out = Vec::new();
+            write_event_log(&ExperimentConfig::from_toml(&text).unwrap(), 100, &mut out).unwrap();
+            let log = String::from_utf8(out).unwrap();
+            (log.contains("\"bjsim_events\":2"), log.contains("BetPlaced"))
+        };
+        assert_eq!(log("objective = \"shoe\"\nchoose_bets = true"), (true, true));
+        assert_eq!(log("params = { objective = \"shoe\", choose_bets = true }"), (true, true));
+        assert_eq!(log("objective = \"shoe\"\nchoose_bets = false"), (false, false));
+        assert_eq!(log("bettor = { type = \"flat\", units = 2 }"), (true, true));
     }
 
     #[test]
