@@ -226,14 +226,21 @@ rule/chart mismatches (SPEC §10) and plays no rounds.
 
 **Status:** draft
 
-A trainer that speaks the Gymnasium API can play one seat, choosing play
-decisions only. Bets are not the agent's to choose.
+A trainer that speaks the Gymnasium API can play one seat, choosing its plays
+and whether to take insurance. Bets are not the agent's to choose.
 
 **Constraints:**
-- It plays on the same engine and under the same limits as `FR-RUN-013`.
+- It plays on the same engine and under the same limits as `FR-RUN-013`,
+  except that insurance is the agent's decision. `bjsim.Env` itself keeps
+  declining it.
+- Proposed: every observation comes with a mask of the legal actions, and an
+  illegal action raises an error.
 - `gymnasium` is an optional extra: `bjsim` installs and runs without it.
 
-**Acceptance:** The environment passes Gymnasium's own environment checker.
+**Acceptance:**
+- The environment meets what Gymnasium's environment checker checks, tested
+  with legal actions. The stock checker picks actions without looking at a
+  mask, so it can hit the illegal-action error.
 
 **Depends on:** `FR-RUN-013`
 
@@ -244,7 +251,24 @@ decisions only. Bets are not the agent's to choose.
 The notebook runs from a fresh install of the package with its optional
 extras. `pyarrow` is approved as an optional extra for reading Parquet.
 
+Proposed: it carries the first proof (`FR-IO-020`) by averaging outcomes per
+situation, without a trained model. It works back from the last play of a
+hand to the first, so that an early play is judged by the best later plays.
+
 **Depends on:** `FR-IO-019`, `FR-IO-020`
+
+**Notes:** Averaging the final result of random hands directly would give the
+wrong chart: it judges a hit by the random plays that follow it, which makes
+hitting look worse than it is.
+
+### FR-RUN-019 — The manifest names the git commit of the simulator
+
+**Status:** draft
+
+The manifest records the git commit `bjsim` was built from (SPEC §8.4), or
+says that it is unknown.
+
+**Depends on:** `FR-RUN-007`
 
 ## Non-functional requirements
 
@@ -277,16 +301,8 @@ set from the calculator's figures as SPEC §12.5 asks.
 
 ## Open questions
 
-All for the owner:
-
-- Should the Gymnasium agent decide insurance? `FR-RUN-013` always declines
-  it, yet insurance is one of the plays where the count matters
-  (`FR-STRAT-024`), so an agent meant to beat basic strategy would lack it.
-- How should the Gymnasium environment treat an illegal action? `FR-RUN-013`
-  raises an error; trainers often expect an action mask or a penalty.
-- Does the notebook carry the first proof (`FR-IO-020`)? Averaging outcomes
-  per situation can show it without training a model.
-- Notebook tools such as Jupyter or a plotting library are not among the
-  approved dependencies.
+- Everything marked "proposed" above awaits the owner.
+- `FR-RUN-018` needs Jupyter, and a plotting library if it draws charts.
+  Neither is an approved dependency yet.
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

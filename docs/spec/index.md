@@ -5,12 +5,12 @@
 
 | Domain     | Covers                                                                            | File                  | Next ID           |
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
-| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-011` |
+| `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-012` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-027`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-019`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-022`     |
+| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-020`    |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-024`     |
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
-| `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-011`     |
+| `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-012`     |
 
 ## Status legend
 
@@ -20,6 +20,8 @@
 | `active`  | implemented and verified                           |
 | `partial` | implemented, with a stated gap                     |
 | `removed` | no longer required; kept so the ID is never reused |
+
+Inside a requirement, "proposed" marks a detail the owner has not confirmed yet.
 
 ## Requirement registry
 
@@ -35,6 +37,7 @@
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
 | `FR-ENGINE-010` | A player blackjack never gets a play decision | active |
+| `FR-ENGINE-011` | Even money is offered only when the rules turn it on | draft |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
@@ -114,21 +117,25 @@
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | draft |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
+| `FR-RUN-019` | The manifest names the git commit of the simulator | draft |
 | `FR-IO-017` | basic_action records what basic_computed would do | draft |
 | `FR-IO-018` | Overview reports agreement with basic_computed | draft |
 | `FR-IO-019` | Output tables record bets and sessions | draft |
 | `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
 | `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
+| `FR-IO-022` | Decisions can carry the perfect counter's EV per action | draft |
+| `FR-IO-023` | Hands and decisions rows carry run_id | draft |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | draft |
 | `FR-BET-002` | Flat bettor bets the same amount every round | draft |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | draft |
 | `FR-BET-004` | Kelly bettor bets a fraction of the Kelly-optimal amount | draft |
 | `FR-BET-005` | Martingale bettor doubles its bet after a loss | draft |
 | `FR-BET-006` | A bankroll is played as many independent sessions | draft |
-| `FR-BET-007` | A double or split the player cannot fund is not allowed | draft |
+| `FR-BET-007` | A double, split or insurance bet the player cannot fund is not allowed | draft |
 | `FR-BET-008` | Settlement scales with the hand's bet | draft |
 | `FR-BET-009` | Results report risk of ruin, drawdown and return per initial bet | draft |
 | `FR-BET-010` | Money can be shown in dollars per unit | draft |
+| `FR-BET-011` | The oracle can choose its own bets | draft |
 | `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | draft |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | draft |
 | `FR-VIZ-009` | Viewer shows bets and bankrolls | draft |
