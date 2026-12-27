@@ -161,7 +161,21 @@ pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<
                     ))
                 })?,
             };
-            Ok(Box::new(SpreadBettor::new(units()?, steps)))
+            let units = units()?;
+            // Compared as they are bet, moved into the table limits.
+            let mut bet = units.clamp(limits.min, limits.max);
+            for &(count, step) in &steps {
+                let next = step.clamp(limits.min, limits.max);
+                if next < bet {
+                    return Err(bad(format!(
+                        "a spread must not bet less as the count rises, but this one goes from {bet} to {next} \
+                         at a true count of {count}. units is the bet below the first step, and does not \
+                         scale the steps"
+                    )));
+                }
+                bet = next;
+            }
+            Ok(Box::new(SpreadBettor::new(units, steps)))
         }
         "kelly" => {
             known(&["fraction", "base_edge", "edge_per_count"])?;
@@ -176,6 +190,9 @@ pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<
             };
             if kelly.fraction <= 0.0 {
                 return Err(bad(format!("fraction must be above 0, got {}", kelly.fraction)));
+            }
+            if kelly.edge_per_count < 0.0 {
+                return Err(bad(format!("edge_per_count must not be negative, got {}", kelly.edge_per_count)));
             }
             Ok(Box::new(kelly))
         }

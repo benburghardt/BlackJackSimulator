@@ -300,7 +300,9 @@ impl SeatAccumulator {
     /// error. It has no upper end when the mean may be 0.
     pub fn n0(&self) -> Option<Estimate> {
         let (mean, variance) = (self.net.mean, self.net.sample_variance());
-        if self.net.count < 2 || mean <= 0.0 {
+        // Nets that cancel out leave a mean of rounding error, about 1e-16 of
+        // their deviation. A real gain is far above this margin.
+        if self.net.count < 2 || mean <= 1e-12 * variance.sqrt() {
             return None;
         }
         let half = self.mean_net_ci_half();
