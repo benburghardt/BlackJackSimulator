@@ -4,7 +4,9 @@
 use rand::Rng;
 
 use bj_core::{Observer, RoundResult, Stake, Step, Table};
-use bj_strategy::{BetLimits, BetView, Bettor, FlatBettor};
+use bj_strategy::{
+    BetLimits, BetView, Bettor, FlatBettor, OracleContext, RoundMoney, SeatRng, Strategy,
+};
 
 use crate::aggregator::SeatAccumulator;
 use crate::config::{BankrollConfig, BettingConfig, ExperimentConfig, SeatConfig};
@@ -42,9 +44,10 @@ impl Session {
     }
 }
 
-/// The money side of a table. The driver calls `shuffle_if_due`, `begin_round`
-/// and `round_ended` once each per round, in that order. A copy taken before
-/// play starts is what each chunk begins with. [NFR-BET-001]
+/// The money side of a table. The driver calls `shuffle_if_due`, `plan_round`,
+/// `begin_round` and `round_ended` once each per round, in that order (`AgentEnv`,
+/// which takes no oracle, has nothing to plan). A copy taken before play starts
+/// is what each chunk begins with. [NFR-BET-001]
 #[derive(Clone)]
 pub struct Betting {
     bettors: Vec<Box<dyn Bettor>>,
@@ -52,6 +55,8 @@ pub struct Betting {
     bankroll: Option<BankrollConfig>,
     sessions: Vec<Session>,
     stakes: Vec<Stake>,
+    /// The next bet of each seat whose strategy chose it. [FR-BET-011]
+    chosen: Vec<Option<u32>>,
     scheduled: u64,
     session_over: bool,
 }
@@ -77,6 +82,7 @@ impl Betting {
             bankroll: config.bankroll,
             sessions: vec![Session::new(start); bettors.len()],
             stakes: vec![Stake::SIT_OUT; bettors.len()],
+            chosen: vec![None; bettors.len()],
             bettors,
             scheduled: 0,
             session_over: false,
@@ -120,6 +126,35 @@ impl Betting {
         due
     }
 
+    /// Let every strategy that plans rounds ahead do so, and take the bets of those
+    /// that choose their own. Call it right before `begin_round`. It alone passes
+    /// on the card order; a bettor sees a `BetView`. [FR-BET-011]
+    pub fn plan_round(&mut self, table: &Table, strats: &mut [Box<dyn Strategy>], rngs: &[SeatRng]) {
+        for seat in 0..strats.len() {
+            let bankroll = self.sessions[seat].bankroll;
+            if !strats[seat].needs_predictable_table() || bankroll < self.limits.min as f64 {
+                continue;
+            }
+            let ctx = OracleContext {
+                table: table.clone(),
+                strategies: strats.to_vec(),
+                seat_rngs: rngs.to_vec(),
+                my_seat: seat,
+            };
+            let money = RoundMoney {
+                limits: self.limits,
+                bankroll,
+                // A bettor whose bets vary is only allowed without a bankroll,
+                // where the plan does not depend on them.
+                bettor_units: self.bettors[seat].fixed_units().unwrap_or(self.limits.min),
+                rounds_left: self
+                    .bankroll
+                    .map_or(u64::MAX, |b| b.session_rounds - self.scheduled % b.session_rounds),
+            };
+            self.chosen[seat] = strats[seat].plan_round(ctx, &money);
+        }
+    }
+
     /// Ask every bettor for its bet and deal. A seat that cannot cover the
     /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006]
     pub fn begin_round(&mut self, table: &mut Table, obs: &mut dyn Observer) -> Step {
@@ -131,12 +166,14 @@ impl Betting {
             true_count: table.counter().true_count(cards_remaining),
             cards_remaining,
         };
-        for ((bettor, session), stake) in self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.stakes) {
+        let seats = self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.chosen);
+        for (((bettor, session), chosen), stake) in seats.zip(&mut self.stakes) {
             view.bankroll = session.bankroll;
             *stake = if session.bankroll < self.limits.min as f64 {
                 Stake::SIT_OUT
             } else {
-                let wanted = bettor.bet(&view).clamp(self.limits.min, self.limits.max);
+                let wanted = chosen.take().unwrap_or_else(|| bettor.bet(&view));
+                let wanted = wanted.clamp(self.limits.min, self.limits.max);
                 Stake { bet: (wanted as f64).min(session.bankroll.floor()), bankroll: session.bankroll }
             };
         }
