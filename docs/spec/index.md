@@ -119,7 +119,7 @@
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
 | `FR-IO-018` | Overview reports agreement with basic_computed | active |
 | `FR-IO-019` | Output tables record bets and sessions | active |
-| `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
+| `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | active |
 | `FR-IO-021` | Excel summary reports betting and bankroll results | active |
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
 | `FR-IO-023` | Hands and decisions rows carry run_id | active |

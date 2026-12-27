@@ -315,7 +315,7 @@ round belongs to and the bankroll it was played with.
 
 ### FR-IO-020 — Output supports imitating, discovering and beating basic strategy
 
-**Status:** draft
+**Status:** active
 
 The output is enough, without rerunning the simulator, to train a model
 outside it for each of three goals:
@@ -354,13 +354,13 @@ How this is measured:
   actions within 0.01 units of each other, per initial bet. At that size,
   missing 5% of decisions costs at most 0.0005 units per decision.
 
-**Notes:** Not yet met. Working backwards from 200M rounds of recorded outcomes,
-with the values of hit, stand and double shared by all states with the same total
-and up-card, matched 99.6% and 99.8% of decisions in two runs. In the first
-every miss was a near-tie. In the second one was not: splitting a pair of sixes
-made by an earlier split, against a two. States that rare need more rounds, or
-to share the value of splitting too. The notebook (`FR-RUN-018`) is to carry
-the proof.
+**Notes:** Met on 2026-12-27 by `notebooks/discover_basic_strategy.py --full`, run
+once with its size and seeds fixed beforehand: from 2 billion random rounds it
+matched 99.94% of the decisions of 10M rounds, insurance included. The one state
+missed was soft 15 against a four, hitting instead of doubling, which costs 0.004
+units. Hit, stand, double and surrender are valued per total and up-card and splits
+per pair and up-card, whatever else is legal, as in a chart. Fewer rounds match
+nearly as many decisions but can miss a rare one by more.
 
 **Depends on:** `FR-STRAT-018`, `FR-IO-017`, `FR-IO-019`
 **Decision:** [ADR-0013](../decisions/0013-learning-from-the-decisions-table.md)
