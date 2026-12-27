@@ -293,8 +293,8 @@ impl SeatAccumulator {
     }
 
     /// Rounds until the expected win equals one standard deviation: variance over
-    /// squared mean of the net per round. `None` unless the seat wins on average.
-    /// [FR-BET-009]
+    /// squared mean of the net per round. `None` unless the seat wins on average,
+    /// and not by the same amount every round. [FR-BET-009]
     ///
     /// The interval follows from the one of the mean, by far the larger source of
     /// error. It has no upper end when the mean may be 0.
@@ -302,7 +302,8 @@ impl SeatAccumulator {
         let (mean, variance) = (self.net.mean, self.net.sample_variance());
         // Nets that cancel out leave a mean of rounding error, about 1e-16 of
         // their deviation. A real gain is far above this margin.
-        if self.net.count < 2 || mean <= 1e-12 * variance.sqrt() {
+        let deviation = variance.sqrt();
+        if self.net.count < 2 || mean <= 1e-12 * deviation || deviation <= 1e-12 * mean {
             return None;
         }
         let half = self.mean_net_ci_half();

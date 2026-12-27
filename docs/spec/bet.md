@@ -235,7 +235,8 @@ Definitions:
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
 - N0 and SCORE are left blank when the mean net is not positive, a mean of
-  zero up to rounding error included.
+  zero up to rounding error included, and when every round won the same, which
+  leaves no deviation to measure.
 - Without a bankroll, risk of ruin and drawdown are not reported.
 - They appear in the manifest, the `bjsim run` summary and the Python
   `summary`. With a bankroll the interval of the mean net uses sessions as its

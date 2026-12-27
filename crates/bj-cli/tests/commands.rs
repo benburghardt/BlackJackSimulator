@@ -125,3 +125,34 @@ fn run_reports_betting_results_and_dollars() {
     std::fs::write(&bad, "[experiment]\nname = \"m\"\nrounds = 10\nseed = 1\n[betting]\ndollars_per_unit = 0\n[[seats]]\nstrategy = \"book_card\"\n").unwrap();
     assert!(stderr(&bjsim(&["validate", bad.to_str().unwrap()])).contains("dollars_per_unit"));
 }
+
+/// With the same win every round there is no deviation, so N0 and SCORE have no
+/// value. [FR-BET-009] [FR-RUN-007] [FR-VIZ-007]
+#[test]
+fn a_run_that_wins_the_same_every_round_can_be_opened_again() {
+    let text = |seed: u64| {
+        format!(
+            "[experiment]\nname = 'same'\nrounds = 2\nseed = {seed}\nchunk_rounds = 1\n\
+             [bankroll]\nunits = 20\nsession_rounds = 1\n[[seats]]\nstrategy = 'book_card'\n\
+             [output]\nhands = 'csv'\n"
+        )
+    };
+    let seed = (0..200)
+        .find(|&seed| {
+            let config = bj_sim::ExperimentConfig::from_toml(&text(seed)).unwrap();
+            let net = &bj_sim::run_experiment(&config, None).unwrap().seat_accumulators[0].net;
+            net.mean > 0.0 && net.variance() == 0.0
+        })
+        .unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("same");
+    let config = Path::new(env!("CARGO_TARGET_TMPDIR")).join("same.toml");
+    std::fs::write(&config, text(seed)).unwrap();
+    let out = bjsim(&["run", config.to_str().unwrap(), "--out", dir.to_str().unwrap()]);
+    assert!(out.status.success() && !stderr(&out).contains("SCORE"), "{}", stderr(&out));
+
+    let out = bjsim(&["replay", "--run", dir.to_str().unwrap(), "--chunk", "1", "--round", "0"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+    bj_sim::Player::open("manifest.json", &manifest).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
