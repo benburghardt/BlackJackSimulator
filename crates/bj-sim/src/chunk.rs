@@ -191,10 +191,7 @@ pub fn run_chunk(
 
                             // Compute book action.
                             if let Some(chart) = book_chart {
-                                let splitting_allowed = view.allowed.is_allowed(bj_core::action::Action::Split)
-                                    || (view.is_pair && view.num_cards == 2);
-                                let code = chart.lookup(&view, splitting_allowed);
-                                let book_action = code.resolve(view.allowed, das);
+                                let book_action = chart.action(&view, das);
                                 book_first_actions[seat][hand_idx] =
                                     Some(crate::rows::action_to_u8(book_action));
                             }

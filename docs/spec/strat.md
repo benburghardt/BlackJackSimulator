@@ -82,6 +82,10 @@ variations without per-rule pre-compilation.
 and cell is a split code), then soft table, then hard table. No hashing or
 maps in the hot path.
 
+A pair the table will not let split (the split limit, or no resplitting aces)
+is played by its total: 9-9 stands as hard 18. `Rp` still surrenders first if
+that is allowed. Seats and the `book_card` reference columns share this lookup.
+
 Missing rows default to: Stand on hard 17+ and soft 19+, Hit otherwise.
 
 ### FR-STRAT-004 — book_card.toml transcription of SPEC §6.3
