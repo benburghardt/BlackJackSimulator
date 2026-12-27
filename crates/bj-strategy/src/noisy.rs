@@ -77,6 +77,11 @@ impl Strategy for NoisyStrategy {
         self.base.privileges()
     }
 
+    // [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        false
+    }
+
     fn on_event(&mut self, event: &GameEvent) {
         self.base.on_event(event);
     }

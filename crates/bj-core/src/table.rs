@@ -193,6 +193,11 @@ impl Table {
         self.dealer_hole_card
     }
 
+    /// The hands a seat holds this round, in play order. For oracle look-ahead.
+    pub fn seat_hands(&self, seat: usize) -> &[Hand] {
+        &self.seats[seat].hands
+    }
+
     /// Access the counter.
     pub fn counter(&self) -> &HiLoCounter {
         &self.counter

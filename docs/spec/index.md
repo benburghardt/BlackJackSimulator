@@ -107,7 +107,7 @@
 | `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
 | `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
-| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
 | `NFR-RUN-003` | Simulated returns match published house edges | draft |
 | `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | draft |

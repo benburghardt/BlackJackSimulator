@@ -86,6 +86,13 @@ pub trait Strategy: Send + CloneStrategy {
         Privileges::NONE
     }
 
+    /// Whether every answer follows from the view alone. A strategy that draws
+    /// from its RNG or remembers earlier rounds must return false: a whole-shoe
+    /// oracle plans around its neighbors' future answers. [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        true
+    }
+
     fn on_event(&mut self, _event: &GameEvent) {}
 
     /// Called by the driver before decide()/insurance()/even_money() for

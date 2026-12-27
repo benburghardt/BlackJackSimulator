@@ -12,6 +12,7 @@ pub mod computed;
 pub mod basic_computed;
 pub mod oracle_hole;
 pub mod oracle_shoe;
+mod shoe_plan;
 
 pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng, visible_hole_card};
 pub use cell::CellCode;
@@ -23,4 +24,4 @@ pub use noisy::NoisyStrategy;
 pub use explore::ExploreStrategy;
 pub use basic_computed::BasicComputedStrategy;
 pub use oracle_hole::{OracleHoleStrategy, OracleHoleMode};
-pub use oracle_shoe::OracleShoeStrategy;
+pub use oracle_shoe::{OracleObjective, OracleShoeStrategy};

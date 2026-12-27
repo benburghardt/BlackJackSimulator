@@ -1,0 +1,259 @@
+//! Dynamic programming over shoe position for `oracle_shoe` with
+//! `objective = "shoe"`. [FR-STRAT-025]
+//!
+//! Between rounds, everything that matters is how far into the shoe play is:
+//! the cards dealt so far fix the count, the composition and what comes next.
+//! So a shoe is solved from the back: the best total from a position is the
+//! best, over every way to play the round there, of the round's net plus the
+//! best total from where that round ends. This needs neighbors whose answers
+//! follow from their view alone (`Strategy::is_predictable`).
+
+use std::collections::{BTreeMap, HashSet};
+
+use bj_core::action::{Action, Decision};
+use bj_core::{Shoe, Step, Table};
+
+use crate::oracle_shoe::{dealer_has_blackjack_from_view, TIE_BREAK_ORDER};
+use crate::strategy::{visible_hole_card, SeatRng, Strategy};
+
+/// `Rules::max_split_hands` allows at most four hands.
+const MAX_HANDS: usize = 4;
+
+/// Two states of one round with equal keys have the same continuations and the
+/// same nets. The hands' cards say how many cards the seat has drawn, and so
+/// where the shoe is, even across a mid-round refill.
+type StateKey = [u32; MAX_HANDS + 1];
+
+/// Where a round leaves the shoe: the next round's position, or `None` once the
+/// cut card is out. A refill mid-round counts as the cut (ADR-0003).
+type Landing = Option<usize>;
+
+fn landing(table: &Table) -> Landing {
+    (!table.needs_shuffle()).then(|| table.shoe().cards_dealt())
+}
+
+/// Tries every line of play for one seat while the others play their strategies.
+pub(crate) struct Lookahead<'a> {
+    pub seat: usize,
+    pub strategies: &'a mut [Box<dyn Strategy>],
+    pub seat_rngs: &'a mut [SeatRng],
+    seen: HashSet<StateKey>,
+}
+
+impl<'a> Lookahead<'a> {
+    pub fn new(
+        seat: usize,
+        strategies: &'a mut [Box<dyn Strategy>],
+        seat_rngs: &'a mut [SeatRng],
+    ) -> Self {
+        Lookahead { seat, strategies, seat_rngs, seen: HashSet::new() }
+    }
+
+    /// Finish the round every distinct way and give `visit` the table and the
+    /// seat's net each time. Lines come in tie-break order, and a line that
+    /// reaches a state an earlier one reached is dropped.
+    pub fn explore(&mut self, mut table: Table, mut step: Step, visit: &mut dyn FnMut(Table, f64)) {
+        let (view, hand_idx) = loop {
+            let decision = match step {
+                Step::RoundComplete(result) => {
+                    return visit(table, result.seats[self.seat].total_net);
+                }
+                Step::NeedDecision { seat, hand_idx, view } if seat == self.seat => {
+                    break (view, hand_idx);
+                }
+                Step::NeedDecision { seat, mut view, .. } => {
+                    view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
+                    Decision::Play(self.strategies[seat].decide(&view, &mut self.seat_rngs[seat]))
+                }
+                // Neither offer changes which cards are dealt, so the choice
+                // that is best for the round is best for the shoe.
+                Step::NeedInsurance { seat, view } if seat == self.seat => {
+                    Decision::Insurance(dealer_has_blackjack_from_view(&view, &table))
+                }
+                Step::NeedEvenMoney { seat, view } if seat == self.seat => {
+                    Decision::EvenMoney(dealer_has_blackjack_from_view(&view, &table))
+                }
+                Step::NeedInsurance { seat, mut view } => {
+                    view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
+                    let rng = &mut self.seat_rngs[seat];
+                    Decision::Insurance(self.strategies[seat].insurance(&view, rng))
+                }
+                Step::NeedEvenMoney { seat, mut view } => {
+                    view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
+                    let rng = &mut self.seat_rngs[seat];
+                    Decision::EvenMoney(self.strategies[seat].even_money(&view, rng))
+                }
+            };
+            step = table.apply(decision, &mut ());
+        };
+
+        if !self.seen.insert(state_key(&table, self.seat, hand_idx)) {
+            return;
+        }
+        for &action in &TIE_BREAK_ORDER {
+            if view.allowed.is_allowed(action) {
+                let mut t = table.clone();
+                let next = t.apply(Decision::Play(action), &mut ());
+                self.explore(t, next, visit);
+            }
+        }
+    }
+
+    /// Forget the states of the last round explored.
+    fn start_round(&mut self) {
+        self.seen.clear();
+    }
+}
+
+fn state_key(table: &Table, seat: usize, hand_idx: usize) -> StateKey {
+    let hands = table.seat_hands(seat);
+    let mut key = [0; MAX_HANDS + 1];
+    let mut cards = 0;
+    for (slot, hand) in key.iter_mut().zip(hands) {
+        cards += hand.cards.len() as u32;
+        *slot = if hand.is_resolved() {
+            // Only what settlement reads. Every busted total loses alike.
+            1 << 31
+                | (hand.best_total() as u32).min(22)
+                | (hand.doubled as u32) << 5
+                | (hand.surrendered as u32) << 6
+        } else {
+            // Also what decides the legal actions: length, pair, split aces.
+            hand.hard_total() as u32
+                | (hand.cards.iter().any(|c| c.value() == 1) as u32) << 5
+                | (hand.cards.len() as u32).min(3) << 6
+                | (hand.is_pair() as u32) << 8
+                | (hand.is_split_hand as u32) << 9
+                | (hand.from_split_aces as u32) << 10
+                | 1 << 30
+        };
+    }
+    // Finished hands settle the same in any order.
+    key[..hand_idx].sort_unstable();
+    key[MAX_HANDS] =
+        cards << 8 | (hand_idx as u32) << 1 | table.is_early_surrender_offer() as u32;
+    key
+}
+
+/// The best total from every position play can reach in one shoe.
+#[derive(Clone)]
+pub(crate) struct ShoePlan {
+    shoe: Shoe,
+    /// Indexed by position. `None`: no line of play the plan knows starts a
+    /// round there.
+    best_from: Vec<Option<f64>>,
+}
+
+impl ShoePlan {
+    /// Solve a shoe from the rounds that can come next, given as tables between
+    /// rounds, keyed by position.
+    pub fn solve(
+        shoe: &Shoe,
+        mut starts: BTreeMap<usize, Table>,
+        ahead: &mut Lookahead,
+        round_cost: f64,
+    ) -> Self {
+        // Forward: find the reachable positions, and for each place a round
+        // from there can end, the most it can win on the way.
+        let mut rounds: Vec<(usize, Vec<(Landing, f64)>)> = Vec::new();
+        while let Some((position, mut table)) = starts.pop_first() {
+            let mut ends: Vec<(Landing, f64)> = Vec::new();
+            ahead.start_round();
+            let step = table.begin_round(&mut ());
+            ahead.explore(table, step, &mut |table, net| {
+                let end = landing(&table);
+                match ends.iter_mut().find(|(e, _)| *e == end) {
+                    Some((_, best)) => *best = best.max(net),
+                    None => ends.push((end, net)),
+                }
+                if let Some(p) = end {
+                    let known = starts.entry(p).or_insert(table);
+                    debug_assert!(known.shoe().cards_dealt() == p && p > position);
+                }
+            });
+            rounds.push((position, ends));
+        }
+
+        // Backward: every round ends further into the shoe than it began.
+        let mut plan = ShoePlan {
+            shoe: shoe.clone(),
+            best_from: vec![None; shoe.total_cards() + 1],
+        };
+        for (position, ends) in rounds.into_iter().rev() {
+            let best = ends
+                .into_iter()
+                .map(|(end, net)| net + plan.best_from(end).expect("solved back to front"))
+                .fold(f64::NEG_INFINITY, f64::max);
+            plan.best_from[position] = Some(best - round_cost);
+        }
+        plan
+    }
+
+    pub fn is_for(&self, shoe: &Shoe) -> bool {
+        self.shoe.is_same_shoe(shoe)
+    }
+
+    /// The best total after a round that ends at `landing`, or `None` if the
+    /// plan does not cover it. Nothing is won past the cut card, because the
+    /// next shoe is unknown.
+    pub fn best_from(&self, landing: Landing) -> Option<f64> {
+        match landing {
+            None => Some(0.0),
+            Some(position) => self.best_from[position],
+        }
+    }
+}
+
+/// One way to finish the round in progress.
+struct Line {
+    action: Action,
+    net: f64,
+    end: Landing,
+}
+
+/// Every way to finish the round in progress, by the action it starts with.
+pub(crate) struct RoundLines {
+    lines: Vec<Line>,
+    /// The table after the round, for each place the round can end before the cut.
+    ends: BTreeMap<usize, Table>,
+}
+
+impl RoundLines {
+    pub fn from(table: &Table, legal: impl Iterator<Item = Action>, ahead: &mut Lookahead) -> Self {
+        let mut found = RoundLines { lines: Vec::new(), ends: BTreeMap::new() };
+        for action in legal {
+            let mut t = table.clone();
+            let next = t.apply(Decision::Play(action), &mut ());
+            ahead.explore(t, next, &mut |table, net| {
+                let end = landing(&table);
+                found.lines.push(Line { action, net, end });
+                if let Some(p) = end {
+                    found.ends.entry(p).or_insert(table);
+                }
+            });
+        }
+        found
+    }
+
+    pub fn covered_by(&self, plan: &ShoePlan) -> bool {
+        self.ends.keys().all(|&p| plan.best_from(Some(p)).is_some())
+    }
+
+    /// The rounds to solve a plan from.
+    pub fn take_ends(&mut self) -> BTreeMap<usize, Table> {
+        std::mem::take(&mut self.ends)
+    }
+
+    /// The action that starts the best line. Ties go to the earlier line.
+    pub fn best_action(&self, plan: &ShoePlan) -> Option<Action> {
+        let mut best: Option<(Action, f64)> = None;
+        for line in &self.lines {
+            let total = line.net + plan.best_from(line.end)?;
+            // The margin keeps rounding of 6:5 payouts from deciding a tie.
+            if best.is_none_or(|(_, b)| total > b + 1e-9) {
+                best = Some((line.action, total));
+            }
+        }
+        best.map(|(action, _)| action)
+    }
+}

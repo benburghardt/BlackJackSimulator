@@ -43,7 +43,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
 | `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
-| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
@@ -345,7 +345,7 @@ Illustrious 18, each applied when the true count reaches its index. One of the
 
 ### FR-STRAT-025 — Whole-shoe oracle plays the best game for a known card order
 
-**Status:** draft
+**Status:** active
 
 **Owner's intent:** an oracle that knows every card in the shoe and its order,
 and plays the theoretically perfect game for that arrangement. It serves as
@@ -354,23 +354,30 @@ training data.
 
 `oracle_shoe` (`FR-STRAT-016`) takes an `objective`:
 
-- `"round"`: the best net for the current round, as today.
+- `"round"` (the default): the best net for the current round.
 - `"shoe"`: the best total net for its seat from the current position to the
   cut card. An optional `round_cost` (default 0) is subtracted for each round
-  played, which finds the plan with the highest average per round.
+  played. At the right cost, about the average it then achieves, this finds
+  the plan with the highest average per round.
+
+`shoe` is the headline oracle in comparisons, by the owner's choice, and the
+one the value-of-information experiments use.
 
 **Constraints:**
 - `shoe` is the ceiling per shoe, not strictly per round, so results report
-  both net per round and net per shoe.
+  both net per round and net per shoe. A shoe cut short by the end of a chunk
+  is left out of the per-shoe figure.
 - A round that ends at or past the cut ends the plan: the next shoe is unknown.
+  So does one that runs out of cards and reshuffles (`FR-ENGINE-009`), though
+  the oracle foresees the refilled cards for the rest of that round.
 - The plan is kept for the shoe, and solved again if play is not where the
   plan expected.
 - An unknown objective is rejected at load. So is `shoe` beside a `random`,
-  `noisy` or `explore` seat, whose play cannot be predicted. The limit of one
-  oracle per table stays.
+  `noisy` or `explore` seat, or any other whose answers do not follow from its
+  view alone. The limit of one oracle per table stays.
+- `round_cost` is 0 or more, and is rejected without `shoe`.
 - Under either objective, the look-ahead gives other seats the same view they
-  get in play. Today it leaves out the hole card, so an `oracle_hole` neighbor
-  is mispredicted (found by reading the code, not reproduced).
+  get in play, hole card included for a seat allowed to see it.
 
 **Acceptance:**
 - Equals brute force on at least 1,000 random small shoes.
@@ -443,8 +450,6 @@ All for the owner:
   `p_insurance`, which wins, or is that an error?
 - Published Illustrious 18 indices are for particular rules. Which source, and
   what should happen under rules it does not cover, such as H17 or one deck?
-- Proposed, awaiting the owner: `shoe` becomes the headline oracle in
-  comparisons (`FR-STRAT-025`). Until then `round` stays the default.
 - The owner's example also chooses each round's bet and can respect a
   bankroll. `FR-STRAT-025` plans play for 1-unit bets. Once M13 adds bets,
   should the oracle choose its own, or plan around its seat's bettor?

@@ -3,8 +3,8 @@ use std::path::Path;
 use bj_core::Rules;
 use bj_strategy::{
     book_card, loader::load_chart_file, ChartStrategy, DealerMimic, ExploreStrategy,
-    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleShoeStrategy, RandomStrategy,
-    Strategy,
+    NoisyStrategy, OracleHoleMode, OracleHoleStrategy, OracleObjective, OracleShoeStrategy,
+    RandomStrategy, Strategy,
 };
 
 use crate::config::{ExperimentConfig, SeatConfig};
@@ -48,7 +48,51 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
             "at most one oracle_shoe seat per table (nested oracles recurse without end)".into(),
         ));
     }
+    reject_unpredictable_neighbors(config, &strategies)?;
     Ok(strategies)
+}
+
+/// A whole-shoe oracle plans rounds ahead, so it must be able to predict every
+/// other seat. [FR-STRAT-025]
+fn reject_unpredictable_neighbors(
+    config: &ExperimentConfig,
+    strategies: &[Box<dyn Strategy>],
+) -> Result<(), SimError> {
+    for seat in config.seats.iter().filter(|s| s.strategy == "oracle_shoe") {
+        if oracle_objective(&seat.params)? == OracleObjective::Round {
+            continue;
+        }
+        if let Some(i) = strategies.iter().position(|s| !s.is_predictable()) {
+            return Err(SimError::Config(format!(
+                "oracle_shoe with objective \"shoe\" cannot share a table with seat {i} ({}): \
+                 its play cannot be predicted",
+                strategies[i].id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The `objective` and `round_cost` params of an `oracle_shoe` seat. [FR-STRAT-025]
+fn oracle_objective(
+    params: &std::collections::HashMap<String, toml::Value>,
+) -> Result<OracleObjective, SimError> {
+    let round_cost = get_f64_param(params, "round_cost", 0.0)?;
+    if !round_cost.is_finite() || round_cost < 0.0 {
+        return Err(SimError::Strategy(format!(
+            "oracle_shoe round_cost must be 0 or more, got {round_cost}"
+        )));
+    }
+    match get_string_param(params, "objective")?.as_deref() {
+        None | Some("round") if params.contains_key("round_cost") => Err(SimError::Strategy(
+            "oracle_shoe round_cost needs objective = \"shoe\"".into(),
+        )),
+        None | Some("round") => Ok(OracleObjective::Round),
+        Some("shoe") => Ok(OracleObjective::Shoe { round_cost }),
+        Some(other) => Err(SimError::Strategy(format!(
+            "oracle_shoe objective must be \"round\" or \"shoe\", got {other:?}"
+        ))),
+    }
 }
 
 /// Resolve a seat config's strategy string + params into a boxed Strategy. [FR-RUN-002]
@@ -121,7 +165,9 @@ pub fn resolve_strategy(
             };
             Ok(Box::new(OracleHoleStrategy::new(rules, mode)))
         }
-        "oracle_shoe" => Ok(Box::new(OracleShoeStrategy::new())),
+        "oracle_shoe" => {
+            Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
+        }
         other => {
             // Try as a .toml file path.
             if other.ends_with(".toml") {
@@ -303,6 +349,57 @@ mod tests {
             params,
         };
         assert!(resolve_strategy(&seat, &default_rules()).is_err());
+    }
+
+    fn oracle_shoe_with(params: &str) -> Result<Box<dyn Strategy>, SimError> {
+        let params = toml::from_str(params).unwrap();
+        resolve_strategy(&SeatConfig { strategy: "oracle_shoe".into(), params }, &default_rules())
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn oracle_shoe_accepts_known_objectives_only() {
+        assert!(oracle_shoe_with("objective = 'round'").is_ok());
+        assert!(oracle_shoe_with("objective = 'shoe'").is_ok());
+        assert!(oracle_shoe_with("objective = 'shoe'\nround_cost = 1.59").is_ok());
+        for bad in [
+            "objective = 'day'",
+            "objective = 1",
+            "objective = 'shoe'\nround_cost = 'a lot'",
+            "objective = 'shoe'\nround_cost = -1",
+            "objective = 'shoe'\nround_cost = inf",
+            "objective = 'round'\nround_cost = 1",
+            "round_cost = 1",
+        ] {
+            assert!(oracle_shoe_with(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// [FR-STRAT-025]
+    #[test]
+    fn whole_shoe_oracle_rejects_unpredictable_neighbors() {
+        let table = |objective: &str, neighbor: &str| {
+            let toml = format!(
+                "[experiment]\nname = 't'\nrounds = 1\nseed = 1\n\
+                 [[seats]]\nstrategy = 'oracle_shoe'\nparams = {{ objective = '{objective}' }}\n\
+                 [[seats]]\n{neighbor}\n"
+            );
+            resolve_seats(&ExperimentConfig::from_toml(&toml).unwrap()).map(|s| s.len())
+        };
+        for neighbor in [
+            "strategy = 'random'",
+            "strategy = 'noisy'\nparams = { base = 'book_card', error_rate = 0.1 }",
+            "strategy = 'explore'\nparams = { base = 'book_card' }",
+        ] {
+            let err = table("shoe", neighbor).unwrap_err().to_string();
+            assert!(err.contains("cannot be predicted"), "{err}");
+            assert_eq!(table("round", neighbor).unwrap(), 2);
+        }
+        for neighbor in ["book_card", "basic_computed", "dealer_mimic", "oracle_hole"] {
+            assert_eq!(table("shoe", &format!("strategy = '{neighbor}'")).unwrap(), 2);
+        }
+        let err = table("round", "strategy = 'oracle_shoe'").unwrap_err().to_string();
+        assert!(err.contains("at most one oracle_shoe"), "{err}");
     }
 
     #[test]
