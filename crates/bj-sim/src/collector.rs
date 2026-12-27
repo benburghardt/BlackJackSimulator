@@ -1,37 +1,90 @@
 //! Collects per-hand and per-decision rows during a chunk. [FR-IO-001] [FR-IO-002]
 
+use std::sync::Arc;
+
 use bj_core::action::Action;
-use bj_core::table::RoundResult;
-use bj_core::view::DecisionView;
+use bj_core::table::{RoundResult, SeatResult, Stake};
+use bj_core::view::{DecisionView, InsuranceView};
+use bj_core::Rules;
+use bj_strategy::counter_ev::CounterEv;
 
 use crate::reference::ReferenceCharts;
 use crate::rows::*;
+use crate::seed::fold;
 
-/// Partial decision row, missing final net values that are only known after settlement.
-#[derive(Debug, Clone)]
-struct PartialDecisionRow {
-    chunk_id: u32,
-    round_in_chunk: u32,
-    seat: u8,
-    hand_idx: u8,
-    decision_idx: u8,
-    strategy_id: String,
-    p_total: u8,
-    p_soft: bool,
-    p_pair: bool,
-    p_num_cards: u8,
-    p_cards: Vec<u8>,
-    dealer_up: u8,
-    is_split_hand: bool,
-    split_depth: u8,
-    allowed_mask: u8,
-    action: u8,
-    book_action: u8,
-    basic_action: u8,
-    rc: i16,
-    tc: f32,
-    cards_remaining: u16,
-    remaining_by_rank: [u16; 10],
+/// The table just before a round's deal.
+#[derive(Debug, Clone, Copy)]
+pub struct RoundStart {
+    pub round_in_chunk: u32,
+    pub shoe_id: u32,
+    pub running_count: i16,
+    pub true_count: f32,
+    pub cards_remaining: usize,
+    /// Session within the chunk and round within the session; `None` without a
+    /// bankroll. [FR-BET-006]
+    pub session: Option<(u32, u32)>,
+}
+
+/// One seat's decisions so far this round, enough to link them.
+#[derive(Debug, Clone, Default)]
+struct SeatTrail {
+    /// Rows of this seat's decisions, in order.
+    rows: Vec<usize>,
+    /// For each hand the seat holds now, the last decision that led to it.
+    last: Vec<Option<u8>>,
+}
+
+/// The feature columns of a play decision, or with `early_offer` of an early
+/// surrender offer. Whatever shows decisions to a player outside the simulator
+/// uses these too, so that both see the same. [FR-IO-020] [FR-RUN-017]
+pub fn play_features(hand_idx: usize, view: &DecisionView, early_offer: bool, stake: Stake) -> DecisionRow {
+    DecisionRow {
+        hand_idx: hand_idx as u8,
+        decision_kind: if early_offer { DecisionKind::EarlySurrender } else { DecisionKind::Play },
+        p_total: view.best_total,
+        p_soft: view.is_soft,
+        p_pair: view.is_pair,
+        p_num_cards: view.num_cards as u8,
+        p_cards: view.cards.iter().map(|c| c.value()).collect(),
+        is_split_hand: view.is_split_hand,
+        split_depth: view.split_depth,
+        num_hands: view.num_hands,
+        dealer_up: view.dealer_up.value(),
+        allowed_mask: if early_offer { EARLY_SURRENDER_MASK } else { view.allowed.bits() as u16 },
+        initial_bet: stake.bet as f32,
+        bankroll_start: finite(stake, stake.bankroll),
+        extra_bets: finite(stake, view.extra_bets as f32),
+        rc: view.running_count,
+        tc: view.true_count,
+        cards_remaining: view.cards_remaining as u16,
+        remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
+        ..DecisionRow::default()
+    }
+}
+
+/// The feature columns of an insurance or even-money offer. [FR-IO-020] [FR-RUN-017]
+pub fn insurance_features(view: &InsuranceView, is_even_money: bool, stake: Stake) -> DecisionRow {
+    let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
+    DecisionRow {
+        hand_idx: 0,
+        decision_kind: if is_even_money { DecisionKind::EvenMoney } else { DecisionKind::Insurance },
+        p_total: view.best_total,
+        p_soft: view.best_total > p_cards.iter().sum(),
+        p_pair: p_cards.len() == 2 && p_cards[0] == p_cards[1],
+        p_num_cards: p_cards.len() as u8,
+        p_cards,
+        num_hands: 1,
+        dealer_up: view.dealer_up.value(),
+        allowed_mask: if is_even_money { EVEN_MONEY_MASK } else { INSURANCE_MASK },
+        initial_bet: stake.bet as f32,
+        bankroll_start: finite(stake, stake.bankroll),
+        extra_bets: finite(stake, ((stake.bankroll - stake.bet) / stake.bet) as f32),
+        rc: view.running_count,
+        tc: view.true_count,
+        cards_remaining: view.cards_remaining as u16,
+        remaining_by_rank: remaining_by_value_to_rank(&view.remaining_by_value),
+        ..DecisionRow::default()
+    }
 }
 
 /// Accumulates `HandRow` and `DecisionRow` vecs for one chunk.
@@ -39,19 +92,22 @@ pub struct RoundCollector {
     pub hand_rows: Vec<HandRow>,
     pub decision_rows: Vec<DecisionRow>,
 
-    // Per-round transient state:
-    partial_decisions: Vec<PartialDecisionRow>,
-    round_in_chunk: u32,
-    rc_start: i16,
-    tc_start: f32,
-    cards_remaining_start: u16,
-    shoe_id: u32,
     chunk_id: u32,
     config_id: u32,
-    collecting_this_round: bool,
+    chunk_seed: u64,
+    strategy_ids: Vec<Arc<str>>,
+    table_sees_hidden: bool,
+    wants_hands: bool,
 
-    // Charts for the reference columns:
+    // Per-round state:
+    round: Option<RoundStart>,
+    fold: u8,
+    stakes: Vec<Stake>,
+    trails: Vec<SeatTrail>,
+
     refs: ReferenceCharts,
+    /// Values every legal action, when asked for. [FR-IO-022]
+    counter_ev: Option<CounterEv>,
     shoe_size: usize,
 }
 
@@ -61,16 +117,18 @@ impl RoundCollector {
         Self {
             hand_rows: Vec::new(),
             decision_rows: Vec::new(),
-            partial_decisions: Vec::new(),
-            round_in_chunk: 0,
-            rc_start: 0,
-            tc_start: 0.0,
-            cards_remaining_start: 0,
-            shoe_id: 0,
             chunk_id,
             config_id: 0,
-            collecting_this_round: false,
+            chunk_seed: 0,
+            strategy_ids: Vec::new(),
+            table_sees_hidden: false,
+            wants_hands: true,
+            round: None,
+            fold: 0,
+            stakes: Vec::new(),
+            trails: Vec::new(),
             refs,
+            counter_ev: None,
             shoe_size,
         }
     }
@@ -81,238 +139,230 @@ impl RoundCollector {
         self
     }
 
+    /// Leave `hand_rows` empty, which saves time when nobody reads them.
+    pub fn without_hands(mut self) -> Self {
+        self.wants_hands = false;
+        self
+    }
+
+    /// Also record the perfect counter's EV of every legal action. [FR-IO-022]
+    pub fn with_counter_ev(mut self, rules: &Rules) -> Self {
+        self.counter_ev = Some(CounterEv::new(rules));
+        self
+    }
+
+    /// Call before the chunk's first round. `table_sees_hidden` tells whether any
+    /// seat sees the hole card or the shoe.
+    pub fn begin_chunk(&mut self, chunk_seed: u64, strategy_ids: &[String], table_sees_hidden: bool) {
+        self.chunk_seed = chunk_seed;
+        self.strategy_ids = strategy_ids.iter().map(|id| id.as_str().into()).collect();
+        self.table_sees_hidden = table_sees_hidden;
+    }
+
     /// Call at the start of a round that should be collected.
-    pub fn begin_round(
-        &mut self,
-        round_in_chunk: u32,
-        rc: i16,
-        tc: f32,
-        cards_remaining: usize,
-        shoe_id: u32,
-    ) {
-        self.collecting_this_round = true;
-        self.round_in_chunk = round_in_chunk;
-        self.rc_start = rc;
-        self.tc_start = tc;
-        self.cards_remaining_start = cards_remaining as u16;
-        self.shoe_id = shoe_id;
-        self.partial_decisions.clear();
+    pub fn begin_round(&mut self, start: RoundStart) {
+        // Rows that share cards or a bankroll must not end up on both sides of a
+        // split of this run into training and validation data. A session starts
+        // with a fresh shoe, so its rounds share cards with no other. [FR-IO-020]
+        let unit = start.session.map_or(start.shoe_id, |(session, _)| session);
+        self.fold = fold(self.chunk_seed, unit);
+        self.round = Some(start);
+    }
+
+    /// Call once the bets are placed, before the first decision. [FR-IO-019]
+    pub fn set_stakes(&mut self, stakes: &[Stake]) {
+        self.stakes.clear();
+        self.stakes.extend_from_slice(stakes);
+        self.trails.resize_with(stakes.len(), SeatTrail::default);
+        for trail in &mut self.trails {
+            trail.rows.clear();
+            trail.last.clear();
+            trail.last.push(None);
+        }
     }
 
     /// Call to skip collection for this round.
     pub fn skip_round(&mut self) {
-        self.collecting_this_round = false;
+        self.round = None;
     }
 
     pub fn is_collecting(&self) -> bool {
-        self.collecting_this_round
+        self.round.is_some()
     }
 
-    /// Record a play decision that took effect: not a declined early surrender.
+    /// Record a play decision, or with `early_offer` the answer to an early
+    /// surrender offer, where any action but `Surrender` declines. `probability`
+    /// is the chance the strategy had of picking `action`. [FR-IO-019] [FR-IO-020]
     pub fn record_decision(
         &mut self,
-        seat: u8,
-        hand_idx: u8,
-        decision_idx: u8,
+        seat: usize,
+        hand_idx: usize,
         view: &DecisionView,
         action: Action,
-        strategy_id: &str,
+        probability: f64,
+        early_offer: bool,
     ) {
-        if !self.collecting_this_round {
-            return;
-        }
-
-        let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
-
-        self.partial_decisions.push(PartialDecisionRow {
-            chunk_id: self.chunk_id,
-            round_in_chunk: self.round_in_chunk,
-            seat,
-            hand_idx,
-            decision_idx,
-            strategy_id: strategy_id.to_string(),
-            p_total: view.best_total,
-            p_soft: view.is_soft,
-            p_pair: view.is_pair,
-            p_num_cards: view.num_cards as u8,
-            p_cards: view.cards.iter().map(|c| c.value()).collect(),
-            dealer_up: view.dealer_up.value(),
-            is_split_hand: view.is_split_hand,
-            split_depth: view.split_depth,
-            allowed_mask: view.allowed.bits(),
-            action: action_to_u8(action),
-            book_action: action_to_u8(self.refs.book_action(view)),
-            basic_action: action_to_u8(self.refs.basic_action(view)),
-            rc: view.running_count,
-            tc: view.true_count,
-            cards_remaining: view.cards_remaining as u16,
-            remaining_by_rank,
+        let code = |action| if early_offer { early_surrender_to_u8(action) } else { action_to_u8(action) };
+        let evs = self.counter_ev.as_mut().map(|ev| {
+            let values = ev.action_values(view);
+            let ev_of = |action| values.get(action).map(|v| v as f32);
+            if early_offer {
+                let declined = Action::ALL.into_iter().filter(|a| *a != Action::Surrender);
+                ActionEvs {
+                    surrender: ev_of(Action::Surrender),
+                    decline: declined.filter_map(ev_of).reduce(f32::max),
+                    ..ActionEvs::default()
+                }
+            } else {
+                ActionEvs {
+                    hit: ev_of(Action::Hit),
+                    stand: ev_of(Action::Stand),
+                    double: ev_of(Action::Double),
+                    split: ev_of(Action::Split),
+                    surrender: ev_of(Action::Surrender),
+                    ..ActionEvs::default()
+                }
+            }
+        });
+        self.push_decision(seat, DecisionRow {
+            action: code(action),
+            action_prob: probability as f32,
+            book_action: code(self.refs.book_action(view)),
+            basic_action: code(self.refs.basic_action(view)),
+            evs: evs.unwrap_or_default(),
+            ..play_features(hand_idx, view, early_offer, self.stakes[seat])
         });
     }
 
-    /// Record an insurance or even-money decision. [FR-IO-002]
+    /// Record an insurance or even-money answer. `probability` is the chance the
+    /// strategy had of giving it. [FR-IO-002] [FR-IO-020]
     pub fn record_insurance_decision(
         &mut self,
-        seat: u8,
-        decision_idx: u8,
+        seat: usize,
+        view: &InsuranceView,
         taken: bool,
         is_even_money: bool,
-        strategy_id: &str,
-        view: &bj_core::view::InsuranceView,
+        probability: f64,
     ) {
-        if !self.collecting_this_round {
-            return;
-        }
-
         // Neither reference chart takes either bet. [FR-IO-007] [FR-IO-017]
         let declined = insurance_to_u8(is_even_money, false);
-        let remaining_by_rank = remaining_by_value_to_rank(&view.remaining_by_value);
-        let p_cards: Vec<u8> = view.cards.iter().map(|c| c.value()).collect();
-
-        self.partial_decisions.push(PartialDecisionRow {
-            chunk_id: self.chunk_id,
-            round_in_chunk: self.round_in_chunk,
-            seat,
-            hand_idx: 0,
-            decision_idx,
-            strategy_id: strategy_id.to_string(),
-            p_total: view.best_total,
-            p_soft: view.best_total > p_cards.iter().sum(),
-            p_pair: p_cards.len() == 2 && p_cards[0] == p_cards[1],
-            p_num_cards: p_cards.len() as u8,
-            p_cards,
-            dealer_up: view.dealer_up.value(),
-            is_split_hand: false,
-            split_depth: 0,
-            allowed_mask: 0,
+        let evs = self.counter_ev.as_ref().map(|ev| {
+            let (decline, take) = ev.insurance_values(view, is_even_money);
+            ActionEvs { decline: Some(decline as f32), take: Some(take as f32), ..ActionEvs::default() }
+        });
+        self.push_decision(seat, DecisionRow {
             action: insurance_to_u8(is_even_money, taken),
+            action_prob: probability as f32,
             book_action: declined,
             basic_action: declined,
-            rc: view.running_count,
-            tc: view.true_count,
-            cards_remaining: view.cards_remaining as u16,
-            remaining_by_rank,
+            evs: evs.unwrap_or_default(),
+            ..insurance_features(view, is_even_money, self.stakes[seat])
         });
     }
 
-    /// Call after a round completes. Builds HandRow entries and backfills decision nets.
-    pub fn finish_round(
-        &mut self,
-        result: &RoundResult,
-        strategy_ids: &[String],
-    ) {
-        if !self.collecting_this_round {
-            return;
+    /// Fill in the columns every kind of decision shares, and link the row to the
+    /// decision it follows from.
+    fn push_decision(&mut self, seat: usize, row: DecisionRow) {
+        let Some(start) = self.round else { return };
+        let trail = &mut self.trails[seat];
+        let idx = trail.rows.len() as u8;
+        let hand = row.hand_idx as usize;
+        let previous = trail.last[hand].replace(idx);
+        // The engine puts the new hand right after the one that was split.
+        if row.decision_kind == DecisionKind::Play && row.action == action_to_u8(Action::Split) {
+            trail.last.insert(hand + 1, Some(idx));
         }
+        trail.rows.push(self.decision_rows.len());
+        self.decision_rows.push(DecisionRow {
+            config_id: self.config_id,
+            chunk_id: self.chunk_id,
+            shoe_id: start.shoe_id,
+            session_in_chunk: start.session.map(|(session, _)| session),
+            round_in_chunk: start.round_in_chunk,
+            seat: seat as u8,
+            decision_idx: idx,
+            prev_decision_idx: previous,
+            fold: self.fold,
+            strategy_id: self.strategy_ids[seat].clone(),
+            table_sees_hidden: self.table_sees_hidden,
+            ..row
+        });
+    }
 
-        let penetration_start = 1.0 - (self.cards_remaining_start as f32 / self.shoe_size as f32);
-        let seats_active = result.seats.iter().filter(|s| !s.hands.is_empty()).count() as u8;
-
-        let dealer_cards: Vec<u8> = result.dealer_cards.iter().map(|c| c.value()).collect();
-        let dealer_hole = if result.dealer_cards.len() >= 2 {
-            result.dealer_cards[1].value()
-        } else {
-            0
-        };
-
-        // Build hand rows and collect per-seat/hand net for backfill.
-        // Map: (seat, hand_idx) -> (hand_net, round_seat_net)
-        let mut hand_nets: Vec<(u8, u8, f32, f32)> = Vec::new();
+    /// Call after a round completes. Builds the hand rows and fills in the
+    /// outcomes of the round's decisions.
+    pub fn finish_round(&mut self, result: &RoundResult) {
+        let Some(start) = self.round.take() else { return };
 
         for (s, seat_result) in result.seats.iter().enumerate() {
-            let strategy_id = &strategy_ids[s];
+            self.fill_outcomes(s, seat_result);
+        }
+        if self.wants_hands {
+            self.push_hands(start, result);
+        }
+    }
 
-            // Collect the first action for the seat's first hand from partial decisions.
-            // Build an action string per hand.
-            let mut hand_action_strings: Vec<String> = vec![String::new(); seat_result.hands.len()];
-            let mut hand_first_actions: Vec<Option<u8>> = vec![None; seat_result.hands.len()];
-            let mut hand_book_first_actions: Vec<Option<u8>> = vec![None; seat_result.hands.len()];
+    /// The hand rows of a round. [FR-IO-001]
+    fn push_hands(&mut self, start: RoundStart, result: &RoundResult) {
+        let penetration_start = 1.0 - (start.cards_remaining as f32 / self.shoe_size as f32);
+        let seats_active = result.seats.iter().filter(|s| !s.hands.is_empty()).count() as u8;
+        let dealer_cards: Vec<u8> = result.dealer_cards.iter().map(|c| c.value()).collect();
 
-            for pd in &self.partial_decisions {
-                if pd.seat == s as u8 && (pd.hand_idx as usize) < seat_result.hands.len() {
-                    let hi = pd.hand_idx as usize;
-                    // Reconstruct action char from code. Insurance and
-                    // even-money answers are not plays. [FR-IO-001]
-                    let ch = match pd.action {
-                        0 => 'H',
-                        1 => 'S',
-                        2 => 'D',
-                        3 => 'P',
-                        4 => 'R',
-                        _ => continue,
-                    };
-                    hand_action_strings[hi].push(ch);
-                    if hand_first_actions[hi].is_none() {
-                        hand_first_actions[hi] = Some(pd.action);
-                        hand_book_first_actions[hi] = Some(pd.book_action);
-                    }
+        for (s, seat_result) in result.seats.iter().enumerate() {
+            let mut plays = vec![(String::new(), None); seat_result.hands.len()];
+            for &row in &self.trails[s].rows {
+                let d = &self.decision_rows[row];
+                // Insurance, even-money and early-surrender answers are not
+                // plays, except for a surrender that was taken. [FR-IO-001]
+                if let Some(action) = Action::ALL.get(d.action as usize) {
+                    let (letters, first) = &mut plays[d.hand_idx as usize];
+                    letters.push(action_to_char(*action));
+                    first.get_or_insert((d.action, d.book_action));
                 }
             }
 
+            let stake = self.stakes[s];
             for (h, hand_result) in seat_result.hands.iter().enumerate() {
                 let p_cards: Vec<u8> = hand_result.cards.iter().map(|c| c.value()).collect();
                 let p_card1 = p_cards.first().copied().unwrap_or(0);
-                let p_card2 = if p_cards.len() >= 2 { p_cards[1] } else { 0 };
-
-                // Compute best_total and is_soft from the final hand
-                let hard_total: u8 = p_cards.iter().sum();
-                let has_ace = p_cards.contains(&1);
-                let best_total = if has_ace && hard_total + 10 <= 21 {
-                    hard_total + 10
-                } else {
-                    hard_total
-                };
-                let is_soft = has_ace && hard_total + 10 <= 21;
-
+                let p_card2 = p_cards.get(1).copied().unwrap_or(0);
+                let (p_final_total, p_soft_final) = best_total(&p_cards);
                 // Start class is based on first two cards
-                let (sc_best, sc_soft, sc_pair) = if p_cards.len() >= 2 {
-                    let ht: u8 = p_card1 + p_card2;
-                    let sc_has_ace = p_card1 == 1 || p_card2 == 1;
-                    let sc_best = if sc_has_ace && ht + 10 <= 21 { ht + 10 } else { ht };
-                    let sc_soft = sc_has_ace && ht + 10 <= 21;
-                    let sc_pair = p_card1 == p_card2;
-                    (sc_best, sc_soft, sc_pair)
-                } else {
-                    (p_card1, false, false)
-                };
-
+                let (start_total, start_soft) = best_total(&p_cards[..p_cards.len().min(2)]);
                 let start_class = compute_start_class(
                     p_card1,
                     p_card2,
-                    sc_best,
-                    sc_soft,
-                    sc_pair,
+                    start_total,
+                    start_soft,
+                    p_card1 == p_card2,
                     hand_result.is_blackjack,
                     hand_result.is_split_hand,
                 );
-
-                let first_action = hand_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
-                let book_first_action = hand_book_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
-                let actions = hand_action_strings.get(h).cloned().unwrap_or_default();
-
-                hand_nets.push((
-                    s as u8,
-                    h as u8,
-                    hand_result.net as f32,
-                    seat_result.total_net as f32,
-                ));
+                let (actions, first) = std::mem::take(&mut plays[h]);
+                let (first_action, book_first_action) = first.unwrap_or((NO_ACTION, NO_ACTION));
 
                 self.hand_rows.push(HandRow {
                     config_id: self.config_id,
                     chunk_id: self.chunk_id,
-                    round_in_chunk: self.round_in_chunk,
-                    shoe_id: self.shoe_id,
+                    shoe_id: start.shoe_id,
+                    session_in_chunk: start.session.map(|(session, _)| session),
+                    round_in_session: start.session.map(|(_, round)| round),
+                    round_in_chunk: start.round_in_chunk,
                     seat: s as u8,
-                    strategy_id: strategy_id.clone(),
                     hand_idx: h as u8,
+                    fold: self.fold,
+                    table_sees_hidden: self.table_sees_hidden,
+                    strategy_id: self.strategy_ids[s].clone(),
+                    initial_bet: stake.bet as f32,
+                    bankroll_start: stake.bankroll.is_finite().then_some(stake.bankroll),
                     split_depth: hand_result.split_depth,
                     p_card1,
                     p_card2,
                     p_cards,
-                    p_final_total: best_total,
-                    p_soft_final: is_soft,
-                    dealer_up: result.dealer_cards[0].value(),
-                    dealer_hole,
+                    p_final_total,
+                    p_soft_final,
+                    dealer_up: dealer_cards[0],
+                    dealer_hole: dealer_cards.get(1).copied().unwrap_or(0),
                     dealer_cards: dealer_cards.clone(),
                     dealer_final_total: result.dealer_total,
                     dealer_bust: result.dealer_total > 21,
@@ -330,59 +380,63 @@ impl RoundCollector {
                     net: hand_result.net as f32,
                     outcome: outcome_to_u8(hand_result.outcome),
                     book_first_action,
-                    rc_start: self.rc_start,
-                    tc_start: self.tc_start,
-                    cards_remaining_start: self.cards_remaining_start,
+                    rc_start: start.running_count,
+                    tc_start: start.true_count,
+                    cards_remaining_start: start.cards_remaining as u16,
                     penetration_start,
                     seats_active,
                 });
             }
         }
+    }
 
-        // Backfill decision rows with hand_net and round_seat_net.
-        for pd in self.partial_decisions.drain(..) {
-            let (hand_net, round_seat_net) = hand_nets
-                .iter()
-                .find(|(s, h, _, _)| *s == pd.seat && *h == pd.hand_idx)
-                .map(|(_, _, hn, rsn)| (*hn, *rsn))
-                .unwrap_or((0.0, 0.0));
-
-            self.decision_rows.push(DecisionRow {
-                config_id: self.config_id,
-                chunk_id: pd.chunk_id,
-                round_in_chunk: pd.round_in_chunk,
-                seat: pd.seat,
-                hand_idx: pd.hand_idx,
-                decision_idx: pd.decision_idx,
-                strategy_id: pd.strategy_id,
-                p_total: pd.p_total,
-                p_soft: pd.p_soft,
-                p_pair: pd.p_pair,
-                p_num_cards: pd.p_num_cards,
-                p_cards: pd.p_cards,
-                dealer_up: pd.dealer_up,
-                is_split_hand: pd.is_split_hand,
-                split_depth: pd.split_depth,
-                allowed_mask: pd.allowed_mask,
-                action: pd.action,
-                book_action: pd.book_action,
-                basic_action: pd.basic_action,
-                rc: pd.rc,
-                tc: pd.tc,
-                cards_remaining: pd.cards_remaining,
-                remaining_by_rank: pd.remaining_by_rank,
-                hand_net,
-                round_seat_net,
-            });
+    /// The outcome columns of one seat's decisions. [FR-IO-020]
+    ///
+    /// A decision's reward is what was settled before any further decision: the
+    /// nets of the hands it was the last to touch, and the insurance bet. Its
+    /// return adds the returns of the decisions that follow from it, so that of a
+    /// split covers every hand it made.
+    fn fill_outcomes(&mut self, seat: usize, result: &SeatResult) {
+        let trail = &self.trails[seat];
+        let mut rewards = vec![0.0; trail.rows.len()];
+        for (hand, last) in result.hands.iter().zip(&trail.last) {
+            if let Some(last) = last {
+                rewards[*last as usize] += hand.net;
+            }
         }
-
-        self.collecting_this_round = false;
+        for (reward, &row) in rewards.iter_mut().zip(&trail.rows) {
+            if self.decision_rows[row].decision_kind == DecisionKind::Insurance {
+                *reward += result.insurance_net;
+            }
+        }
+        let mut returns = rewards.clone();
+        let mut continued = vec![false; returns.len()];
+        for (i, &row) in trail.rows.iter().enumerate().rev() {
+            let d = &mut self.decision_rows[row];
+            if let Some(previous) = d.prev_decision_idx {
+                returns[previous as usize] += returns[i];
+                continued[previous as usize] = true;
+            }
+            d.out_reward = (rewards[i] / result.bet) as f32;
+            d.out_return = (returns[i] / result.bet) as f32;
+            d.out_terminal = !continued[i];
+            d.out_round_done = i + 1 == trail.rows.len();
+            d.out_hand_net = result.hands[d.hand_idx as usize].net as f32;
+            d.out_seat_net = result.total_net as f32;
+        }
     }
+}
 
-    /// Update the shoe ID (call when a shuffle occurs).
-    pub fn set_shoe_id(&mut self, shoe_id: u32) {
-        self.shoe_id = shoe_id;
-    }
+/// `value` for a seat with a bankroll; without one the funds are unlimited.
+fn finite<T>(stake: Stake, value: T) -> Option<T> {
+    stake.bankroll.is_finite().then_some(value)
+}
+
+/// Best total of these card values, and whether it is soft.
+fn best_total(cards: &[u8]) -> (u8, bool) {
+    let hard: u8 = cards.iter().sum();
+    let soft = cards.contains(&1) && hard + 10 <= 21;
+    (if soft { hard + 10 } else { hard }, soft)
 }
 
 #[cfg(test)]
@@ -429,11 +483,20 @@ mod tests {
         let refs = ReferenceCharts::for_rules(&bj_core::Rules::default());
         let mut collector = RoundCollector::new(0, refs, 312);
 
-        collector.begin_round(0, 0, 0.0, 300, 0);
+        collector.begin_chunk(1, &["book_card".to_string()], false);
+        collector.begin_round(RoundStart {
+            round_in_chunk: 0,
+            shoe_id: 0,
+            running_count: 0,
+            true_count: 0.0,
+            cards_remaining: 300,
+            session: None,
+        });
+        collector.set_stakes(&[Stake::UNIT]);
         assert!(collector.is_collecting());
 
         let view = make_test_view(&[TEN, SIX], TWO);
-        collector.record_decision(0, 0, 0, &view, Action::Hit, "book_card");
+        collector.record_decision(0, 0, &view, Action::Hit, 1.0, false);
 
         let result = RoundResult {
             seats: smallvec![SeatResult {
@@ -460,11 +523,13 @@ mod tests {
             shuffled: false,
         };
 
-        collector.finish_round(&result, &["book_card".to_string()]);
+        collector.finish_round(&result);
 
         assert_eq!(collector.hand_rows.len(), 1);
         assert_eq!(collector.decision_rows.len(), 1);
         assert_eq!(collector.hand_rows[0].outcome, outcome_to_u8(Outcome::Bust));
-        assert!((collector.decision_rows[0].hand_net - (-1.0)).abs() < 1e-6);
+        let d = &collector.decision_rows[0];
+        assert_eq!((d.out_hand_net, d.out_reward, d.out_return), (-1.0, -1.0, -1.0));
+        assert!(d.out_terminal && d.out_round_done);
     }
 }

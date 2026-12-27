@@ -206,9 +206,9 @@ surrender, insurance and even money.
 - With the same cards and decisions, a round bet at 5 units nets five times
   the same round bet at 1 unit.
 
-**Notes:** Until M14 changes the output formats, the workbook's "Return/Initial
-Bet" is per initial bet, while mean net, its deviation and every other value in
-the output stay in units per round or per hand.
+**Notes:** Mean net and its deviation are in units per round. Which values are
+per initial bet is said where each is defined: `FR-BET-009`, the workbook sheets
+(`FR-IO-008`) and the table columns (SPEC §9).
 
 **Depends on:** `FR-ENGINE-005`
 
@@ -235,7 +235,8 @@ Definitions:
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
 - N0 and SCORE are left blank when the mean net is not positive, a mean of
-  zero up to rounding error included.
+  zero up to rounding error included, and when every round won the same, which
+  leaves no deviation to measure.
 - Without a bankroll, risk of ruin and drawdown are not reported.
 - They appear in the manifest, the `bjsim run` summary and the Python
   `summary`. With a bankroll the interval of the mean net uses sessions as its

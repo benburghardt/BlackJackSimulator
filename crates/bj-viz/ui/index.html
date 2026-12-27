@@ -34,19 +34,60 @@
         </select>
       </label>
     </header>
-    <p id="error" class="error" hidden></p>
+    <div id="error" class="error" role="alert" hidden>
+      <span id="error-text"></span>
+      <form id="folder-form" class="folder" hidden>
+        <label>
+          Folder you run bjsim in
+          <input id="folder" type="text" size="50" placeholder="for example C:\projects\blackjack" />
+        </label>
+        <button>Open again</button>
+      </form>
+    </div>
     <main>
-      <section class="table">
+      <section class="left">
+        <div class="table">
         <div class="status">
           <div class="round" id="round"></div>
+          <div class="session" id="session"></div>
           <div class="shoe" id="shoe"></div>
         </div>
         <div class="dealer" id="dealer"></div>
         <div class="seats" id="seats"></div>
+        </div>
+        <section class="bankroll">
+          <div class="panel-head">
+            <h2 id="balance-title">Bankroll</h2>
+            <select id="balance-seat" aria-label="Seat whose bankroll is shown" disabled></select>
+            <select id="balance-scope" aria-label="Rounds shown" hidden>
+              <option value="chunk">Whole chunk</option>
+              <option value="session">Latest session</option>
+            </select>
+            <span id="balance-note" class="balance-note"></span>
+          </div>
+          <svg id="balance" class="balance-plot" role="img" tabindex="0"></svg>
+        </section>
       </section>
-      <aside class="log">
-        <h2>Events</h2>
-        <ol id="log" reversed></ol>
+      <aside class="panels">
+        <section class="panel chart">
+          <div class="panel-head">
+            <h2>Strategy chart</h2>
+            <select id="chart-seat" aria-label="Seat whose chart is shown" disabled></select>
+          </div>
+          <div id="chart-source" class="chart-source"></div>
+          <div id="chart-file" class="chart-file" hidden></div>
+          <div id="chart-play" class="chart-play" aria-live="off"></div>
+          <div id="chart-tables" class="chart-tables"></div>
+          <div id="chart-legend" class="legend" hidden>
+            H hit · S stand · P split · Dh, Ds double, else hit or stand · Ph split if doubling after a
+            split is allowed, else hit · Rh, Rs, Rp surrender, else hit, stand or split ·
+            A,A* aces that cannot be split
+          </div>
+        </section>
+        <section class="panel log">
+          <h2>Events</h2>
+          <ol id="log" reversed></ol>
+        </section>
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>

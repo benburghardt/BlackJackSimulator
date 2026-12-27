@@ -3,7 +3,7 @@
 
 use rand::Rng;
 
-use bj_core::{Observer, RoundResult, Stake, Step, Table};
+use bj_core::{GameEvent, Observer, RoundResult, Stake, Step, Table};
 use bj_strategy::{
     BetLimits, BetView, Bettor, FlatBettor, OracleContext, RoundMoney, SeatRng, Strategy,
 };
@@ -32,16 +32,20 @@ impl Session {
     }
 
     fn settle(&mut self, net: f64, bet: f64) {
-        // Payouts are tenths of a unit at the finest (6:5 on whole units). Going
-        // to the nearest one keeps float error from ruining a seat that has
-        // exactly the minimum bet left.
-        self.bankroll = ((self.bankroll + net) * 10.0).round() / 10.0;
+        self.bankroll = bankroll_after(self.bankroll, net);
         self.peak = self.peak.max(self.bankroll);
         self.drawdown = self.drawdown.max(self.peak - self.bankroll);
         self.net += net;
         self.bets += bet;
         self.rounds += 1;
     }
+}
+
+/// Payouts are tenths of a unit at the finest (6:5 on whole units). Going to the
+/// nearest one keeps float error from ruining a seat that has exactly the minimum
+/// bet left.
+pub(crate) fn bankroll_after(bankroll: f64, net: f64) -> f64 {
+    ((bankroll + net) * 10.0).round() / 10.0
 }
 
 /// The money side of a table. The driver calls `shuffle_if_due`, `plan_round`,
@@ -100,8 +104,31 @@ impl Betting {
         self.scheduled
     }
 
+    /// The bets and bankrolls of the round last begun. [FR-IO-019]
+    pub fn stakes(&self) -> &[Stake] {
+        &self.stakes
+    }
+
+    /// The session of the round about to be played, counted within the chunk, and
+    /// the round's place in it. `None` without a bankroll. [FR-IO-019]
+    pub fn session_position(&self) -> Option<(u32, u32)> {
+        let rounds = self.bankroll?.session_rounds;
+        Some(((self.scheduled / rounds) as u32, (self.scheduled % rounds) as u32))
+    }
+
+    /// Each seat's net and total initial bets in the current session. [FR-IO-010]
+    pub(crate) fn session_totals(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.sessions.iter().map(|s| (s.net, s.bets))
+    }
+
     pub fn has_bankroll(&self) -> bool {
         self.bankroll.is_some()
+    }
+
+    /// What each seat had after the last round.
+    #[cfg(test)]
+    pub(crate) fn bankrolls(&self) -> Vec<f64> {
+        self.sessions.iter().map(|s| s.bankroll).collect()
     }
 
     /// Shuffle if the cut card is out or a session starts. The first session
@@ -191,6 +218,13 @@ impl Betting {
                 let wanted = wanted.clamp(self.limits.min, self.limits.max);
                 Stake { bet: (wanted as f64).min(session.bankroll.floor()), bankroll: session.bankroll }
             };
+        }
+        // [FR-VIZ-009]
+        if let Some(b) = self.bankroll.filter(|b| self.scheduled.is_multiple_of(b.session_rounds)) {
+            obs.observe(&GameEvent::SessionStart {
+                bankroll: b.units as f64,
+                min_bet: self.limits.min as f64,
+            });
         }
         table.begin_round_with(&self.stakes, obs)
     }

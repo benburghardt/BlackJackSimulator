@@ -1,6 +1,6 @@
 //! Excel summary workbook writer. [FR-IO-008]
 //!
-//! Produces `summary.xlsx` with the seven sheets defined in SPEC §9.4.
+//! Produces `summary.xlsx` with the sheets of SPEC §9.4.
 
 use std::path::Path;
 
@@ -8,9 +8,9 @@ use rust_xlsxwriter::{
     ConditionalFormat3ColorScale, ConditionalFormatType, Format, Workbook, Worksheet,
 };
 
-use bj_sim::aggregator::{SeatAccumulator, WelfordAccumulator};
+use bj_sim::aggregator::{Estimate, SeatAccumulator, WelfordAccumulator};
 use bj_sim::excel_aggregator::{
-    dealer_up_label, index_to_class, ExcelAccumulator, NUM_CLASSES,
+    dealer_up_label, index_to_class, ExcelAccumulator, DECLINED, NUM_ACTIONS, NUM_CLASSES,
     NUM_DEALER_UP,
 };
 use bj_sim::manifest::Manifest;
@@ -28,7 +28,8 @@ pub fn write_summary(
     let mut workbook = Workbook::new();
 
     write_overview_sheet(&mut workbook, manifest, seat_accumulators)?;
-    write_compare_sheet(&mut workbook, seat_accumulators, &manifest.seats)?;
+    write_betting_sheet(&mut workbook, manifest, seat_accumulators)?;
+    write_compare_sheet(&mut workbook, seat_accumulators, excel_accumulators, &manifest.seats)?;
 
     // One EV_by_situation sheet per seat. [FR-IO-011]
     for (i, ea) in excel_accumulators.iter().enumerate() {
@@ -200,10 +201,90 @@ fn write_overview_sheet(
     Ok(())
 }
 
-/// Compare sheet: pairwise return differences with CIs. [FR-IO-010]
+/// Betting sheet: return per initial bet, N0, SCORE and the results of the
+/// bankroll sessions, with their intervals. Cells of results that do not apply
+/// are empty. [FR-IO-021]
+fn write_betting_sheet(
+    workbook: &mut Workbook,
+    manifest: &Manifest,
+    seats: &[SeatAccumulator],
+) -> Result<(), IoError> {
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Betting")?;
+
+    let dollars = manifest.experiment.dollars_per_unit;
+    let mut headers: Vec<String> =
+        ["Seat", "Strategy", "Rounds", "Mean Initial Bet"].map(String::from).to_vec();
+    for name in ["Return/Initial Bet", "N0", "SCORE"] {
+        headers.extend([name.to_string(), format!("{name} CI Lower"), format!("{name} CI Upper")]);
+    }
+    headers.extend(["Sessions", "Mean Rounds/Session"].map(String::from));
+    for name in ["Risk of Ruin", "Mean Drawdown"] {
+        headers.extend([name.to_string(), format!("{name} CI Lower"), format!("{name} CI Upper")]);
+    }
+    if dollars.is_some() {
+        // [FR-BET-010]
+        headers.extend(["Mean Net ($)", "Mean Initial Bet ($)", "Mean Drawdown ($)"].map(String::from));
+    }
+    write_header_row(sheet, 0, &headers.iter().map(String::as_str).collect::<Vec<_>>())?;
+
+    let (d6, d4, pct) = (dec6_fmt(), dec4_fmt(), pct_fmt());
+    for (i, acc) in seats.iter().enumerate() {
+        let row = i as u32 + 1;
+        let sessions = &acc.sessions;
+        sheet.write_number(row, 0, i as f64)?;
+        sheet.write_string(row, 1, &manifest.seats[i].strategy_id)?;
+        sheet.write_number(row, 2, acc.total_rounds as f64)?;
+        if acc.total_rounds > 0 {
+            sheet.write_number_with_format(row, 3, acc.mean_initial_bet(), &d6)?;
+        }
+        write_estimate(sheet, row, 4, acc.return_per_initial_bet(), &d6)?;
+        write_estimate(sheet, row, 7, acc.n0(), &d4)?;
+        write_estimate(sheet, row, 10, acc.score(), &d4)?;
+        if sessions.count() > 0 {
+            sheet.write_number(row, 13, sessions.count() as f64)?;
+            sheet.write_number_with_format(row, 14, sessions.per_round.x / sessions.count() as f64, &d4)?;
+        }
+        write_estimate(sheet, row, 15, sessions.risk_of_ruin(), &pct)?;
+        write_estimate(sheet, row, 18, sessions.mean_drawdown(), &d4)?;
+        if let Some(per_unit) = dollars {
+            sheet.write_number_with_format(row, 21, acc.net.mean * per_unit, &d4)?;
+            sheet.write_number_with_format(row, 22, acc.mean_initial_bet() * per_unit, &d4)?;
+            if let Some(drawdown) = sessions.mean_drawdown() {
+                sheet.write_number_with_format(row, 23, drawdown.value * per_unit, &d4)?;
+            }
+        }
+    }
+    for c in 0..headers.len() as u16 {
+        sheet.set_column_width(c, 18)?;
+    }
+    sheet.set_freeze_panes(1, 0)?;
+    Ok(())
+}
+
+/// A result and the ends of its interval in three cells, empty where missing.
+fn write_estimate(
+    sheet: &mut Worksheet,
+    row: u32,
+    col: u16,
+    estimate: Option<Estimate>,
+    format: &Format,
+) -> Result<(), IoError> {
+    let Some(e) = estimate else { return Ok(()) };
+    for (c, value) in [Some(e.value), e.ci_95_lower, e.ci_95_upper].into_iter().enumerate() {
+        if let Some(value) = value {
+            sheet.write_number_with_format(row, col + c as u16, value, format)?;
+        }
+    }
+    Ok(())
+}
+
+/// Compare sheet: pairwise differences in return per initial bet, with intervals
+/// that take in how the seats at one table win and lose together. [FR-IO-010]
 fn write_compare_sheet(
     workbook: &mut Workbook,
     seats: &[SeatAccumulator],
+    excel_accumulators: &[ExcelAccumulator],
     manifest_seats: &[bj_sim::manifest::ManifestSeat],
 ) -> Result<(), IoError> {
     let sheet = workbook.add_worksheet();
@@ -214,7 +295,7 @@ fn write_compare_sheet(
         "Strategy A",
         "Seat B",
         "Strategy B",
-        "Mean Diff (A−B)",
+        "Return Diff (A−B)",
         "CI Lower",
         "CI Upper",
         "Significant?",
@@ -223,49 +304,16 @@ fn write_compare_sheet(
 
     let d6 = dec6_fmt();
     let mut row = 1u32;
-
     for i in 0..seats.len() {
-        for j in (i + 1)..seats.len() {
-            let diff = seats[i].net.mean - seats[j].net.mean;
-
-            // Approximate CI for difference of means:
-            // SE(diff) = sqrt(var_i/n_i + var_j/n_j)
-            let se_diff = {
-                let var_i = if seats[i].net.count >= 2 {
-                    seats[i].net.sample_variance() / seats[i].net.count as f64
-                } else {
-                    0.0
-                };
-                let var_j = if seats[j].net.count >= 2 {
-                    seats[j].net.sample_variance() / seats[j].net.count as f64
-                } else {
-                    0.0
-                };
-                (var_i + var_j).sqrt()
-            };
-
-            let ci_half = 1.96 * se_diff;
-            let ci_lower = diff - ci_half;
-            let ci_upper = diff + ci_half;
-            let significant = ci_lower > 0.0 || ci_upper < 0.0;
-
+        for (pair, j) in excel_accumulators[i].pairs.iter().zip(i + 1..) {
+            let difference = pair.difference(seats[i].bet_samples(), seats[j].bet_samples());
             sheet.write_number(row, 0, i as f64)?;
             sheet.write_string(row, 1, &manifest_seats[i].strategy_id)?;
             sheet.write_number(row, 2, j as f64)?;
             sheet.write_string(row, 3, &manifest_seats[j].strategy_id)?;
-            sheet.write_number_with_format(row, 4, diff, &d6)?;
-            sheet.write_number_with_format(row, 5, ci_lower, &d6)?;
-            sheet.write_number_with_format(row, 6, ci_upper, &d6)?;
-            sheet.write_string(
-                row,
-                7,
-                if significant {
-                    "Yes"
-                } else {
-                    "Not significant"
-                },
-            )?;
-
+            write_estimate(sheet, row, 4, difference, &d6)?;
+            let significant = difference.is_some_and(excludes_zero);
+            sheet.write_string(row, 7, if significant { "Yes" } else { "Not significant" })?;
             row += 1;
         }
     }
@@ -275,6 +323,10 @@ fn write_compare_sheet(
     }
 
     Ok(())
+}
+
+fn excludes_zero(e: Estimate) -> bool {
+    e.ci_95_lower.is_some_and(|l| l > 0.0) || e.ci_95_upper.is_some_and(|u| u < 0.0)
 }
 
 /// EV_by_situation sheet: grid of mean net by (start_class × dealer_up). [FR-IO-011]
@@ -358,7 +410,8 @@ fn write_ev_by_situation_sheet(
     Ok(())
 }
 
-/// Action_EV sheet for explore seats: mean net per (situation, action). [FR-IO-012]
+/// Action_EV sheet for explore seats: EV per initial bet of each action in each
+/// situation. [FR-IO-012]
 fn write_action_ev_sheet(
     workbook: &mut Workbook,
     ea: &ExcelAccumulator,
@@ -396,6 +449,8 @@ fn write_action_ev_sheet(
         "Split N",
         "Surrender EV",
         "Surrender N",
+        "Decline Surrender EV",
+        "Decline Surrender N",
     ];
     for (c, h) in headers_row.iter().enumerate() {
         sheet.write_string_with_format(0, c as u16, *h, &hdr)?;
@@ -413,12 +468,13 @@ fn write_action_ev_sheet(
             sheet.write_string(row, 0, index_to_class(class_idx))?;
             sheet.write_string(row, 1, dealer_up_label(d_col))?;
 
-            for (a, acc) in cell.iter().enumerate() {
-                let ev_col = (2 + a * 2) as u16;
-                let n_col = (3 + a * 2) as u16;
-                if acc.count > 0 {
-                    sheet.write_number_with_format(row, ev_col, acc.mean, &d6)?;
-                    sheet.write_number(row, n_col, acc.count as f64)?;
+            let declined = (cell[DECLINED].count > 0).then_some(cell[DECLINED].mean);
+            let evs = ea.action_evs(class_idx, d_col);
+            for a in 0..=NUM_ACTIONS {
+                let ev = if a == DECLINED { declined } else { evs[a] };
+                if let Some(ev) = ev {
+                    sheet.write_number_with_format(row, (2 + a * 2) as u16, ev, &d6)?;
+                    sheet.write_number(row, (3 + a * 2) as u16, cell[a].count as f64)?;
                 }
             }
             row += 1;
@@ -432,12 +488,14 @@ fn write_action_ev_sheet(
     Ok(())
 }
 
-/// Count_buckets sheet: return by integer true-count bucket. [FR-IO-013]
+/// Count_buckets sheet: return per initial bet, and the bets, by integer
+/// true-count bucket. [FR-IO-013] [FR-IO-021]
 fn write_count_buckets_sheet(
     workbook: &mut Workbook,
     excel_accumulators: &[ExcelAccumulator],
     manifest: &Manifest,
 ) -> Result<(), IoError> {
+    const COLUMNS: usize = 4; // per seat
     let sheet = workbook.add_worksheet();
     sheet.set_name("Count_buckets")?;
 
@@ -455,9 +513,9 @@ fn write_count_buckets_sheet(
     // Header
     sheet.write_string_with_format(0, 0, "TC Bucket", &hdr)?;
     for (i, ms) in manifest.seats.iter().enumerate() {
-        let mean_col = (1 + i * 3) as u16;
-        let ci_col = (2 + i * 3) as u16;
-        let n_col = (3 + i * 3) as u16;
+        let mean_col = (1 + i * COLUMNS) as u16;
+        let ci_col = (2 + i * COLUMNS) as u16;
+        let n_col = (3 + i * COLUMNS) as u16;
         sheet.write_string_with_format(
             0,
             mean_col,
@@ -471,6 +529,7 @@ fn write_count_buckets_sheet(
             &hdr,
         )?;
         sheet.write_string_with_format(0, n_col, format!("S{} N", i), &hdr)?;
+        sheet.write_string_with_format(0, n_col + 1, format!("S{} Mean Bet", i), &hdr)?;
     }
 
     for (r, &bucket) in all_buckets.iter().enumerate() {
@@ -478,15 +537,16 @@ fn write_count_buckets_sheet(
         sheet.write_number(row, 0, bucket as f64)?;
 
         for (i, ea) in excel_accumulators.iter().enumerate() {
-            let mean_col = (1 + i * 3) as u16;
-            let ci_col = (2 + i * 3) as u16;
-            let n_col = (3 + i * 3) as u16;
+            let mean_col = (1 + i * COLUMNS) as u16;
+            let ci_col = (2 + i * COLUMNS) as u16;
+            let n_col = (3 + i * COLUMNS) as u16;
 
             if let Some(acc) = ea.count_buckets.get(&bucket) {
                 if acc.count > 0 {
                     sheet.write_number_with_format(row, mean_col, acc.mean, &d6)?;
                     sheet.write_number_with_format(row, ci_col, acc.ci_95_half(), &d6)?;
                     sheet.write_number(row, n_col, acc.count as f64)?;
+                    sheet.write_number_with_format(row, n_col + 1, ea.count_bets[&bucket].mean, &d6)?;
                 }
             }
         }
@@ -495,8 +555,8 @@ fn write_count_buckets_sheet(
     // Set column widths
     sheet.set_column_width(0, 12)?;
     for i in 0..manifest.seats.len() {
-        for offset in 0..3 {
-            sheet.set_column_width((1 + i * 3 + offset) as u16, 16)?;
+        for offset in 0..COLUMNS {
+            sheet.set_column_width((1 + i * COLUMNS + offset) as u16, 16)?;
         }
     }
 
@@ -550,6 +610,10 @@ fn write_sweep_sheet(
         "95% CI Lower",
         "95% CI Upper",
         "Significant",
+        "Mean Initial Bet",
+        "SCORE",
+        "Risk of Ruin",
+        "Mean Drawdown",
     ];
     headers.extend(metrics);
     write_header_row(sheet, 0, &headers)?;
@@ -568,26 +632,35 @@ fn write_sweep_sheet(
                 };
             }
             let c = first_metric;
-            let ci = acc.mean_net_ci_half();
-            // The return and its CI are per initial bet. The CI takes the mean bet
-            // as given, which is exact for flat bets only. [FR-BET-008]
-            let bet = acc.mean_initial_bet();
             let per_wagered = if acc.total_wagered > 0.0 {
                 acc.net.mean * acc.total_rounds as f64 / acc.total_wagered
             } else {
                 0.0
             };
+            let value = |e: Option<Estimate>| e.map(|e| e.value);
             sheet.write_number(row, c, seat as f64)?;
             sheet.write_string(row, c + 1, &p.strategy_ids[seat])?;
             sheet.write_number(row, c + 2, acc.total_rounds as f64)?;
-            sheet.write_number_with_format(row, c + 3, acc.net.mean / bet, &d6)?;
             sheet.write_number_with_format(row, c + 4, per_wagered, &d6)?;
             sheet.write_number_with_format(row, c + 5, acc.net.std_dev(), &d6)?;
-            sheet.write_number_with_format(row, c + 6, (acc.net.mean - ci) / bet, &d6)?;
-            sheet.write_number_with_format(row, c + 7, (acc.net.mean + ci) / bet, &d6)?;
-            // Whether the CI on the return excludes 0.
-            let sig = acc.net.mean - ci > 0.0 || acc.net.mean + ci < 0.0;
+            // The interval counts the spread of the bets as well as of the nets.
+            // [FR-IO-021]
+            let ret = acc.return_per_initial_bet();
+            let sig = ret.is_some_and(excludes_zero);
             sheet.write_string(row, c + 8, if sig { "yes" } else { "not significant" })?;
+            for (col, number) in [
+                (3, value(ret)),
+                (6, ret.and_then(|e| e.ci_95_lower)),
+                (7, ret.and_then(|e| e.ci_95_upper)),
+                (9, ret.map(|_| acc.mean_initial_bet())),
+                (10, value(acc.score())),
+                (11, value(acc.sessions.risk_of_ruin())),
+                (12, value(acc.sessions.mean_drawdown())),
+            ] {
+                if let Some(number) = number {
+                    sheet.write_number_with_format(row, c + col, number, &d6)?;
+                }
+            }
             row += 1;
         }
     }

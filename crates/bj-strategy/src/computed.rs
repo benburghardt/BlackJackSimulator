@@ -4,7 +4,7 @@ use bj_core::rules::{HoleCardRule, Rules};
 
 use crate::chart::CompiledChart;
 use crate::ev::{
-    action_evs, dealer_dist, pair_cell_code, ActionEvs, Composition, DealerCache, PlayerCache,
+    action_evs, dealer_dist, ev_split, pair_cell_code, ActionEvs, Composition, DealerCache, PlayerCache,
     PlayerState,
 };
 
@@ -14,6 +14,32 @@ use crate::ev::{
 /// EV calculation on the full shoe minus the visible initial cards. A hard total
 /// is averaged over the two-card hands that make it. [FR-STRAT-012]
 pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
+    solve(rules, None)
+}
+
+/// The EVs behind one chart cell, per initial bet. [FR-STRAT-011]
+#[derive(Debug, Clone)]
+pub struct CellEvs {
+    /// Best total. A pair of aces is a soft 12.
+    pub total: u8,
+    pub soft: bool,
+    /// A cell of the pair rows, for a hand that may be split.
+    pub pair: bool,
+    /// Ace is 1.
+    pub dealer_up: u8,
+    pub evs: ActionEvs,
+    /// For pairs.
+    pub split: Option<f64>,
+}
+
+/// The EVs that `compute_basic_chart` weighs, for every cell it fills.
+pub fn compute_cell_evs(rules: &Rules) -> Vec<CellEvs> {
+    let mut cells = Vec::new();
+    solve(rules, Some(&mut cells));
+    cells
+}
+
+fn solve(rules: &Rules, mut cells: Option<&mut Vec<CellEvs>>) -> CompiledChart {
     let mut chart = CompiledChart {
         id: "basic_computed".to_string(),
         name: "Computed Basic Strategy".to_string(),
@@ -45,6 +71,17 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
             let code =
                 pair_cell_code(pair_value, &comp, up_value, &dd, rules, &mut player_cache);
             chart.pairs[idx][col] = code;
+            if let Some(cells) = &mut cells {
+                let pair = PlayerState { hard_total: pair_value * 2, is_soft: pair_value == 1, num_cards: 2 };
+                cells.push(CellEvs {
+                                        total: pair.best_total(),
+                    soft: pair.is_soft,
+                    pair: true,
+                    dealer_up: up_value,
+                    evs: action_evs(pair, &comp, up_value, &dd, rules, &mut player_cache),
+                    split: Some(ev_split(pair_value, &comp, up_value, &dd, rules, &mut player_cache)),
+                });
+            }
         }
 
         // --- Soft hands: 12–21 (A + N where N = total - 11) ---
@@ -65,8 +102,18 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
                 num_cards: 2,
             };
             let mut player_cache = PlayerCache::new();
-            chart.soft[idx][col] =
-                action_evs(player, &comp, up_value, &dd, rules, &mut player_cache).best_code();
+            let evs = action_evs(player, &comp, up_value, &dd, rules, &mut player_cache);
+            chart.soft[idx][col] = evs.best_code();
+            if let Some(cells) = &mut cells {
+                cells.push(CellEvs {
+                    total: soft_total,
+                    soft: true,
+                    pair: false,
+                    dealer_up: up_value,
+                    evs,
+                    split: None,
+                });
+            }
         }
 
         // --- Hard hands: 4–20 (no two cards make a hard 21, which always stands) ---
@@ -79,6 +126,7 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
             // the hands, weighted by how often each is dealt against this
             // up-card (and, after a peek, by how often play then goes on).
             let mut evs = ActionEvs::ZERO;
+            let mut weights = 0.0;
             for (c1, c2) in hands {
                 let mut comp = Composition::full_shoe(rules.decks);
                 comp.remove(up_value as usize);
@@ -98,8 +146,21 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
                 let hand_evs =
                     action_evs(player, &comp, up_value, &dd, rules, &mut PlayerCache::new());
                 evs.add_weighted(&hand_evs, weight);
+                weights += weight;
             }
             chart.hard[idx][col] = evs.best_code();
+            if let Some(cells) = &mut cells {
+                let mut mean = ActionEvs::ZERO;
+                mean.add_weighted(&evs, 1.0 / weights);
+                cells.push(CellEvs {
+                    total: hard_total,
+                    soft: false,
+                    pair: false,
+                    dealer_up: up_value,
+                    evs: mean,
+                    split: None,
+                });
+            }
         }
     }
 
@@ -170,6 +231,31 @@ mod tests {
         assert!(doubles(DoubleOn::AnyTwo) > 0);
         assert_eq!(doubles(DoubleOn::NineToEleven), 0);
         assert_eq!(doubles(DoubleOn::TenEleven), 0);
+    }
+
+    /// The EVs shown are those the chart was chosen by. [FR-STRAT-011]
+    #[test]
+    fn cell_evs_are_the_charts() {
+        let rules = Rules { surrender: bj_core::rules::SurrenderRule::Late, ..Rules::default() };
+        let chart = compute_basic_chart(&rules);
+        let cells = compute_cell_evs(&rules);
+        assert_eq!(cells.len(), 10 * (10 + 10 + 17));
+        for c in cells {
+            let col = if c.dealer_up == 1 { 9 } else { c.dealer_up as usize - 2 };
+            let row = if c.soft { c.total - 12 } else { c.total - 4 } as usize;
+            if !c.pair {
+                let cell = if c.soft { chart.soft[row][col] } else { chart.hard[row][col] };
+                assert_eq!(cell, c.evs.best_code(), "{c:?}");
+                continue;
+            }
+            let value = if c.soft { 1 } else { c.total / 2 };
+            let others = [Some(c.evs.stand), Some(c.evs.hit), c.evs.double, c.evs.surrender];
+            let best = others.into_iter().flatten().fold(f64::MIN, f64::max);
+            let cell = chart.pairs[value as usize - 1][col];
+            // `Rp` surrenders and splits only where it cannot.
+            let splits = cell.is_split() && cell != CellCode::Rp;
+            assert_eq!(splits, c.split.unwrap() > best, "{c:?}");
+        }
     }
 
     #[test]

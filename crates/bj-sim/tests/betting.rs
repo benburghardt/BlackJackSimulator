@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use bj_core::{Action, Decision, GameEvent, Stake, Step, Table};
 use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::resolve::resolve_seats;
-use bj_sim::seed::{derive_chunk_seed, splitmix64};
+use bj_sim::seed::{chunk_rngs, derive_chunk_seed};
 use bj_sim::{
     run_experiment, write_event_log, AgentEnv, BankrollConfig, Betting, BettingConfig, EnvStep,
     ExperimentConfig, ExperimentResult, HandRow, Player, RunReplay,
 };
-use bj_strategy::{OracleContext, Privileges, SeatRng};
+use bj_strategy::{OracleContext, Privileges};
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
@@ -308,7 +308,7 @@ fn viewer_handles_chunks_that_end_early() {
     let mut log = Vec::new();
     write_event_log(&config, u64::MAX, &mut log).unwrap();
     let log = String::from_utf8(log).unwrap();
-    assert!(log.starts_with("{\"bjsim_events\":2"), "{}", &log[..40]);
+    assert!(log.starts_with("{\"bjsim_events\":3"), "{}", &log[..40]);
     let now = chrono::Utc::now();
     let manifest = bj_sim::Manifest::build(&config, &result, now, now, 1, toml).to_json();
     let lengths: Vec<u64> =
@@ -338,6 +338,101 @@ fn viewer_handles_chunks_that_end_early() {
         let view = p.frame().view;
         assert!(view.round_over && view.round == lengths[0] - 1, "{name}: {}", view.round);
     }
+}
+
+/// Every row's hand, bet and session is the one the viewer shows, from a log and
+/// from the run. [FR-VIZ-009] [FR-VIZ-004] [FR-IO-019]
+#[test]
+fn viewer_shows_the_recorded_hands_and_bankrolls() {
+    const RANDOM: &str = "strategy = \"random\"\np_insurance = 0.5\nbettor = { type = \"flat\", units = 3 }";
+    const MARTINGALE: &str = "strategy = \"illustrious_18\"\nbettor = \"martingale\"";
+    const ORACLE: &str = "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true";
+    let funds = "[bankroll]\nunits = 20\nsession_rounds = 25";
+    let limits = "[betting]\nmax_bet = 8";
+    let early = "[rules]\nsurrender = \"early_all\"\neven_money_offered = true\nblackjack_payout = 1.2";
+    for (tables, seats) in [
+        (format!("{early}\n{limits}\n{funds}"), vec![RANDOM, BOOK_FLAT_5, MARTINGALE]),
+        (format!("[rules]\nsurrender = \"late\"\nhole_card = \"enhc\"\n{limits}\n{funds}"), vec![RANDOM, MARTINGALE]),
+        (format!("[rules]\ndecks = 1\n{limits}\n{funds}"), vec![ORACLE]),
+        (format!("{early}\n{limits}"), vec![RANDOM, MARTINGALE]),
+    ] {
+        let toml = text("rounds = 200\nchunk_rounds = 100", &tables, &seats);
+        let config = ExperimentConfig::from_toml(&toml).unwrap();
+        let (result, chunks) = run(&config);
+        let mut log = Vec::new();
+        write_event_log(&config, u64::MAX, &mut log).unwrap();
+        let now = chrono::Utc::now();
+        let manifest = bj_sim::Manifest::build(&config, &result, now, now, 1, toml).to_json();
+
+        for (name, file) in [("events.jsonl", String::from_utf8(log).unwrap()), ("manifest.json", manifest)] {
+            let mut p = Player::open(name, &file).unwrap();
+            let mut rows = chunks.values().flatten().peekable();
+            let mut before = Vec::new();
+            while !p.frame().at_end {
+                let e = p.step(1).unwrap().remove(0);
+                let view = p.frame().view;
+                if !view.round_over {
+                    before = view.seats.iter().map(|s| s.balance).collect();
+                }
+                if !matches!(e.event, GameEvent::RoundEnd) {
+                    continue;
+                }
+                for (s, seat) in view.seats.iter().enumerate() {
+                    for (h, hand) in seat.hands.iter().enumerate() {
+                        let r = rows.next().unwrap();
+                        let at = (r.chunk_id as u64, r.round_in_chunk as u64, r.seat as usize, r.hand_idx as usize);
+                        assert_eq!(at, (e.chunk, view.round, s, h), "{name}");
+                        assert_eq!(r.p_final_total, hand.total);
+                        assert_eq!((r.initial_bet, r.bet), (seat.bet as f32, hand.bet as f32), "{at:?}");
+                        assert_eq!((r.net, r.insured), (hand.net.unwrap() as f32, seat.insured == Some(true)));
+                        let session = view.session.as_ref();
+                        assert_eq!(r.session_in_chunk, session.map(|s| s.number as u32));
+                        assert_eq!(r.round_in_session, session.map(|s| s.round as u32));
+                        assert_eq!(r.bankroll_start, session.map(|_| before[s]), "{at:?}");
+                    }
+                }
+            }
+            assert!(rows.next().is_none(), "{name}");
+        }
+    }
+}
+
+/// Twelve rounds in two sessions, written by the simulator as it was at the end
+/// of M13: version 2, which does not mention the bankroll of 12 units. Two
+/// `random` seats bet 5 units and 1 unit, with blackjacks paying 6:5.
+const M13_LOG: &str = include_str!("fixtures/m13_bankroll_events.jsonl");
+
+/// Nothing here depends on dealing the same cards again. [FR-IO-016] [FR-VIZ-007]
+/// [FR-VIZ-009]
+#[test]
+fn a_log_written_by_m13_still_plays() {
+    let mut p = Player::open("events.jsonl", M13_LOG).unwrap();
+    assert!(!p.bankrolls_known());
+    let mut won = [0.0; 2];
+    let mut sat_out = Vec::new();
+    while !p.frame().at_end {
+        let e = p.step(1).unwrap().remove(0);
+        match e.event {
+            GameEvent::Settle { seat, net, .. } => won[seat as usize] += net,
+            GameEvent::InsuranceTaken { taken: true, .. } => panic!("the check below leaves insurance out"),
+            GameEvent::RoundEnd => {
+                let view = p.frame().view;
+                assert!(view.session.is_none());
+                for (seat, won) in view.seats.iter().zip(won) {
+                    assert!((seat.balance - won).abs() < 1e-9 && !seat.ruined);
+                }
+                if view.seats[0].bet == 0.0 {
+                    sat_out.push(view.round);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Ruined in both sessions, and back in between.
+    assert_eq!(sat_out, [3, 4, 5, 9, 10, 11]);
+    // One line over both sessions, since the log does not tell them apart.
+    let chart = p.balance_chart(0, false, 600).unwrap();
+    assert_eq!((chart.bankroll, chart.to, chart.stretches.len()), (None, 12, 1));
 }
 
 /// A live table deals on past its experiment's rounds, sessions and all, so
@@ -379,7 +474,7 @@ fn agent_environment_bets_like_a_run() {
             break;
         }
         let reward = loop {
-            let action = if obs.total < 17 { Action::Hit } else { Action::Stand };
+            let action = if obs.features.p_total < 17 { Action::Hit } else { Action::Stand };
             match env.step(action).unwrap() {
                 EnvStep::Decision(next) => obs = next,
                 EnvStep::Done { reward, .. } => break reward,
@@ -456,7 +551,7 @@ fn whole_shoe_oracle_loads_only_where_its_plan_holds() {
 fn shoe_oracle_plays_alike_whatever_its_bettor_bets() {
     let hands = |bettor: &str| {
         let seat = format!("{SHOE_ORACLE}\nbettor = \"{bettor}\"");
-        let config = load("rounds = 1500\nchunk_rounds = 500", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
+        let config = load("rounds = 12000\nchunk_rounds = 1000", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
         let (_, chunks) = run(&config.unwrap());
         let mut bets = std::collections::BTreeSet::new();
         let hands: Vec<_> = chunks
@@ -614,10 +709,7 @@ const EVERY_STRATEGY: [&str; 14] = [
 fn nets_without_betting(config: &ExperimentConfig) -> Vec<Vec<u64>> {
     let mut strategies = resolve_seats(config).unwrap();
     let seed = derive_chunk_seed(config.seed, 0);
-    let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(seed);
-    let mut rngs: Vec<SeatRng> = (0..strategies.len() as u64)
-        .map(|i| SeatRng::seed_from_u64(splitmix64(seed.wrapping_add(i + 1))))
-        .collect();
+    let (mut shoe_rng, mut rngs) = chunk_rngs(seed, strategies.len());
     let mut table = Table::new(config.rules.clone());
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
     let mut nets = vec![Vec::new(); strategies.len()];

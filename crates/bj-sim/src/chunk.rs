@@ -1,17 +1,16 @@
-use rand::SeedableRng;
-use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
+use bj_core::rules::MAX_SEATS;
 use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
 use crate::betting::Betting;
-use crate::collector::RoundCollector;
+use crate::collector::{RoundCollector, RoundStart};
 use crate::reference::ReferenceCharts;
-use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket};
+use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket, DECLINED, NUM_ACTIONS};
 use crate::rows::compute_start_class;
-use crate::seed::{derive_chunk_seed, splitmix64};
+use crate::seed::{chunk_rngs, derive_chunk_seed};
 
 /// Result of running a single chunk of rounds. [FR-RUN-004]
 #[derive(Debug, Clone)]
@@ -45,16 +44,39 @@ pub(crate) fn wire_privileges(
     }
 }
 
-/// Take the next `decision_idx` of a hand. Every answer a seat gives for a hand
-/// counts, insurance included, so decision keys are unique. [FR-IO-002]
-fn next_decision_idx(counters: &mut [Vec<u8>], seat: usize, hand_idx: usize) -> u8 {
-    let hands = &mut counters[seat];
-    if hands.len() <= hand_idx {
-        hands.resize(hand_idx + 1, 0);
+/// The chance a seat had of answering as it did. Only strategies that draw their
+/// answers are asked: the others were certain of them. [FR-IO-020]
+fn chance(
+    table: &Table,
+    strats: &mut [Box<dyn Strategy>],
+    seat_rngs: &[SeatRng],
+    seat: usize,
+    ask: impl FnOnce(&mut dyn Strategy) -> f64,
+) -> f64 {
+    if strats[seat].is_predictable() {
+        return 1.0;
     }
-    let idx = hands[hand_idx];
-    hands[hand_idx] += 1;
-    idx
+    if strats[seat].privileges().contains(Privileges::SHOE_ORDER) {
+        // Deciding used up the oracle's context.
+        wire_privileges(table, strats, seat_rngs, seat, &mut None);
+    }
+    ask(&mut *strats[seat])
+}
+
+/// Add one sample of (net, initial bets) per seat to every pair of seats.
+fn push_pairs(ea: &mut [ExcelAccumulator], samples: impl Iterator<Item = (f64, f64)>) {
+    let mut seats = [(0.0, 0.0); MAX_SEATS];
+    let mut n = 0;
+    for sample in samples {
+        seats[n] = sample;
+        n += 1;
+    }
+    for (a, ea) in ea.iter_mut().enumerate() {
+        ea.pairs.resize_with(n - a - 1, Default::default);
+        for (pair, other) in ea.pairs.iter_mut().zip(&seats[a + 1..n]) {
+            pair.push(seats[a], *other);
+        }
+    }
 }
 
 /// Run a single chunk of simulation rounds. [FR-RUN-004]
@@ -67,7 +89,8 @@ fn next_decision_idx(counters: &mut [Vec<u8>], seat: usize, hand_idx: usize) -> 
 /// than `chunk_rounds` rounds. [NFR-BET-001]
 ///
 /// When `collector` is `Some`, per-hand and per-decision data is recorded
-/// for rounds matching the `sample_every` gate. [FR-IO-004] [NFR-IO-001]
+/// for rounds matching the `sample_every` gate. Recording never changes what is
+/// played. [FR-IO-004] [NFR-IO-001]
 #[allow(clippy::too_many_arguments)]
 pub fn run_chunk(
     rules: &Rules,
@@ -84,24 +107,17 @@ pub fn run_chunk(
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
 
-    // Create shoe RNG from chunk seed.
-    let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(chunk_seed);
-
-    // Create per-seat RNGs from deterministic derivations.
-    let mut seat_rngs: Vec<SeatRng> = (0..num_seats)
-        .map(|seat_idx| {
-            let seat_seed = splitmix64(chunk_seed.wrapping_add(seat_idx as u64 + 1));
-            Xoshiro256PlusPlus::seed_from_u64(seat_seed)
-        })
-        .collect();
+    let (mut shoe_rng, mut seat_rngs) = chunk_rngs(chunk_seed, num_seats);
 
     // Clone strategies for this chunk (each chunk gets independent instances).
     let mut strats: Vec<Box<dyn Strategy>> = strategies.to_vec();
 
     let mut betting = betting.clone();
 
-    // Collect strategy IDs for the collector.
-    let strategy_ids: Vec<String> = strats.iter().map(|s| s.id().to_string()).collect();
+    if let Some(ref mut coll) = collector {
+        let ids: Vec<String> = strats.iter().map(|s| s.id().to_string()).collect();
+        coll.begin_chunk(chunk_seed, &ids, strats.iter().any(|s| s.privileges() != Privileges::NONE));
+    }
 
     // Create accumulators.
     let mut accumulators: Vec<SeatAccumulator> =
@@ -114,16 +130,14 @@ pub fn run_chunk(
     let mut shoe_id: u32 = 0;
     let mut shoe_net = vec![0.0; num_seats]; // this shoe so far, per seat
 
-    // Per-hand decision counters: [seat][hand_idx] -> count.
-    // Reset per round.
-    let mut decision_counters: Vec<Vec<u8>> = Vec::new();
-
     // Track first-action per (seat, hand) for chart agreement. [FR-IO-009] [FR-IO-018]
     // Only when excel accumulators are active.
     let has_excel = excel_accumulators.is_some();
     let mut first_actions: Vec<Vec<Option<u8>>> = Vec::new(); // [seat][hand_idx]
     let mut book_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
     let mut basic_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
+    // Seats that declined early surrender this round. [FR-IO-012]
+    let mut declined = [false; MAX_SEATS];
 
     let mut rounds = 0;
     while betting.scheduled_rounds() < chunk_rounds {
@@ -145,22 +159,17 @@ pub fn run_chunk(
         let collecting = collector.is_some() && (sample_every <= 1 || round_idx % sample_every == 0);
         if let Some(ref mut coll) = collector {
             if collecting {
-                coll.begin_round(
-                    round_idx as u32,
-                    table.counter().running_count(),
-                    table.counter().true_count(table.shoe().cards_remaining()),
-                    table.shoe().cards_remaining(),
+                coll.begin_round(RoundStart {
+                    round_in_chunk: round_idx as u32,
                     shoe_id,
-                );
+                    running_count: table.counter().running_count(),
+                    true_count: table.counter().true_count(table.shoe().cards_remaining()),
+                    cards_remaining: table.shoe().cards_remaining(),
+                    session: betting.session_position(),
+                });
             } else {
                 coll.skip_round();
             }
-        }
-
-        // Reset decision counters.
-        if collecting {
-            decision_counters.clear();
-            decision_counters.resize(num_seats, Vec::new());
         }
 
         // Reset per-round first-action tracking for excel.
@@ -171,11 +180,17 @@ pub fn run_chunk(
             book_first_actions.resize(num_seats, Vec::new());
             basic_first_actions.clear();
             basic_first_actions.resize(num_seats, Vec::new());
+            declined = [false; MAX_SEATS];
         }
 
         // Begin round.
         betting.plan_round(&table, &mut strats, &seat_rngs);
         let mut step = betting.begin_round(&mut table, &mut ());
+        if collecting {
+            if let Some(ref mut coll) = collector {
+                coll.set_stakes(betting.stakes());
+            }
+        }
 
         // Drive the state machine to completion.
         loop {
@@ -185,19 +200,23 @@ pub fn run_chunk(
 
                     let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
                     // Declining early surrender plays nothing. [FR-IO-001] [FR-IO-002]
-                    let is_play = action == Action::Surrender || !table.is_early_surrender_offer();
+                    let early_offer = table.is_early_surrender_offer();
+                    let is_play = action == Action::Surrender || !early_offer;
 
-                    if collecting && is_play {
+                    if collecting {
                         if let Some(ref mut coll) = collector {
-                            coll.record_decision(
-                                seat as u8,
-                                hand_idx as u8,
-                                next_decision_idx(&mut decision_counters, seat, hand_idx),
-                                &view,
-                                action,
-                                &strategy_ids[seat],
-                            );
+                            let probability = chance(&table, &mut strats, &seat_rngs, seat, |s| {
+                                let p = |s: &mut dyn Strategy, a| s.action_probability(&view, a);
+                                match early_offer && action != Action::Surrender {
+                                    true => 1.0 - p(s, Action::Surrender),
+                                    false => p(s, action),
+                                }
+                            });
+                            coll.record_decision(seat, hand_idx, &view, action, probability, early_offer);
                         }
+                    }
+                    if has_excel && !is_play {
+                        declined[seat] = true;
                     }
 
                     // Track first action per hand for chart agreement. [FR-IO-009] [FR-IO-018]
@@ -234,14 +253,10 @@ pub fn run_chunk(
 
                     if collecting {
                         if let Some(ref mut coll) = collector {
-                            coll.record_insurance_decision(
-                                seat as u8,
-                                next_decision_idx(&mut decision_counters, seat, 0),
-                                take,
-                                false,
-                                &strategy_ids[seat],
-                                &view,
-                            );
+                            let yes = chance(&table, &mut strats, &seat_rngs, seat, |s| {
+                                if take { s.insurance_probability(&view) } else { 1.0 - s.insurance_probability(&view) }
+                            });
+                            coll.record_insurance_decision(seat, &view, take, false, yes);
                         }
                     }
 
@@ -254,14 +269,10 @@ pub fn run_chunk(
 
                     if collecting {
                         if let Some(ref mut coll) = collector {
-                            coll.record_insurance_decision(
-                                seat as u8,
-                                next_decision_idx(&mut decision_counters, seat, 0),
-                                take,
-                                true,
-                                &strategy_ids[seat],
-                                &view,
-                            );
+                            let yes = chance(&table, &mut strats, &seat_rngs, seat, |s| {
+                                if take { s.even_money_probability(&view) } else { 1.0 - s.even_money_probability(&view) }
+                            });
+                            coll.record_insurance_decision(seat, &view, take, true, yes);
                         }
                     }
 
@@ -273,12 +284,22 @@ pub fn run_chunk(
                     // Record to collector before accumulating.
                     if collecting {
                         if let Some(ref mut coll) = collector {
-                            coll.finish_round(&result, &strategy_ids);
+                            coll.finish_round(&result);
                         }
                     }
 
                     let dealer_up_value = result.dealer_cards[0].value();
                     let tc_bucket = tc_bucket(tc_at_start);
+
+                    // Which rounds the seats of a pair won together decides how
+                    // sure their difference is. [FR-IO-010]
+                    if let Some(ref mut ea) = excel_accumulators {
+                        if !betting.has_bankroll() {
+                            push_pairs(ea, result.seats.iter().map(|s| (s.total_net, s.bet)));
+                        } else if session_ended {
+                            push_pairs(ea, betting.session_totals());
+                        }
+                    }
 
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
@@ -311,7 +332,8 @@ pub fn run_chunk(
                                 .count_buckets
                                 .entry(tc_bucket)
                                 .or_insert_with(crate::aggregator::WelfordAccumulator::new)
-                                .push(seat_result.total_net);
+                                .push(seat_result.total_net / seat_result.bet);
+                            ea[seat_idx].count_bets.entry(tc_bucket).or_default().push(seat_result.bet);
 
                             for (h, hand_result) in seat_result.hands.iter().enumerate() {
                                 // Outcome counters. [FR-IO-009]
@@ -355,7 +377,8 @@ pub fn run_chunk(
                                 if h > 0 {
                                     continue;
                                 }
-                                let situation_net: f64 = seat_result.hands.iter().map(|h| h.net).sum();
+                                let situation_net =
+                                    seat_result.hands.iter().map(|h| h.net).sum::<f64>() / seat_result.bet;
                                 let p_cards: Vec<u8> = hand_result.cards.iter().map(|c| c.value()).collect();
                                 let p_card1 = p_cards.first().copied().unwrap_or(0);
                                 let p_card2 = if p_cards.len() >= 2 { p_cards[1] } else { 0 };
@@ -387,13 +410,16 @@ pub fn run_chunk(
 
                                     // Action_EV for explore seats. [FR-IO-012]
                                     if let Some(ref mut aev) = ea[seat_idx].action_ev {
+                                        if declined[seat_idx] {
+                                            aev[class_idx][d_col][DECLINED].push(situation_net);
+                                        }
                                         if let Some(fa) = first_actions
                                             .get(seat_idx)
                                             .and_then(|v| v.get(h))
                                             .copied()
                                             .flatten()
                                         {
-                                            if (fa as usize) < crate::excel_aggregator::NUM_ACTIONS {
+                                            if (fa as usize) < NUM_ACTIONS {
                                                 aev[class_idx][d_col][fa as usize]
                                                     .push(situation_net);
                                             }

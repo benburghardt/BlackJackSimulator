@@ -21,9 +21,8 @@ gated behind `excel_summary = true` for zero overhead when disabled.
 
 **Status:** active
 
-`bj-io` writes one row per player hand (split hands each get a row) matching
-SPEC §9.1 schema: 36 columns, starting with `config_id` (the sweep point), including player cards, dealer cards, start class,
-actions, outcome, net, and count state at round start.
+`bj-io` writes one row per player hand (split hands each get a row) with the
+columns of SPEC §9.1, where each is explained.
 
 **Constraints:**
 - `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
@@ -34,52 +33,43 @@ actions, outcome, net, and count state at round start.
   sum of `net` over the seat's rows for the round.
 - `actions`, `first_action` and `book_first_action` cover play decisions only,
   never insurance or even-money answers. Declining early surrender is not a
-  play either: only an early surrender that was taken is recorded.
-- `first_action` and `book_first_action` use the play codes of `FR-IO-002`, or
-  9 when the hand made no play decision: a blackjack, a hand ended by the
-  dealer's blackjack, or a split hand that stood by itself. `actions` is then
-  empty.
+  play either; it has a row in the decisions table.
+- `first_action` and `book_first_action` are 9 when the hand made no play
+  decision: a blackjack, a hand ended by the dealer's blackjack, or a split hand
+  that stood by itself. `actions` is then empty.
+- `table_sees_hidden` marks rows from a table with a seat that sees the hole card
+  or the shoe, as in the decisions table (`FR-IO-002`). An `oracle_shoe` that
+  chooses its bets (`FR-BET-011`) sets `initial_bet` by the cards to come, so not
+  even the feature columns of such rows may be learned from.
 
-**Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
+**Acceptance:** The Parquet and CSV files of a run hold the same values, and the
+columns, their order and their roles are those of SPEC §9.1.
 
 ### FR-IO-002 — Decisions table Parquet/CSV writer with SPEC §9.2 schema
 
 **Status:** active
 
-`bj-io` writes one row per decision point matching SPEC §9.2 schema: 25 columns,
-starting with `config_id` (the sweep point), including hand state, allowed actions, chosen action, book reference action,
-remaining shoe composition, and final net labels.
+`bj-io` writes one row per decision point with the columns of SPEC §9.2, where
+each is explained.
 
 **Constraints:**
-- `action`, `book_action` and `basic_action` share one set of codes: 0 hit,
-  1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
-  taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
-  insurance and even-money rows, which have `allowed_mask` 0.
-- There `book_action` and `basic_action` are always "declined" (5 or 7):
-  neither chart takes either bet. They are never 9, because a hand that made no
-  play decision has no play row.
-- `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
-  `decision_idx` identify a row. `decision_idx` counts all of a hand's
-  decisions in order, so after an insurance answer the first play is 1. A
-  declined early surrender has no row and takes no `decision_idx`.
-- `hand_net` is the net of the one hand in the row's `hand_idx`. On a split row
-  (`action` 3) that is only one of the hands the split made, so the value of
-  splitting is not in it. `round_seat_net` is the seat's total for the round:
-  all its hands and insurance.
-- **Bias with early surrender:** under US peek, against an ace or ten, surrender
-  rows are not comparable with hit, stand, double and split rows. An early
-  surrender is recorded whether or not the dealer turns out to have blackjack;
-  any other play is recorded only in rounds where the dealer has none, because a
-  declined offer has no row. Averaging outcomes per action makes the other plays
-  look better than they are, and would teach a model not to surrender hands that
-  it should. Late surrender and ENHC are not affected.
+- `action`, `book_action` and `basic_action` share one set of codes, listed in
+  SPEC §9.2, and `allowed_mask` has a bit for each.
+- On insurance and even-money rows `book_action` and `basic_action` are always
+  "declined" (5 or 7): neither chart takes either bet. They are never 9, because
+  a hand that made no play decision has no play row.
+- `run_id`, `config_id`, `chunk_id`, `round_in_chunk`, `seat` and
+  `decision_idx` identify a row.
 - Decisions made at a table with a seat that sees the hole card or the shoe
   (`oracle_hole`, `oracle_shoe`, or a strategy based on one) are not suitable as
   training data for a realistic player, not even those of the other seats. The
   cards such a seat draws, which later decisions see in the composition and the
-  count, depend on the hole card.
+  count, depend on the hole card. `table_sees_hidden` marks them.
 
-**Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
+**Acceptance:** The Parquet and CSV files of a run hold the same values, and the
+columns, their order and their roles are those of SPEC §9.2.
+
+**Decision:** [ADR-0013](../decisions/0013-learning-from-the-decisions-table.md)
 
 ### FR-IO-003 — Output config parsing (hands/decisions/sample_every)
 
@@ -87,8 +77,8 @@ remaining shoe composition, and final net labels.
 
 `OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
 (format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
-`excel_summary` (bool, default false), and `events_jsonl_rounds` (default 0,
-`FR-IO-016`).
+`excel_summary` (bool, default false), `events_jsonl_rounds` (default 0,
+`FR-IO-016`), and `counter_ev` (bool, default false, `FR-IO-022`).
 
 **Acceptance:** Invalid format strings produce clear errors; sample_every=0 rejected.
 
@@ -122,6 +112,9 @@ before it.
   rounds than it recorded. M12 changed several, such as even money
   (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
   applies to runs from before it.
+- The manifest says how chunk seeds were derived. A run from before that changed
+  (ADR-0014) is refused with a message, since replay would deal other cards. Its
+  `events.jsonl` still opens in the viewer.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.
@@ -132,11 +125,18 @@ every strategy, oracles included.
 
 **Status:** active
 
-Each chunk writes its own output file: `hands/part-{chunk_idx:06}.parquet` and
-`decisions/part-{chunk_idx:06}.parquet` (or `.csv`). This is Hive-compatible
-partitioning for tools like polars `read_parquet("hands/")`.
+Each chunk writes its own file per table and format:
+`hands/part-{chunk_idx:06}.parquet` and `decisions/part-{chunk_idx:06}.parquet`,
+or `.csv` files in `hands_csv/` and `decisions_csv/`.
 
-**Acceptance:** `ls hands/` shows one file per chunk.
+**Constraints:**
+- A directory holds files of one format, so `pandas.read_parquet("hands/")`
+  works when both formats are written.
+- A sweep's points each have their own directories. In Python,
+  `RunResult.hands_files` and `decisions_files` list the files of all points.
+
+**Acceptance:** With both formats on, each of the four directories has one file
+per chunk and reads as one dataset.
 
 ### FR-IO-007 — book_action reference column from book_card chart
 
@@ -153,8 +153,9 @@ the card never takes either.
 **Status:** active
 
 When `excel_summary = true` in `[output]`, `bj-io` produces `summary.xlsx` in the
-output directory with seven sheets (§9.4): Overview, Compare, EV_by_situation (per seat),
-Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
+output directory with the sheets of §9.4: Overview, Betting (`FR-IO-021`),
+Compare, EV_by_situation (per seat), Action_EV (explore seats only),
+Count_buckets, Sweep (`FR-IO-015`), Config.
 
 **Acceptance:** Workbook opens in Excel/LibreOffice with all sheets present and correct data.
 
@@ -174,16 +175,23 @@ compares the first play of each hand; hands without one are left out.
 
 **Status:** active
 
-Pairwise return difference (A−B) for each seat pair, with CI. "Not significant" when
-CI contains zero.
+Pairwise difference in return per initial bet (A−B) for each seat pair, with a
+95% CI. "Not significant" when the CI contains zero.
 
-**Acceptance:** Two-seat experiment shows comparison row; significance matches CI bounds.
+**Constraints:**
+- Seats at one table win and lose against the same dealer, so the CI takes in
+  how their results move together. It also counts the spread of their bets.
+- With a bankroll the samples are sessions instead of rounds, as in
+  `FR-BET-009`.
+
+**Acceptance:** With equal bets the CI is that of the paired differences;
+significance matches the CI bounds.
 
 ### FR-IO-011 — EV_by_situation sheet with green–red conditional formatting
 
 **Status:** active
 
-Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
+Grid of mean net per initial bet by (start_class × dealer_up), one sheet per seat. Green–red
 conditional formatting centered on 0. Each seat-round is one sample, in the
 cell of the seat's two dealt cards; a split counts there with the total net of
 all its hands. Insurance is left out.
@@ -194,25 +202,30 @@ all its hands. Insurance is left out.
 
 **Status:** active
 
-Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
-Samples are those of `FR-IO-011`, by the seat's first play decision, so split
-EVs appear in the pair rows, per initial bet like every other action's. Rounds
-in which the seat made no play have no sample here.
+Per-(situation, action) mean net per initial bet for explore seats only. Not
+generated for non-explore seats. Samples are those of `FR-IO-011`, by the seat's
+first play decision, so split EVs appear in the pair rows. Rounds in which the
+seat made no play count only where it declined early surrender.
 
 **Constraints:**
-- Where early surrender is offered under US peek, its samples are taken before
-  the peek, while every other action's come only from rounds in which the dealer
-  had no blackjack. Against an ace or ten the two are not directly comparable.
+- Early surrender is chosen before the peek, while the other actions are only
+  played when the dealer has no blackjack. Where early surrender was offered,
+  the other actions' EVs therefore include their share of the rounds a dealer
+  blackjack ended, so all are over the same rounds. "Decline Surrender" is the
+  mean result of declining, whatever was played next.
 
 **Depends on:** `FR-IO-011`
 
-**Acceptance:** Only present when an explore seat exists; EV values are per-action.
+**Acceptance:** Only present when an explore seat exists. EVs under early
+surrender equal those under late surrender adjusted for the chance of a dealer
+blackjack.
 
 ### FR-IO-013 — Count_buckets sheet with return by true-count bucket
 
 **Status:** active
 
-Return by integer true-count bucket per strategy. Buckets run from −10 to +10;
+Return per initial bet and mean initial bet by integer true-count bucket, per
+strategy. Buckets run from −10 to +10;
 the end buckets hold everything beyond them.
 
 **Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
@@ -231,7 +244,8 @@ Text dump of manifest JSON and resolved config TOML.
 
 The `Sweep` sheet has one row per (point, seat): `config_id`, a column per
 swept key holding that point's value, then strategy, rounds, return per initial
-bet, return per unit wagered, std dev, 95% CI, and whether the CI excludes 0.
+bet, return per unit wagered, std dev, 95% CI of the return per initial bet,
+whether it excludes 0, mean initial bet, SCORE, risk of ruin and mean drawdown.
 A plain run's workbook shows its single point. A sweep writes one workbook for
 the whole sweep containing `Sweep` and `Config` (the sweep's TOML); the
 per-situation sheets belong to single runs.
@@ -252,18 +266,24 @@ small N: a round takes a few kilobytes.
 
 **Constraints:**
 - The file can be replayed without the run that wrote it: its first line holds
-  a format version, the rules and each seat's strategy; every other line is one
-  event with its chunk and round.
-- Version 2 can hold `BetPlaced`. A run without betting options still writes
-  version 1, which older viewers read.
+  a format version, the rules, each seat's strategy and the chart it plays from
+  (null without one, `FR-VIZ-008`); every other line is one event with its chunk
+  and round.
+- Logs written before charts were added still open.
+- Version 2 can hold `BetPlaced`, and version 3, written for a run with a
+  bankroll, `SessionStart`, before the first card of every chunk. A run without betting options still writes version
+  1, which older viewers read.
+- The first line also holds the dollar value of a unit, if there is one. A
+  version 2 log without that field is from before `SessionStart`, and does not
+  say whether there was a bankroll.
 - Asking for events alone is enough to create the output directory.
 - The simulation loop does no extra work for it.
 
 **Acceptance:** Reading a log back gives the events the run's rounds emit, in
-order.
+order. An amount can differ in its last floating-point digit.
 
 **Depends on:** `FR-ENGINE-006`, `FR-IO-005`
-**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md), [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)
 
 ### FR-IO-017 — basic_action records what basic_computed would do
 
@@ -287,22 +307,27 @@ agreement with `book_card` (SPEC §9.4).
 
 ### FR-IO-019 — Output tables record bets and sessions
 
-**Status:** draft
+**Status:** active
 
 From the tables alone, a reader can tell what each seat bet, which session a
 round belongs to and the bankroll it was played with.
 
 **Constraints:**
-- The table formats change once, in M14, after the betting design (`BET`) is
-  settled. Column names and types are pending until then.
-- The same change gives a declined early surrender a row with a code of its own,
-  which removes the bias described in `FR-IO-002`.
+- A declined early surrender has a row with a code of its own. Every action
+  offered then appears in all rounds in which it was offered, whether or not the
+  dealer turned out to have blackjack, and averages per action are comparable.
+- Without a bankroll the session and bankroll columns are null.
+
+**Acceptance:**
+- Within a session, `bankroll_start` plus the round's net is the next round's
+  `bankroll_start`, and every session starts with the configured bankroll.
+- Dealer blackjacks are as frequent after a declined offer as after a taken one.
 
 **Depends on:** `FR-BET-001`, `FR-BET-006`
 
 ### FR-IO-020 — Output supports imitating, discovering and beating basic strategy
 
-**Status:** draft
+**Status:** active
 
 The output is enough, without rerunning the simulator, to train a model
 outside it for each of three goals:
@@ -317,11 +342,22 @@ outside it for each of three goals:
 **Constraints:**
 - The data for discovery comes from an `explore` seat with `scope = "all"`, so
   no outcome depends on a reference strategy.
-- With early surrender under US peek, averaging recorded outcomes gives a wrong
-  chart against an ace or ten (the bias in `FR-IO-002`). Until declined offers
-  are recorded (`FR-IO-019`), discovery needs rules without early surrender.
 - Training tables have no seat that sees the hole card or the shoe
   (`FR-IO-002`).
+- No feature column says anything about the hole card or the cards to come
+  beyond the composition of the unseen cards.
+- `out_return` is the net that followed from a decision, per initial bet. For a
+  split it covers every hand the split made.
+- `action_prob` is the chance the seat's strategy had of choosing the action it
+  took. Recording it draws no random numbers.
+- `fold` splits a run into fold 0 for validation and 1–9 for training. Rounds of
+  one shoe, or of one session with a bankroll, share a fold, so no cards are on
+  both sides.
+- Runs with different master seeds share no rounds (`FR-RUN-003`), so they can be
+  combined, or one can validate another, and their folds hold together too.
+- **Runs that are combined must have different seeds.** Two runs with one seed
+  deal the same cards. With a bankroll these can be in different folds, because
+  sessions end at different shoes, and then validation data repeats training data.
 
 **Acceptance:** First proof: a strategy learned from outcomes alone matches
 `basic_computed` on at least 95% of decisions, and every miss is a near-tie.
@@ -333,32 +369,71 @@ How this is measured:
   actions within 0.01 units of each other, per initial bet. At that size,
   missing 5% of decisions costs at most 0.0005 units per decision.
 
-**Depends on:** `FR-STRAT-018`, `FR-IO-017`
+**Notes:** Two earlier runs of 200M rounds matched 99.6% and 99.8%, but the second
+missed one decision by more than 0.01 units: splitting sixes made by an earlier
+split, against a two. The method then changed to value a split the same before and after an earlier
+one. A pilot of 400M rounds, with the calculator's EV gaps, gave the size.
+
+Met on 2026-12-27 by `notebooks/discover_basic_strategy.py --full`, run
+once on new seeds with its size and seeds fixed beforehand: from 2 billion random rounds it
+matched 99.94% of the decisions of 10M rounds, insurance included. The one state
+missed was soft 15 against a four, hitting instead of doubling, which costs 0.004
+units. Hit, stand, double and surrender are valued per total and up-card and splits
+per pair and up-card, whatever else is legal, as in a chart. Fewer rounds match
+nearly as many decisions but can miss a rare one by more. An independent reviewer's
+run of 300M rounds on other new seeds (424242000, exam 777000111) matched 99.85%,
+with every miss at 0.005 units or less.
+
+**Depends on:** `FR-STRAT-018`, `FR-IO-017`, `FR-IO-019`
+**Decision:** [ADR-0013](../decisions/0013-learning-from-the-decisions-table.md)
 
 ### FR-IO-021 — Excel summary reports betting and bankroll results
 
-**Status:** draft
+**Status:** active
 
-`summary.xlsx` shows the results of `FR-BET-009` per seat.
+`summary.xlsx` has a `Betting` sheet with the results of `FR-BET-009` per seat:
+mean initial bet, return per initial bet, N0 and SCORE, and with a bankroll the
+number and mean length of the sessions, risk of ruin and mean drawdown. Each
+result has its 95% CI. Results that do not apply are empty cells.
+
+**Constraints:**
+- With `dollars_per_unit` set, the mean net, mean bet and mean drawdown are also
+  shown in dollars (`FR-BET-010`).
+- `Sweep` has the main ones for each point (`FR-IO-015`).
+
+**Acceptance:** The sheet's numbers match the manifest.
 
 **Depends on:** `FR-IO-008`, `FR-BET-009`
 
 ### FR-IO-022 — Decisions can carry the perfect counter's EV per action
 
-**Status:** draft
+**Status:** active
 
-As an option, off by default, each decision row also holds the perfect
+With `counter_ev = true` in `[output]`, each decision row also holds the perfect
 counter's EV for every legal action, as training labels. It is off by default
 because it is slow (`FR-STRAT-026`).
+
+**Constraints:**
+- The columns are always there, and null when the option is off.
+- At an early surrender offer, `ev_decline` is the EV of the best play that
+  follows.
+- The option needs the decisions table: without it, loading fails.
+
+**Acceptance:** Exactly the legal actions have a value, and a `perfect_counter`
+seat always takes the action with the highest.
 
 **Depends on:** `FR-STRAT-026`
 
 ### FR-IO-023 — Hands and decisions rows carry run_id
 
-**Status:** draft
+**Status:** active
 
 Rows from different runs can be told apart once combined: `run_id` is the same
-in a run's manifest and in all its rows.
+in a run's manifest and in all its rows. The points of a sweep share it and
+differ in `config_id`.
+
+**Acceptance:** Two runs of one file have different ids, each found in its
+manifests, its `sweep.json` and every row.
 
 **Notes:** Two runs of one experiment differ in `run_id`, so it is left out
 when checking that results are identical (`NFR-RUN-002`).
@@ -385,6 +460,29 @@ loop runs the same code path as M4.
 
 **Acceptance:** Performance matches M4 baseline when excel is disabled.
 
+### FR-IO-024 — A run writes only to a directory that holds no other run
+
+**Status:** active
+
+A run refuses to start when its output directory already holds a manifest, a sweep
+index, a workbook, an event log or row files, of a finished run or an interrupted
+one. The error names the directory and says to choose another or to empty it.
+Nothing has been simulated or written by then, and no option overrides it.
+
+**Constraints:**
+- Files a run would not write, and empty directories, do not count.
+- Existing files are never deleted or overwritten.
+- `RunResult` lists the row files of its own run: it raises an error if the
+  directory was emptied and used for another since.
+
+**Acceptance:** A plain run or a sweep, after either kind in the same directory,
+fails and leaves every file as it was. The CLI and Python give the same error.
+
+**Notes:** Rows of an earlier run with more chunks would otherwise stay beside the
+new ones and be read as part of them.
+
+**Related:** `FR-IO-006`, `FR-IO-023`
+
 ## Crate architecture
 
 ```
@@ -393,7 +491,7 @@ bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
 ```
 
 - **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
-- **bj-io**: Arrow schema, Parquet writer (zstd), CSV writer, Excel summary writer
+- **bj-io**: The tables' columns with their roles, Parquet writer (zstd), CSV writer, Excel summary writer
 - **bj-io** `run`: output directory setup, chunk writer callback, manifests, sweep layout, Excel writing — shared by the CLI and Python
 - **bj-cli**: argument parsing, printing
 

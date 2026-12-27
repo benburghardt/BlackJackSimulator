@@ -4,10 +4,11 @@ use std::fmt;
 use std::str::FromStr;
 
 use bj_core::action::{Action, AllowedActions};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A cell code from a strategy chart TOML file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A cell code from a strategy chart TOML file. Serialized as it is written there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CellCode {
     /// Hit
     H,

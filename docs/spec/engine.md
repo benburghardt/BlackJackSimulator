@@ -137,7 +137,7 @@ seat's bet (`FR-BET-008`).
 
 **Status:** active
 **Behavior:** The engine emits typed `GameEvent` values to a `&mut dyn Observer`
-during play: `Shuffle`, `Burn`, `BetPlaced`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
+during play: `Shuffle`, `Burn`, `SessionStart`, `BetPlaced`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
 `InsuranceTaken`, `Peek`, `Decision`, `Split`, `DealerDraw`, `Settle`,
 `RoundEnd`. Phase 1 recorders (Parquet writers, aggregators) are implemented
 as observers.
@@ -148,7 +148,13 @@ as observers.
 - `BetPlaced` comes before the round's first `Deal`, with an amount of 0 for a
   seat sitting out. A bet of 1 unit has no event, so a table without betting
   options emits what it did before bets existed.
-- Each decision emits exactly one decision event, and every settled hand,
+- `SessionStart` is the one event the engine does not send. It comes from the
+  code that keeps the bankrolls, before the bets of a session's first round
+  (`FR-VIZ-009`).
+- A play decision's event carries the actions that were allowed, as the bitmask
+  of `AllowedActions` (`FR-VIZ-008`).
+- Each decision emits exactly one decision event, except that declining early
+  surrender emits none, and every settled hand,
   including one settled by even money, emits exactly one `Settle`.
 
 ---

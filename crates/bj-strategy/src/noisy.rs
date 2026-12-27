@@ -5,6 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
+use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// Wraps a base strategy. With `error_rate` probability, picks a random
@@ -27,6 +28,11 @@ impl std::fmt::Debug for NoisyStrategy {
 impl NoisyStrategy {
     pub fn new(base: Box<dyn Strategy>, error_rate: f64) -> Self {
         Self { base, error_rate }
+    }
+
+    /// The chance of a yes, given the base's.
+    fn flipped(&self, base: f64) -> f64 {
+        (1.0 - self.error_rate) * base + self.error_rate * (1.0 - base)
     }
 }
 
@@ -73,6 +79,27 @@ impl Strategy for NoisyStrategy {
         }
     }
 
+    // [FR-IO-020]
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        let others = view.allowed.bits().count_ones() as f64 - 1.0;
+        if others < 1.0 || !view.allowed.is_allowed(action) {
+            return f64::from(view.allowed.is_allowed(action));
+        }
+        // An error replaces any other base action by this one, one time in `others`.
+        let base = self.base.action_probability(view, action);
+        (1.0 - self.error_rate) * base + self.error_rate * (1.0 - base) / others
+    }
+
+    fn insurance_probability(&mut self, view: &InsuranceView) -> f64 {
+        let base = self.base.insurance_probability(view);
+        self.flipped(base)
+    }
+
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        let base = self.base.even_money_probability(view);
+        self.flipped(base)
+    }
+
     fn privileges(&self) -> Privileges {
         self.base.privileges()
     }
@@ -90,6 +117,11 @@ impl Strategy for NoisyStrategy {
     // [FR-STRAT-016]
     fn set_oracle_context(&mut self, ctx: OracleContext) {
         self.base.set_oracle_context(ctx);
+    }
+
+    // [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        self.base.chart()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

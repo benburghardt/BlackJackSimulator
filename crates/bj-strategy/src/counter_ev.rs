@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use bj_core::action::{Action, AllowedActions};
 use bj_core::card::NUM_VALUES;
 use bj_core::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
-use bj_core::view::DecisionView;
+use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::insurance::InsuranceSetting;
 
@@ -872,6 +872,19 @@ impl CounterEv {
             values[Action::Surrender as usize] = Some(-0.5);
         }
         ActionValues(values)
+    }
+
+    /// EV of declining and of taking insurance or even money, in initial bets.
+    /// Insurance is valued as a bet of its own, so without the hand itself: declining
+    /// it is worth 0. [FR-IO-022]
+    pub fn insurance_values(&self, view: &InsuranceView, is_even_money: bool) -> (f64, f64) {
+        let total: u32 = view.remaining_by_value[1..].iter().map(|&n| n as u32).sum();
+        let blackjack = view.remaining_by_value[10] as f64 / total as f64;
+        if is_even_money {
+            ((1.0 - blackjack) * self.rules.blackjack_payout, 1.0)
+        } else {
+            (0.0, 1.5 * blackjack - 0.5)
+        }
     }
 }
 

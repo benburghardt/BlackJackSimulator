@@ -126,7 +126,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `error` | know about strategies or the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
-| `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
+| `seed` | Seeds of points and chunks, a chunk's random streams, and folds | `bj-strategy::SeatRng` | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
 | `betting` | `Betting`: every seat's bettor, bankroll and session at one table | `bj-core::Table`, `bj-strategy::bettor`, `config`, `resolve`, `aggregator` | play hands |
@@ -139,8 +139,9 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `rows` | know about Python |
+| `balance` | What each seat had after every round of a chunk, and the line drawn of it | `live` | hold the view's state |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `betting`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
-| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
+| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `balance`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
 | `event_log` | The `events.jsonl` format: writing, parsing, checking | `live`, `replay`, `config` | know where the file is stored |
 
 ### bj-io modules
@@ -148,10 +149,10 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | Module | Owns | May import | Must not |
 |---|---|---|---|
 | `error` | `IoError` enum | `arrow`, `parquet`, `csv`, `std::io` | know about game types |
-| `schema` | Arrow `Schema` for hands and decisions tables | `arrow` | know about row structs |
-| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
-| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
-| `excel_writer` | `write_summary()`: 7-sheet Excel workbook; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
+| `schema` | Each table's columns: name, role, and how to read the value from a row | `bj-sim::rows`, `arrow` | write files |
+| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `arrow`, `parquet` | know about config or the runner |
+| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `schema`, `csv` | know about Parquet |
+| `excel_writer` | `write_summary()`: Excel workbook of a run; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
 | `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
 ### bj-py
@@ -159,16 +160,23 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 `src/lib.rs` converts values and releases the GIL. The public API (`run`,
 `RunResult`, `Env`) and the pandas dependency live in `python/bjsim/__init__.py`.
 Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
-crate is needed.
+crate is needed. `python/bjsim/gym.py` turns the features of `AgentEnv` into
+Gymnasium observations; nothing else imports `gymnasium`.
 
 ### bj-viz
 
 `src/main.rs` holds one `Player` (from `bj_sim::replay`) behind the Tauri
-commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
+commands `open`, `step`, `back`, `goto` and `balance_chart`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
-play timer.
+play timer. The strategy chart and the event list are panels in the right-hand
+column, and the bankroll chart lies under the table. It is fetched when a round
+has ended, not with every frame.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md)
+The webview hands over a file's name and text, never its location. That is why
+relative chart paths are searched for, from the app's folder upwards, or in a
+folder the user gives (`FR-VIZ-012`).
+
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)
 
 ## Key flows
 
@@ -278,9 +286,11 @@ Requirements: `FR-RUN-003`, `FR-RUN-004`, `FR-RUN-006`, `FR-RUN-009`..`FR-RUN-01
    empty, it moves the engine one `Step` (shuffle if needed and begin a round,
    or ask a seat's strategy and `apply`), which queues every event that step
    emitted
-3. Each event is applied to `TableView`; the view and the events go to the UI
+3. Each event is applied to `TableView`; the view and the events go to the UI.
+   The seats' charts went there once, on opening; the view only names a cell
 4. Stepping back or jumping restores a checkpoint of the source and the view,
-   taken every 100 rounds, and steps forward from there
+   taken every 100 rounds, and steps forward from there. A checkpoint also holds
+   the 200 events before it, so the event list is whole again after the move
 
 **Non-obvious:** An experiment opened in the viewer deals chunk 0 without end,
 while the same experiment's manifest moves on to chunk 1 when the chunk is
@@ -295,7 +305,20 @@ from events too: a face-down hole card leaves the shoe at once but is counted
 at reveal, and a mid-round `Shuffle` (shoe refill) restarts the count from the
 cards visible on the table.
 
-Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-007`, `FR-IO-016`
+**Non-obvious:** A chart is fixed for a table, like the rules, so it is given to
+`TableView` when it is made. The strategy says which chart it plays
+(`Strategy::chart`, which wrappers forward) and an event log's header holds it.
+The cell of each play is then worked out from the cards and the allowed actions
+in the `PlayerDecision` event
+([ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md)).
+
+**Non-obvious:** Bankrolls are not read from `Betting`. A `SessionStart` event
+gives the starting amount, and the view adds up each round's nets from there
+([ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)). The
+history behind the bankroll chart is in `Player`, not in the view or its
+checkpoints, and is cut back when the position moves back.
+
+Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-013`, `FR-IO-016`
 
 ## Data model
 

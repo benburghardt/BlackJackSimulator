@@ -450,6 +450,7 @@ dependencies = [
  "bj-core",
  "bj-io",
  "bj-sim",
+ "bj-strategy",
  "pyo3",
  "serde_json",
  "toml 0.8.23",

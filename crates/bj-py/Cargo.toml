@@ -13,6 +13,7 @@ doctest = false
 
 [dependencies]
 bj-core = { path = "../bj-core" }
+bj-strategy = { path = "../bj-strategy" }
 bj-sim = { path = "../bj-sim" }
 bj-io = { path = "../bj-io" }
 pyo3 = { version = "0.30", features = ["abi3-py39"] }

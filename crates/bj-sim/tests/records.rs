@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, HashSet};
 use bj_core::GameEvent;
 use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::chunk::run_chunk;
-use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index};
+use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index, DECLINED, NUM_ACTIONS};
 use bj_sim::resolve::resolve_seats;
+use bj_sim::rows::{DecisionKind, EARLY_SURRENDER_DECLINED, EARLY_SURRENDER_MASK, EVEN_MONEY_MASK, INSURANCE_MASK};
 use bj_sim::{
     Betting, ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, ReferenceCharts, RoundCollector,
     TableView,
@@ -79,11 +80,12 @@ fn check_insurance_answers(even_money: bool) {
     let mut plays: BTreeMap<(u32, u8, u8), Vec<u8>> = BTreeMap::new();
     let mut answers = HashSet::new();
     for d in &c.decision_rows {
-        assert!(keys.insert((d.round_in_chunk, d.seat, d.hand_idx, d.decision_idx)), "repeated key: {d:?}");
+        assert!(keys.insert((d.round_in_chunk, d.seat, d.decision_idx)), "repeated key: {d:?}");
+        assert_ne!(d.allowed_mask & (1 << d.action), 0, "{d:?}");
         let aces = d.p_cards.contains(&1);
         assert_eq!(d.p_soft, aces && d.p_cards.iter().sum::<u8>() <= 11, "{d:?}");
         assert_eq!(d.p_pair, d.p_cards.len() == 2 && d.p_cards[0] == d.p_cards[1], "{d:?}");
-        if d.allowed_mask != 0 {
+        if d.decision_kind == DecisionKind::Play {
             assert!(d.action <= 4);
             plays.entry((d.round_in_chunk, d.seat, d.hand_idx)).or_default().push(d.action);
             continue;
@@ -91,6 +93,11 @@ fn check_insurance_answers(even_money: bool) {
         // An insurance or even-money answer: always the seat's first, on its original hand.
         assert_eq!((d.hand_idx, d.decision_idx, d.dealer_up), (0, 0, 1));
         let natural = even_money && d.p_total == 21;
+        let (kind, mask) = match natural {
+            true => (DecisionKind::EvenMoney, EVEN_MONEY_MASK),
+            false => (DecisionKind::Insurance, INSURANCE_MASK),
+        };
+        assert_eq!((d.decision_kind, d.allowed_mask), (kind, mask));
         assert!(if natural { [7, 8] } else { [5, 6] }.contains(&d.action), "{d:?}");
         assert_eq!(d.book_action, if natural { 7 } else { 5 }, "book_card always declines");
         if !natural {
@@ -114,8 +121,8 @@ fn check_insurance_answers(even_money: bool) {
     }
 }
 
-/// Every strategy that deviates at random, with early surrender on. A seat is
-/// asked twice, so what it answers when declining must not be recorded.
+/// Every strategy that deviates at random, with early surrender on. A seat that
+/// declines is asked again, and what it answered when declining is no play.
 #[test]
 fn only_plays_that_took_effect_are_recorded() {
     // [FR-IO-001] [FR-IO-002] [FR-IO-009] [FR-IO-012]
@@ -150,21 +157,49 @@ fn only_plays_that_took_effect_are_recorded() {
         }
 
         let mut plays: BTreeMap<_, Vec<u8>> = BTreeMap::new();
-        let mut next_idx: BTreeMap<_, u8> = BTreeMap::new();
+        let mut offers = [0; 3];
         for d in &c.decision_rows {
             let hand = (d.round_in_chunk, d.seat, d.hand_idx);
-            let idx = next_idx.entry(hand).or_default();
-            assert_eq!(d.decision_idx, *idx, "a prompt that was declined leaves no gap");
-            *idx += 1;
-            if d.allowed_mask != 0 {
-                assert_ne!(d.allowed_mask & (1 << d.action), 0, "{d:?}");
+            assert_ne!(d.allowed_mask & (1 << d.action), 0, "{d:?}");
+            if d.decision_kind == DecisionKind::EarlySurrender {
+                // [FR-IO-019]
+                assert_eq!((d.decision_idx, d.hand_idx, d.allowed_mask), (0, 0, EARLY_SURRENDER_MASK));
+                assert!([SURRENDER, EARLY_SURRENDER_DECLINED].contains(&d.action));
+                assert!([SURRENDER, EARLY_SURRENDER_DECLINED].contains(&d.book_action));
+                offers[d.seat as usize] += 1;
+            }
+            if d.action <= SURRENDER {
                 plays.entry(hand).or_default().push(d.action);
             }
+        }
+        // Everyone without a blackjack gets the offer, dealer blackjack or not.
+        for (s, n) in offers.into_iter().enumerate() {
+            let asked = |h: &&HandRow| {
+                h.seat == s as u8 && h.hand_idx == 0 && !h.is_bj && (surrender == "early_all" || h.dealer_up != 1)
+            };
+            assert_eq!(n, c.hand_rows.iter().filter(asked).count());
         }
 
         let mut surrenders = [0; 3];
         // (seat, class, dealer up, action) -> seat-rounds
         let mut firsts: BTreeMap<(u8, usize, usize, usize), u64> = BTreeMap::new();
+        // The same without the action, for declined offers.
+        let mut declined: BTreeMap<(u8, usize, usize), (u64, f64)> = BTreeMap::new();
+        let declines: HashSet<_> = c
+            .decision_rows
+            .iter()
+            .filter(|d| d.action == EARLY_SURRENDER_DECLINED)
+            .map(|d| (d.round_in_chunk, d.seat))
+            .collect();
+        for hands in seat_rounds(&c.hand_rows).values() {
+            let h = hands[0];
+            if declines.contains(&(h.round_in_chunk, h.seat)) {
+                let class = start_class_index(&h.start_class).unwrap();
+                let e = declined.entry((h.seat, class, dealer_up_col(h.dealer_up))).or_default();
+                e.0 += 1;
+                e.1 += hands.iter().map(|h| h.net as f64).sum::<f64>();
+            }
+        }
         let mut compared = [(0, 0); 3];
         for h in &c.hand_rows {
             let key = (h.round_in_chunk, h.seat, h.hand_idx);
@@ -191,10 +226,13 @@ fn only_plays_that_took_effect_are_recorded() {
         for (s, ea) in excel.iter().enumerate() {
             for (class, row) in ea.action_ev.as_ref().unwrap().iter().enumerate() {
                 for (up, cell) in row.iter().enumerate() {
-                    for (action, acc) in cell.iter().enumerate() {
+                    for (action, acc) in cell[..NUM_ACTIONS].iter().enumerate() {
                         let n = firsts.get(&(s as u8, class, up, action)).copied().unwrap_or(0);
                         assert_eq!(acc.count, n, "seat {s} {} column {up}", index_to_class(class));
                     }
+                    let (n, net) = declined.get(&(s as u8, class, up)).copied().unwrap_or_default();
+                    assert_eq!(cell[DECLINED].count, n);
+                    assert!((cell[DECLINED].mean * n as f64 - net).abs() < 1e-6);
                 }
             }
             assert_eq!((seats[s].book_comparisons, seats[s].book_agreements), compared[s]);
@@ -217,11 +255,11 @@ fn basic_action_is_what_basic_computed_plays() {
             1 => assert_eq!(d.book_action, d.action, "{d:?}"),
             _ => {}
         }
-        if d.allowed_mask == 0 {
+        assert_ne!(d.allowed_mask & (1 << d.basic_action), 0, "{d:?}");
+        if d.decision_kind == DecisionKind::Insurance {
             // Neither chart insures, whatever the seat answered.
             assert_eq!((d.basic_action, d.book_action), (5, 5));
         } else {
-            assert_ne!(d.allowed_mask & (1 << d.basic_action), 0, "{d:?}");
             charts_differ[d.seat as usize] += (d.basic_action != d.book_action) as u32;
         }
     }
@@ -235,7 +273,7 @@ fn basic_agreement_compares_first_plays() {
     let (c, _, acc) = record_config(&config(20_000, H17_SURRENDER, &seats));
     let mut expected = [(0, 0); 3];
     let mut seen = HashSet::new();
-    for d in c.decision_rows.iter().filter(|d| d.allowed_mask != 0) {
+    for d in c.decision_rows.iter().filter(|d| d.decision_kind == DecisionKind::Play) {
         if seen.insert((d.round_in_chunk, d.seat, d.hand_idx)) {
             let (n, same) = &mut expected[d.seat as usize];
             *n += 1;
@@ -258,19 +296,20 @@ fn resplit_ace_offers_are_recorded() {
     let (c, _) = record(100_000, "resplit_aces = true", &[seat, seat]);
     let mut offers = BTreeMap::new();
     for d in &c.decision_rows {
-        if d.allowed_mask != 0 && d.is_split_hand && d.p_cards[0] == 1 {
+        if d.is_split_hand && d.p_cards[0] == 1 {
             assert_eq!((&d.p_cards[..], d.allowed_mask), (&[1, 1][..], 0b01010), "{d:?}");
             assert!([1, 3].contains(&d.action) && [1, 3].contains(&d.book_action), "{d:?}");
-            offers.insert((d.round_in_chunk, d.seat, d.hand_idx, d.decision_idx), d.action);
+            // A hand that splits and draws yet another ace is asked again.
+            offers.entry((d.round_in_chunk, d.seat, d.hand_idx)).or_insert((d.prev_decision_idx, d.action));
         }
     }
-    let count = |a| offers.values().filter(|&&x| x == a).count();
+    let count = |a| offers.values().filter(|x| x.1 == a).count();
     assert!(count(1) > 10 && count(3) > 10, "{offers:?}");
 
     // The round's first decision is on hand 0 and splits, so a later hand's
     // first decision is an offer or nothing.
     for h in c.hand_rows.iter().filter(|h| h.split_depth > 0 && h.p_card1 == 1 && h.hand_idx > 0) {
-        let offer = offers.get(&(h.round_in_chunk, h.seat, h.hand_idx, 0)).copied();
+        let offer = offers.get(&(h.round_in_chunk, h.seat, h.hand_idx)).map(|x| x.1);
         assert_eq!(h.first_action, offer.unwrap_or(NONE), "{h:?}");
         assert_eq!(h.actions.is_empty(), offer.is_none());
         assert_eq!(h.start_class, "PA");
@@ -282,7 +321,7 @@ fn insurance_is_recorded_once_per_seat() {
     // [FR-IO-001]
     let (c, _) = random_table(false);
     let seat_net: BTreeMap<_, _> =
-        c.decision_rows.iter().map(|d| ((d.round_in_chunk, d.seat), d.round_seat_net)).collect();
+        c.decision_rows.iter().map(|d| ((d.round_in_chunk, d.seat), d.out_seat_net)).collect();
     let mut insured_splits = 0;
     for (key, hands) in seat_rounds(&c.hand_rows) {
         if hands[0].insured && hands.len() > 1 {

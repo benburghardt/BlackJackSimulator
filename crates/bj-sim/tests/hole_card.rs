@@ -37,9 +37,9 @@ fn agent_observations_count_the_hole_card_as_unseen() {
     for _ in 0..500 {
         let mut obs = env.reset();
         loop {
-            let unseen: u16 = obs.remaining_by_rank.iter().sum();
-            assert_eq!(unseen, obs.cards_remaining + UNSEEN_OUTSIDE_SHOE);
-            let action = if obs.total < 17 { Action::Hit } else { Action::Stand };
+            let unseen: u16 = obs.features.remaining_by_rank.iter().sum();
+            assert_eq!(unseen, obs.features.cards_remaining + UNSEEN_OUTSIDE_SHOE);
+            let action = if obs.features.p_total < 17 { Action::Hit } else { Action::Stand };
             match env.step(action).unwrap() {
                 EnvStep::Decision(next) => obs = next,
                 EnvStep::Done { .. } => break,

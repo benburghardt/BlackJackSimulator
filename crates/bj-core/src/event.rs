@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::action::Action;
+use crate::action::{Action, AllowedActions};
 use crate::card::Card;
 
 /// Where a card is dealt to.
@@ -30,6 +30,10 @@ pub enum Outcome {
 pub enum GameEvent {
     Shuffle,
     Burn { card_count: u8 },
+    /// Every seat starts a session with this bankroll, in units, and is ruined
+    /// with less than the minimum bet. Comes from whoever keeps the bankrolls,
+    /// before the bets of the session's first round. [FR-BET-006] [FR-VIZ-009]
+    SessionStart { bankroll: f64, min_bet: f64 },
     /// A seat's initial bet, before the deal. Only bets other than one unit are
     /// reported; 0 means the seat sits the round out. [FR-BET-001]
     BetPlaced { seat: u8, amount: f64 },
@@ -40,7 +44,15 @@ pub enum GameEvent {
     EvenMoneyOffered { seat: u8 },
     EvenMoneyTaken { seat: u8, taken: bool },
     Peek { blackjack: bool },
-    PlayerDecision { seat: u8, hand_idx: u8, action: Action },
+    PlayerDecision {
+        seat: u8,
+        hand_idx: u8,
+        action: Action,
+        /// What the seat could choose from. Empty in event logs from before it
+        /// was recorded.
+        #[serde(default)]
+        allowed: AllowedActions,
+    },
     Split { seat: u8 },
     DealerDraw { card: Card },
     Settle { seat: u8, hand_idx: u8, outcome: Outcome, net: f64 },

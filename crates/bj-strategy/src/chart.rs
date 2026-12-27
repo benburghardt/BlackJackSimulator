@@ -5,6 +5,7 @@ use bj_core::card::Card;
 use bj_core::rules::{HoleCardRule, Rules, SurrenderRule};
 use bj_core::view::DecisionView;
 use bj_core::Hand;
+use serde::{Deserialize, Serialize};
 
 use crate::cell::CellCode;
 use crate::strategy::{Privileges, SeatRng, Strategy};
@@ -25,7 +26,7 @@ fn dealer_col(up_value: u8) -> usize {
 /// - `soft[i][j]`: soft total (12..=21, with ace counted as 11) → i = total - 12, j = dealer_col
 ///   Note: soft 12 = A+A (can't split), included as index 0
 /// - `pairs[i][j]`: pair value (1..=10, where 1=Ace) → i = value - 1, j = dealer_col
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompiledChart {
     pub id: String,
     pub name: String,
@@ -37,56 +38,117 @@ pub struct CompiledChart {
     pub pairs: [[CellCode; 10]; 10],
 }
 
+/// One of the three tables of a chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ChartTable {
+    Hard,
+    Soft,
+    Pairs,
+}
+
+/// Which cell of a chart a hand is played from, indexed as in [`CompiledChart`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CellRef {
+    pub table: ChartTable,
+    pub row: usize,
+    pub col: usize,
+}
+
+/// What a chart needs to know about a hand.
+struct ChartHand {
+    /// Card value of a two-card pair.
+    pair: Option<u8>,
+    /// Best total, if it is soft.
+    soft: Option<u8>,
+    hard: u8,
+    up: Card,
+    allowed: AllowedActions,
+}
+
 impl CompiledChart {
     /// The action this chart takes in the given state. [FR-STRAT-003]
     ///
     /// The one place charts are read: playing a seat and scoring other seats
     /// against a reference chart must not differ.
     pub fn action(&self, view: &DecisionView, das: bool) -> Action {
-        let action = self.lookup(view).resolve(view.allowed, das);
+        self.action_at(self.locate(view), view.allowed, das)
+    }
+
+    /// The action a cell gives when only `allowed` can be played.
+    pub fn action_at(&self, cell: CellRef, allowed: AllowedActions, das: bool) -> Action {
+        let action = self.cell(cell).resolve(allowed, das);
         // Hitting is barred only on a split ace, which then stands. [FR-ENGINE-007]
-        if view.allowed.is_allowed(action) { action } else { Action::Stand }
+        if allowed.is_allowed(action) { action } else { Action::Stand }
     }
 
     /// Look up the cell code for a given hand state.
-    ///
+    pub fn lookup(&self, view: &DecisionView) -> CellCode {
+        self.cell(self.locate(view))
+    }
+
+    pub fn cell(&self, at: CellRef) -> CellCode {
+        match at.table {
+            ChartTable::Hard => self.hard[at.row][at.col],
+            ChartTable::Soft => self.soft[at.row][at.col],
+            ChartTable::Pairs => self.pairs[at.row][at.col],
+        }
+    }
+
+    fn locate(&self, view: &DecisionView) -> CellRef {
+        self.find(ChartHand {
+            pair: (view.is_pair && view.num_cards == 2).then(|| view.cards[0].value()),
+            soft: view.is_soft.then_some(view.best_total),
+            hard: view.hard_total,
+            up: view.dealer_up,
+            allowed: view.allowed,
+        })
+    }
+
+    /// The cell a hand is played from against `up` when only `allowed` can be
+    /// played. For a viewer, which has the cards but no `DecisionView`.
+    /// [FR-VIZ-008]
+    pub fn locate_hand(&self, hand: &Hand, up: Card, allowed: AllowedActions) -> CellRef {
+        self.find(ChartHand {
+            pair: (hand.is_pair() && hand.num_cards() == 2).then(|| hand.cards[0].value()),
+            soft: hand.is_soft().then(|| hand.best_total()),
+            hard: hand.hard_total(),
+            up,
+            allowed,
+        })
+    }
+
     /// Lookup order (§6.2):
     /// 1. If pair + split allowed + pair cell is a split code → use pair cell
     /// 2. Else soft hand → soft table
     /// 3. Else → hard table
     ///
-    /// A pair the table will not let split (`view.allowed`) is looked up by its
+    /// A pair the table will not let split (`allowed`) is looked up by its
     /// total, except that `Rp` still surrenders if it can.
-    pub fn lookup(&self, view: &DecisionView) -> CellCode {
-        let col = dealer_col(view.dealer_up.value());
+    #[inline]
+    fn find(&self, hand: ChartHand) -> CellRef {
+        let col = dealer_col(hand.up.value());
 
         // Check pair table first.
-        if view.is_pair && view.num_cards == 2 {
-            let pair_value = view.cards[0].value();
-            let pair_idx = (pair_value - 1) as usize; // value 1(A)→0, 2→1, ..., 10→9
-            let cell = self.pairs[pair_idx][col];
-            let can_split = view.allowed.is_allowed(Action::Split);
-            let surrenders = cell == CellCode::Rp && view.allowed.is_allowed(Action::Surrender);
+        if let Some(pair_value) = hand.pair {
+            let row = (pair_value - 1) as usize; // value 1(A)→0, 2→1, ..., 10→9
+            let cell = self.pairs[row][col];
+            let can_split = hand.allowed.is_allowed(Action::Split);
+            let surrenders = cell == CellCode::Rp && hand.allowed.is_allowed(Action::Surrender);
             if (can_split && cell.is_split()) || surrenders {
-                return cell;
+                return CellRef { table: ChartTable::Pairs, row, col };
             }
             // Fall through to soft/hard if pair cell is not a split code
             // or the pair can't be split.
         }
 
         // Soft hand → soft table.
-        if view.is_soft {
-            let total = view.best_total;
-            if (12..=21).contains(&total) {
-                let idx = (total - 12) as usize;
-                return self.soft[idx][col];
-            }
+        if let Some(total @ 12..=21) = hand.soft {
+            return CellRef { table: ChartTable::Soft, row: (total - 12) as usize, col };
         }
 
         // Hard table.
-        let total = view.hard_total.clamp(4, 21);
-        let idx = (total - 4) as usize;
-        self.hard[idx][col]
+        let total = hand.hard.clamp(4, 21);
+        CellRef { table: ChartTable::Hard, row: (total - 4) as usize, col }
     }
 
     /// One message per play the chart asks for in cells where these rules never
@@ -226,6 +288,10 @@ impl Strategy for ChartStrategy {
 
     fn privileges(&self) -> Privileges {
         Privileges::NONE
+    }
+
+    fn chart(&self) -> Option<&CompiledChart> {
+        Some(&self.chart)
     }
 }
 

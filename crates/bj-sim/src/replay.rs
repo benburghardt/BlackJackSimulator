@@ -2,17 +2,23 @@
 //! directions. Shared by `bjsim replay`, the event-log writer and the Phase 2
 //! visualizer, so all three show the same rounds.
 
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
 
+use bj_core::rules::HoleCardRule;
 use bj_core::{GameEvent, RoundResult, Rules};
+use bj_strategy::CompiledChart;
 
+use crate::balance::{BalanceChart, BalanceHistory};
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::event_log::RecordedLog;
 use crate::live::{parse_single_table, LiveEvent, LiveTable, TableView};
 use crate::manifest::Manifest;
+use crate::resolve::{chart_file, locate_charts};
 
 /// Every round of a run, regenerated from its config in chunk order.
 /// [FR-IO-005] [FR-VIZ-007]
@@ -32,17 +38,12 @@ impl RunReplay {
 
     /// The rounds of the run that wrote this `manifest.json`.
     pub fn from_manifest(text: &str) -> Result<Self, SimError> {
-        let manifest = Manifest::from_json(text).map_err(|e| {
-            SimError::Config(format!(
-                "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
-            ))
-        })?;
-        Self::new(manifest.config()?)
+        Self::new(manifest_config(text)?)
     }
 
-    /// Chunk 0 of an experiment file, dealt without end. [FR-VIZ-001]
-    pub fn live(text: &str) -> Result<Self, SimError> {
-        Self::build(Arc::new(parse_single_table(text)?), true, 0)
+    /// Chunk 0 of an experiment, dealt without end. [FR-VIZ-001]
+    pub fn live(config: ExperimentConfig) -> Result<Self, SimError> {
+        Self::build(Arc::new(config), true, 0)
     }
 
     /// The same run from the start of `chunk`.
@@ -64,6 +65,11 @@ impl RunReplay {
 
     pub fn config(&self) -> &ExperimentConfig {
         &self.config
+    }
+
+    /// The chart each seat plays from, if it has one. [FR-VIZ-008]
+    pub fn charts(&self) -> Vec<Option<CompiledChart>> {
+        self.table.charts()
     }
 
     /// The next event, or `None` after the run's last round.
@@ -91,6 +97,15 @@ impl RunReplay {
     fn at_end(&self) -> bool {
         self.chunk_done() && self.table.chunk() + 1 >= self.config.num_chunks()
     }
+}
+
+fn manifest_config(text: &str) -> Result<ExperimentConfig, SimError> {
+    let manifest = Manifest::from_json(text).map_err(|e| {
+        SimError::Config(format!(
+            "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
+        ))
+    })?;
+    manifest.config()
 }
 
 /// Where a [`Player`]'s events come from.
@@ -158,16 +173,45 @@ impl Source {
         }
     }
 
-    fn seats(&self) -> Vec<String> {
+    /// What each session starts with, and the minimum bet, if funds are limited.
+    fn bankroll(&self) -> Option<(f64, f64)> {
         match self {
-            Source::Run(run) => run.config.seats.iter().map(|s| s.strategy.clone()).collect(),
-            Source::Log { log, .. } => log.seats.clone(),
+            Source::Run(run) => {
+                let betting = &run.config.betting;
+                betting.bankroll.map(|b| (b.units as f64, betting.limits.min as f64))
+            }
+            Source::Log { log, .. } => log.bankroll,
+        }
+    }
+
+    fn dollars_per_unit(&self) -> Option<f64> {
+        match self {
+            Source::Run(run) => run.config.betting.dollars_per_unit,
+            Source::Log { log, .. } => log.dollars_per_unit,
+        }
+    }
+
+    fn bankrolls_known(&self) -> bool {
+        match self {
+            Source::Run(_) => true,
+            Source::Log { log, .. } => log.bankrolls_known,
+        }
+    }
+
+    /// The chart each seat plays from; `None` for a log that does not say.
+    fn charts(&self) -> Option<Vec<Option<CompiledChart>>> {
+        match self {
+            Source::Run(run) => Some(run.charts()),
+            Source::Log { log, .. } => log.charts.clone(),
         }
     }
 }
 
 /// Rounds between checkpoints: the most that stepping back has to replay.
 const CHECKPOINT_ROUNDS: u64 = 100;
+
+/// Events kept for [`Player::log`].
+const LOG_EVENTS: usize = 200;
 
 /// The state between two rounds of the current chunk.
 #[derive(Clone)]
@@ -178,14 +222,27 @@ struct Checkpoint {
     played: u64,
     source: Source,
     view: TableView,
+    /// The events before it, as in `Player::log`.
+    log: VecDeque<LiveEvent>,
 }
 
-impl Checkpoint {
-    /// The start of the chunk `source` is at the start of.
-    fn chunk_start(source: Source) -> Self {
-        let view = TableView::new(source.seats().len(), source.rules());
-        Checkpoint { round: 0, played: 0, source, view }
-    }
+/// What a seat plays from. [FR-VIZ-008]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum SeatChart {
+    Chart(Box<CompiledChart>),
+    NoChart,
+    /// An event log from before logs held charts.
+    NotRecorded,
+}
+
+/// What does not change about a seat while a file is played.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeatInfo {
+    /// The strategy as the file names it.
+    pub strategy: String,
+    pub chart: SeatChart,
+    /// Where the chart was read from, if it came from a file. [FR-VIZ-012]
+    pub chart_file: Option<String>,
 }
 
 /// What a viewer needs to draw the current position.
@@ -212,36 +269,124 @@ pub struct Player {
     played: u64,
     /// Checkpoints of the current chunk, oldest first; the first is its start.
     checkpoints: Vec<Checkpoint>,
+    /// The last events applied, oldest first.
+    log: VecDeque<LiveEvent>,
+    /// Balances after each round of the current chunk that is over.
+    balances: BalanceHistory,
+    seats: Vec<SeatInfo>,
+    /// The view of an empty table.
+    empty_view: TableView,
 }
 
 impl Player {
     /// Open a file by what its extension says it is: an experiment (`.toml`),
     /// a run's manifest (`.json`) or an event log (`.jsonl`).
+    /// Relative chart paths start at the current directory, as for `bjsim run`.
     pub fn open(file_name: &str, text: &str) -> Result<Self, SimError> {
+        Self::open_with_charts_in(file_name, text, &[PathBuf::from(".")])
+    }
+
+    /// The same, with relative chart paths looked up in `folders`, in order.
+    /// [FR-VIZ-012]
+    pub fn open_with_charts_in(file_name: &str, text: &str, folders: &[PathBuf]) -> Result<Self, SimError> {
         let extension = file_name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        let strategy_names =
+            |c: &ExperimentConfig| c.seats.iter().map(|s| s.strategy.clone()).collect::<Vec<_>>();
+        let names;
         let source = match extension.as_deref() {
-            Some("toml") => Source::Run(Box::new(RunReplay::live(text)?)),
-            Some("json") => Source::Run(Box::new(RunReplay::from_manifest(text)?)),
-            Some("jsonl") => Source::Log { log: Arc::new(RecordedLog::parse(text)?), next: 0 },
+            Some("toml") => {
+                let mut config = parse_single_table(text)?;
+                names = strategy_names(&config);
+                locate_charts(&mut config.seats, folders)?;
+                Source::Run(Box::new(RunReplay::live(config)?))
+            }
+            Some("json") => {
+                let mut config = manifest_config(text)?;
+                names = strategy_names(&config);
+                locate_charts(&mut config.seats, folders)?;
+                Source::Run(Box::new(RunReplay::new(config)?))
+            }
+            Some("jsonl") => {
+                let log = RecordedLog::parse(text)?;
+                names = log.seats.clone();
+                Source::Log { log: Arc::new(log), next: 0 }
+            }
             _ => {
                 return Err(SimError::Config(
                     "expected an experiment (.toml), a run's manifest.json or an event log (.jsonl)".into(),
                 ))
             }
         };
-        let start = Checkpoint::chunk_start(source);
-        Ok(Player {
-            source: start.source.clone(),
-            view: start.view.clone(),
+
+        let charts = source.charts();
+        let num_seats = names.len();
+        let mut files = match &source {
+            Source::Run(run) => run.config.seats.iter().map(chart_file).collect::<Result<Vec<_>, _>>()?,
+            Source::Log { .. } => vec![None; names.len()],
+        };
+        let shared = match &charts {
+            Some(charts) => charts.iter().map(|c| c.clone().map(Arc::new)).collect(),
+            None => vec![None; names.len()],
+        };
+        let empty_view =
+            TableView::new(names.len(), source.rules()).with_charts(shared).with_bankroll(source.bankroll());
+        let seats = names.into_iter().enumerate().map(|(i, strategy)| SeatInfo {
+            strategy,
+            chart: match &charts {
+                None => SeatChart::NotRecorded,
+                Some(charts) => {
+                    charts[i].clone().map_or(SeatChart::NoChart, |c| SeatChart::Chart(Box::new(c)))
+                },
+            },
+            chart_file: files[i].take(),
+        });
+        let mut player = Player {
+            source: source.clone(),
+            view: empty_view.clone(),
             chunk: 0,
             played: 0,
-            checkpoints: vec![start],
-        })
+            checkpoints: Vec::new(),
+            log: VecDeque::new(),
+            balances: BalanceHistory::new(num_seats),
+            seats: seats.collect(),
+            empty_view,
+        };
+        player.enter_chunk(source, 0, VecDeque::new());
+        Ok(player)
     }
 
-    /// Each seat's strategy name.
-    pub fn seats(&self) -> Vec<String> {
-        self.source.seats()
+    pub fn seats(&self) -> &[SeatInfo] {
+        &self.seats
+    }
+
+    /// Whether the hole card is dealt face down, so that a log of events must
+    /// not name it before it is revealed.
+    pub fn hole_card_face_down(&self) -> bool {
+        self.source.rules().hole_card == HoleCardRule::UsPeek
+    }
+
+    /// The last events before this position, oldest first: up to 200, and after
+    /// a jump to another chunk none from before that chunk. [FR-VIZ-013]
+    pub fn log(&self) -> Vec<LiveEvent> {
+        self.log.iter().cloned().collect()
+    }
+
+    /// Set when amounts are to be shown in dollars as well. [FR-BET-010]
+    pub fn dollars_per_unit(&self) -> Option<f64> {
+        self.source.dollars_per_unit()
+    }
+
+    /// False for an old event log, which does not say whether there was a
+    /// bankroll. Its balances are what each seat won. [FR-VIZ-009]
+    pub fn bankrolls_known(&self) -> bool {
+        self.source.bankrolls_known()
+    }
+
+    /// A seat's balance over the rounds of this chunk, or of its latest session,
+    /// for a drawing `width` columns wide. `None` if there is no such seat.
+    /// [FR-VIZ-010]
+    pub fn balance_chart(&self, seat: usize, latest_session: bool, width: u32) -> Option<BalanceChart> {
+        (seat < self.seats.len()).then(|| self.balances.chart(seat, latest_session, width, self.view.session.as_ref()))
     }
 
     pub fn frame(&self) -> Frame {
@@ -277,7 +422,7 @@ impl Player {
         }
         // The chunk's first event: the one before it ended the previous chunk.
         let chunk = self.chunk - 1;
-        self.enter_chunk(self.source.at_chunk(chunk)?, chunk);
+        self.enter_chunk(self.source.at_chunk(chunk)?, chunk, VecDeque::new());
         while !self.source.chunk_done(chunk) {
             self.advance()?;
         }
@@ -303,21 +448,29 @@ impl Player {
         }
         // The chunk may still turn out to be shorter; then nothing moves.
         let position = Checkpoint {
-            round: 0,
+            round: self.balances.rounds(),
             played: self.played,
             source: self.source.clone(),
             view: self.view.clone(),
+            log: self.log.clone(),
         };
         let (from_chunk, from_checkpoints) = (self.chunk, self.checkpoints.clone());
+        // Leaving the chunk empties the history; within it, `restore` cuts it back.
+        let mut from_balances = None;
         if chunk == self.chunk {
             self.restore(|c| c.round <= round);
         } else {
-            self.enter_chunk(self.source.at_chunk(chunk)?, chunk);
+            let empty = BalanceHistory::new(self.seats.len());
+            from_balances = Some(std::mem::replace(&mut self.balances, empty));
+            self.enter_chunk(self.source.at_chunk(chunk)?, chunk, VecDeque::new());
         }
         let mut events = Vec::new();
         while self.view.round_over || self.view.round != round {
             if self.source.chunk_done(chunk) {
                 let played = self.view.round + 1;
+                if let Some(balances) = from_balances {
+                    self.balances = balances;
+                }
                 self.checkpoints = vec![position];
                 self.restore(|_| true);
                 (self.chunk, self.checkpoints) = (from_chunk, from_checkpoints);
@@ -338,11 +491,19 @@ impl Player {
         if e.chunk != self.chunk {
             // Each chunk is a fresh table, so its view starts empty.
             let after_event = self.source.clone();
-            self.enter_chunk(self.source.at_chunk(e.chunk)?, e.chunk);
+            let log = std::mem::take(&mut self.log);
+            self.enter_chunk(self.source.at_chunk(e.chunk)?, e.chunk, log);
             self.source = after_event;
         }
         self.view.apply(&e.event)?;
         self.played += 1;
+        if matches!(e.event, GameEvent::RoundEnd) {
+            self.balances.push(&self.view);
+        }
+        if self.log.len() == LOG_EVENTS {
+            self.log.pop_front();
+        }
+        self.log.push_back(e.clone());
         if matches!(e.event, GameEvent::RoundEnd)
             && (e.round + 1) % CHECKPOINT_ROUNDS == 0
             && self.checkpoints.last().is_some_and(|c| c.played < self.played)
@@ -352,15 +513,18 @@ impl Player {
                 played: self.played,
                 source: self.source.clone(),
                 view: self.view.clone(),
+                log: self.log.clone(),
             });
         }
         Ok(Some(e))
     }
 
-    /// Move to the start of `chunk`, where `source` already is.
-    fn enter_chunk(&mut self, source: Source, chunk: u64) {
+    /// Move to the start of `chunk`, where `source` already is. `log` holds the
+    /// events before it, if they were played.
+    fn enter_chunk(&mut self, source: Source, chunk: u64, log: VecDeque<LiveEvent>) {
         self.chunk = chunk;
-        self.checkpoints = vec![Checkpoint::chunk_start(source)];
+        self.checkpoints = vec![Checkpoint { round: 0, played: 0, source, view: self.empty_view.clone(), log }];
+        self.balances.truncate(0);
         self.restore(|_| true);
     }
 
@@ -371,6 +535,8 @@ impl Player {
         self.source = c.source;
         self.view = c.view;
         self.played = c.played;
+        self.log = c.log;
+        self.balances.truncate(c.round);
     }
 }
 
@@ -383,6 +549,7 @@ mod tests {
     use crate::event_log::write_event_log;
     use crate::resolve::resolve_seats;
     use crate::seed::derive_point_seed;
+    use bj_core::{Action, AllowedActions};
 
     /// 650 rounds in chunks of 250, 250 and 150.
     const RUN: &str = r#"
@@ -570,6 +737,359 @@ mod tests {
         assert_eq!(drawn(&p), before);
     }
 
+    /// `drawn`, and the log beside it.
+    fn drawn_with_log(p: &Player) -> String {
+        format!("{} {:?}", drawn(p), p.log())
+    }
+
+    #[test]
+    fn log_survives_moving_back_and_jumping() {
+        // [FR-VIZ-013] It is a function of the position: the last 200 events.
+        for (name, text) in [("events.jsonl", log_text(300)), ("manifest.json", manifest_text())] {
+            let mut stepper = Player::open(name, &text).unwrap();
+            let mut all = Vec::new();
+            let mut at = Vec::new(); // what is shown after each number of events
+            while (stepper.chunk, stepper.view.round) != (1, 5) {
+                at.push(drawn_with_log(&stepper));
+                all.extend(stepper.step(1).unwrap().iter().map(|e| format!("{e:?}")));
+                let log: Vec<_> = stepper.log().iter().map(|e| format!("{e:?}")).collect();
+                assert_eq!(log, all[all.len().saturating_sub(200)..]);
+            }
+
+            // Back over the chunk boundary, where the log starts afresh in chunk 0.
+            for expected in at.iter().rev().take(300) {
+                stepper.back().unwrap();
+                assert_eq!(&drawn_with_log(&stepper), expected);
+            }
+
+            // Back just after a jump: before, at and after a checkpoint.
+            for round in [0, 1, 99, 100, 101, 230] {
+                let mut p = Player::open(name, &text).unwrap();
+                p.goto(0, round).unwrap();
+                let n = at.iter().position(|a| *a == drawn_with_log(&p)).expect("a position stepping reaches");
+                for expected in at[..n].iter().rev().take(5) {
+                    p.back().unwrap();
+                    assert_eq!(&drawn_with_log(&p), expected);
+                }
+            }
+
+            // Into another chunk, whose own events are all there is.
+            let mut p = Player::open(name, &text).unwrap();
+            let events = p.goto(1, 0).unwrap().len();
+            assert_eq!(p.log().len(), events);
+            p.back().unwrap();
+            assert_eq!(p.log().len(), events - 1);
+        }
+    }
+
+    #[test]
+    fn a_log_shows_the_same_charts_as_its_run() {
+        // [FR-VIZ-008]
+        let mut log = Player::open("events.jsonl", &log_text(100)).unwrap();
+        let mut run = Player::open("manifest.json", &manifest_text()).unwrap();
+        let charts = |p: &Player| p.seats().iter().map(|s| s.chart.clone()).collect::<Vec<_>>();
+        assert_eq!(charts(&log), charts(&run));
+        assert_eq!(charts(&log), [SeatChart::NoChart, SeatChart::Chart(Box::new(bj_strategy::book_card()))]);
+        // Far enough that a play from a chart is on the table.
+        run.goto(0, 80).unwrap();
+        let mut steps = 0;
+        while !drawn(&run).contains("\"cell\":{\"table\":") {
+            run.step(1).unwrap();
+            steps += 1;
+        }
+        let frame = |p: &mut Player| {
+            p.goto(0, 80).unwrap();
+            p.step(steps).unwrap();
+            drawn(p)
+        };
+        let shown = frame(&mut log);
+        assert_eq!(shown, frame(&mut run));
+        assert!(shown.contains("\"cell\":{\"table\":"), "{shown}");
+
+        // A log from before charts and legal plays were recorded still plays.
+        let old: String = log_text(100)
+            .lines()
+            .map(|line| {
+                let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+                v.as_object_mut().unwrap().remove("charts");
+                if let Some(d) = v.pointer_mut("/event/PlayerDecision") {
+                    d.as_object_mut().unwrap().remove("allowed").unwrap();
+                }
+                format!("{v}\n")
+            })
+            .collect();
+        let mut old = Player::open("events.jsonl", &old).unwrap();
+        assert_eq!(charts(&old), [SeatChart::NotRecorded, SeatChart::NotRecorded]);
+        assert!(frame(&mut old).contains("\"chart_plays\":[null"));
+    }
+
+    /// A new folder with a chart that always stands.
+    fn chart_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bjsim-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("strategies/deep")).unwrap();
+        let rows: String = (4..=21).map(|t| format!("{t} = [{}]\n", ["'S'"; 10].join(","))).collect();
+        std::fs::write(dir.join("strategies/stand.toml"), format!("[meta]\nid = 'stand'\n[hard]\n{rows}")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn relative_chart_paths_are_found_in_the_given_folders() {
+        // [FR-VIZ-012] In an experiment and in a manifest, wrapped or not, the
+        // chart is the one a run in that folder plays.
+        let dir = chart_folder("charts");
+        let seats = |path: &str| {
+            format!(
+                "[[seats]]\nstrategy = '{path}'\n[[seats]]\nstrategy = 'noisy'\nbase = 'explore'\n\
+                 error_rate = 0.1\nbase_params = {{ base = '{path}', scope = 'all' }}\n"
+            )
+        };
+        let head = "[experiment]\nname = 'charts'\nrounds = 40\nseed = 2\n";
+        let relative = format!("{head}{}", seats("strategies/stand.toml"));
+        let absolute = format!("{head}{}", seats(&dir.join("strategies/stand.toml").display().to_string()));
+
+        let config = ExperimentConfig::from_toml(&absolute).unwrap();
+        let result = crate::run_experiment(&config, None).unwrap();
+        let now = chrono::Utc::now();
+        let manifest = Manifest::build(&config, &result, now, now, 1, relative.clone()).to_json();
+
+        // Folders are tried in order, so one that lacks the file is passed over.
+        let folders: Vec<_> = dir.join("strategies/deep").ancestors().map(PathBuf::from).collect();
+        for (name, text) in [("a.toml", &relative), ("manifest.json", &manifest)] {
+            let mut p = Player::open_with_charts_in(name, text, &folders).unwrap();
+            let file = p.seats()[0].chart_file.clone().unwrap();
+            assert_eq!(PathBuf::from(&file), dir.join("strategies").join("stand.toml"));
+            assert_eq!(p.seats()[1].chart_file, Some(file));
+            assert_eq!(p.seats()[0].strategy, "strategies/stand.toml");
+            assert_eq!(p.seats()[1].strategy, "noisy");
+            assert!(matches!(&p.seats()[1].chart, SeatChart::Chart(c) if c.id == "stand"));
+
+            let mut run = Player::open("a.toml", &absolute).unwrap();
+            for _ in 0..500 {
+                p.step(1).unwrap();
+                run.step(1).unwrap();
+                if p.frame().at_end {
+                    break;
+                }
+                assert_eq!(drawn(&p), drawn(&run));
+            }
+
+            let missing = [dir.join("strategies")];
+            let err = Player::open_with_charts_in(name, text, &missing).err().unwrap();
+            assert!(matches!(&err, SimError::ChartNotFound { chart, .. } if chart == "strategies/stand.toml"));
+            assert!(err.to_string().contains(&missing[0].display().to_string()), "{err}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two chunks of up to 200 rounds, in sessions of up to 50. The seats bet
+    /// 2, 4 and rising after losses, and are ruined at different times; when all
+    /// are, the session ends early.
+    const BANKROLL_RUN: &str = r#"
+        [experiment]
+        name = "bankrolls"
+        rounds = 400
+        seed = 5
+        chunk_rounds = 200
+
+        [rules]
+        decks = 2
+        surrender = "late"
+
+        [betting]
+        max_bet = 8
+        dollars_per_unit = 25
+
+        [bankroll]
+        units = 15
+        session_rounds = 50
+
+        [[seats]]
+        strategy = "random"
+        p_insurance = 0.5
+        bettor = { type = "flat", units = 2 }
+
+        [[seats]]
+        strategy = "book_card"
+        bettor = { type = "flat", units = 4 }
+
+        [[seats]]
+        strategy = "book_card"
+        bettor = "martingale"
+    "#;
+
+    fn bankroll_files() -> [(&'static str, String); 2] {
+        let config = ExperimentConfig::from_toml(BANKROLL_RUN).unwrap();
+        let result = crate::run_experiment(&config, None).unwrap();
+        let now = chrono::Utc::now();
+        let mut log = Vec::new();
+        write_event_log(&config, 400, &mut log).unwrap();
+        [
+            ("events.jsonl", String::from_utf8(log).unwrap()),
+            ("manifest.json", Manifest::build(&config, &result, now, now, 1, BANKROLL_RUN.into()).to_json()),
+        ]
+    }
+
+    #[test]
+    fn bankrolls_shown_are_the_ones_the_run_kept() {
+        // [FR-VIZ-009] [FR-BET-006] [FR-BET-007] In a run and in its event log.
+        let mut run = RunReplay::new(ExperimentConfig::from_toml(BANKROLL_RUN).unwrap()).unwrap();
+        let mut players = bankroll_files().map(|(name, text)| Player::open(name, &text).unwrap());
+        let (mut sat_out, mut short, mut starts, mut insured) = (0, 0, 0, 0);
+        while let Some(e) = run.next_event().unwrap() {
+            for p in &mut players {
+                assert_eq!((p.dollars_per_unit(), p.bankrolls_known()), (Some(25.0), true));
+                let played = &p.step(1).unwrap()[0].event;
+                assert_eq!(serde_json::to_string(played).unwrap(), serde_json::to_string(&e.event).unwrap());
+                for seat in &p.view.seats {
+                    // Nothing on the table is more than the seat has.
+                    let bets: f64 = seat.hands.iter().map(|h| h.bet).sum();
+                    let staked = bets + seat.insurance_bet.unwrap_or(0.0);
+                    assert!(seat.total_net.is_some() || staked <= seat.balance, "{staked} of {}", seat.balance);
+                }
+                if let GameEvent::RoundEnd = e.event {
+                    let shown: Vec<_> = p.view.seats.iter().map(|s| s.balance).collect();
+                    assert_eq!(shown, run.table.bankrolls());
+                    for (seat, result) in p.view.seats.iter().zip(&run.last_result().unwrap().seats) {
+                        assert_eq!((seat.bet, seat.ruined), (result.bet, seat.balance < 1.0));
+                        assert_eq!(seat.hands.is_empty(), result.bet == 0.0);
+                        sat_out += seat.hands.is_empty() as u32;
+                        insured += seat.insurance_bet.is_some() as u32;
+                    }
+                }
+            }
+            match e.event {
+                GameEvent::SessionStart { .. } => starts += 1,
+                GameEvent::PlayerDecision { seat, hand_idx, allowed, action } if action != Action::Double => {
+                    let seat = &players[0].view.seats[seat as usize];
+                    let hand = &seat.hands[hand_idx as usize];
+                    let bets: f64 = seat.hands.iter().map(|h| h.bet).sum();
+                    let left = seat.balance - bets - seat.insurance_bet.unwrap_or(0.0);
+                    if left < hand.bet && hand.actions.len() == 1 && hand.cards.len() == 2 {
+                        assert!(!allowed.contains(AllowedActions::DOUBLE), "{left} left of {}", seat.balance);
+                        short += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(starts, 8);
+        assert!(sat_out > 0 && short > 0 && insured > 0, "{sat_out} {short} {insured}");
+    }
+
+    #[test]
+    fn balance_charts_are_the_same_however_a_round_is_reached() {
+        // [FR-VIZ-010] [FR-VIZ-006]
+        let charts = |p: &Player| -> Vec<_> {
+            (0..3).flat_map(|s| [p.balance_chart(s, false, 600), p.balance_chart(s, true, 600)]).collect()
+        };
+        for (name, text) in bankroll_files() {
+            let mut stepper = Player::open(name, &text).unwrap();
+            let mut at = Vec::new();
+            while !stepper.frame().at_end {
+                stepper.step(1).unwrap();
+                at.push(((stepper.chunk, stepper.view.round), charts(&stepper)));
+            }
+            let last = stepper.balance_chart(0, false, 600).unwrap();
+            assert_eq!((last.bankroll, last.stretches.len()), (Some(15.0), 4));
+            assert!(at.iter().any(|(_, c)| c[0].as_ref().unwrap().stretches.iter().any(|s| s.ruined)));
+            assert_eq!(stepper.balance_chart(3, false, 600), None);
+
+            for i in (0..at.len()).rev() {
+                assert_eq!(charts(&stepper), at[i].1, "back to event {i}");
+                stepper.back().unwrap();
+            }
+
+            let mut jumper = Player::open(name, &text).unwrap();
+            for to in [(0, 105), (0, 7), (1, 60), (1, 10), (0, 0)] {
+                jumper.goto(to.0, to.1).unwrap();
+                let expected = at.iter().find(|(address, _)| *address == to).unwrap();
+                assert_eq!(charts(&jumper), expected.1, "{to:?}");
+                // A round past the chunk's end leaves everything where it was.
+                for chunk in [0, 1] {
+                    assert!(jumper.goto(chunk, 199).is_err());
+                    assert_eq!(charts(&jumper), expected.1, "{to:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_shows_from_the_first_screen_of_a_chunk() {
+        // [FR-VIZ-009] [FR-VIZ-010] Before any card, live and replayed.
+        let live = ("live.toml", BANKROLL_RUN.to_string());
+        for (name, text) in bankroll_files().into_iter().chain([live]) {
+            let mut p = Player::open(name, &text).unwrap();
+            for chunk in [0, 1] {
+                if chunk == 1 && name == "live.toml" {
+                    break;
+                }
+                while p.chunk < chunk {
+                    p.step(1).unwrap();
+                }
+                let mut before = 0;
+                while p.view.dealer.is_empty() && p.view.seats.iter().all(|s| s.hands.is_empty()) {
+                    let session = p.view.session.as_ref().unwrap();
+                    assert_eq!((session.number, session.round, session.bankroll, session.min_bet), (0, 0, 15.0, 1.0));
+                    assert!(p.view.seats.iter().all(|s| s.balance == 15.0 && !s.ruined));
+                    let chart = p.balance_chart(0, true, 600).unwrap();
+                    assert_eq!((chart.bankroll, chart.from, chart.to), (Some(15.0), 0, 0));
+                    assert_eq!(chart.stretches[0].points, [(0, 15.0)]);
+                    p.step(1).unwrap();
+                    before += 1;
+                }
+                assert!(before > 1, "{name}");
+                assert_eq!(p.view.session.as_ref().unwrap().number, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_chart_numbers_sessions_as_the_table_does() {
+        // [FR-VIZ-010] Also in a session's first round, when none of its rounds
+        // is over yet.
+        for (name, text) in bankroll_files() {
+            let mut p = Player::open(name, &text).unwrap();
+            let mut first_rounds = 0;
+            while !p.frame().at_end {
+                p.step(1).unwrap();
+                let session = p.view.session.clone().unwrap();
+                let all = p.balance_chart(0, false, 600).unwrap();
+                let numbers: Vec<_> = all.stretches.iter().map(|s| s.session).collect();
+                assert_eq!(numbers, (0..=session.number).map(Some).collect::<Vec<_>>());
+                let latest = p.balance_chart(0, true, 600).unwrap();
+                assert_eq!(latest.stretches, all.stretches[session.number as usize..]);
+                if session.round == 0 && !p.view.round_over && session.number > 0 {
+                    assert_eq!(latest.stretches[0].points, [(all.to, 15.0)]);
+                    first_rounds += 1;
+                }
+            }
+            assert!(first_rounds > 0);
+        }
+    }
+
+    #[test]
+    fn without_a_bankroll_the_balance_is_what_was_won() {
+        // [FR-VIZ-009] [FR-VIZ-010] It starts from zero in every chunk.
+        let mut p = Player::open("events.jsonl", &log_text(300)).unwrap();
+        let mut won = [0.0; 2];
+        while !p.frame().at_end {
+            let e = p.step(1).unwrap().remove(0);
+            if e.round == 0 && matches!(e.event, GameEvent::RoundEnd) {
+                won = [0.0; 2];
+            }
+            if let GameEvent::RoundEnd = e.event {
+                for (won, seat) in won.iter_mut().zip(&p.view.seats) {
+                    *won += seat.total_net.unwrap();
+                    assert_eq!((seat.balance, seat.ruined), (*won, false));
+                }
+            }
+        }
+        assert!(p.view.session.is_none());
+        let chart = p.balance_chart(1, true, 600).unwrap();
+        assert_eq!((chart.bankroll, chart.from, chart.to, chart.stretches.len()), (None, 0, 50, 1));
+        assert_eq!(chart.stretches[0].points.last(), Some(&(50, won[1])));
+    }
+
     #[test]
     fn open_reports_files_it_cannot_play() {
         // [FR-VIZ-001] [FR-VIZ-007]
@@ -579,6 +1099,11 @@ mod tests {
         let mut old: serde_json::Value = serde_json::from_str(&manifest_text()).unwrap();
         old.as_object_mut().unwrap().remove("config_toml");
         assert!(err("manifest.json", &old.to_string()).contains("stores no config"));
+        // One from before chunk seeds changed would deal other cards. [FR-IO-005]
+        let mut old: serde_json::Value = serde_json::from_str(&manifest_text()).unwrap();
+        old.as_object_mut().unwrap().remove("chunk_seeding").unwrap();
+        assert!(err("manifest.json", &old.to_string()).contains("cannot be dealt again"));
+        assert!(RunReplay::from_manifest(&old.to_string()).is_err());
         // Two of these would look ahead into each other without end.
         let oracle = "\n[[seats]]\nstrategy = \"oracle_shoe\"\n";
         assert!(err("two.toml", &format!("{RUN}{oracle}{oracle}")).contains("at most one oracle_shoe"));

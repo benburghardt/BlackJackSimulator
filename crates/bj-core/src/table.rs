@@ -491,12 +491,14 @@ impl Table {
     ) -> Step {
         match decision {
             Decision::Play(Action::Surrender) => {
+                let allowed = self.compute_allowed(seat, 0);
                 self.seats[seat].hands[0].surrendered = true;
                 self.seats[seat].hands[0].stood = true;
                 obs.observe(&GameEvent::PlayerDecision {
                     seat: seat as u8,
                     hand_idx: 0,
                     action: Action::Surrender,
+                    allowed,
                 });
             }
             Decision::Play(Action::Hit) | Decision::Play(Action::Stand) => {
@@ -737,6 +739,7 @@ impl Table {
             seat: seat as u8,
             hand_idx: hand_idx as u8,
             action,
+            allowed,
         });
 
         match action {

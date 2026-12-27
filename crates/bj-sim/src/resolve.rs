@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bj_core::Rules;
 use bj_strategy::{
@@ -251,6 +251,52 @@ pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>
         }
     }
     Ok(out)
+}
+
+/// Replace each relative chart path, `base` strategies included, by the full path
+/// of the first of `folders` that has the file. For a program that is not run
+/// from the folder `bjsim run` was. [FR-VIZ-012]
+pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<(), SimError> {
+    let locate = |chart: &mut String| {
+        if !chart.ends_with(".toml") || Path::new(chart).is_absolute() {
+            return Ok(());
+        }
+        match folders.iter().map(|f| f.join(&*chart)).find(|p| p.is_file()) {
+            Some(path) => {
+                // Collected again so that it has one kind of separator.
+                *chart = path.components().collect::<PathBuf>().to_string_lossy().into_owned();
+                Ok(())
+            }
+            None => Err(SimError::ChartNotFound {
+                chart: chart.clone(),
+                folders: folders.iter().map(|f| f.display().to_string()).collect(),
+            }),
+        }
+    };
+    for seat in seats {
+        locate(&mut seat.strategy)?;
+        if let Some(toml::Value::String(base)) = seat.params.get_mut("base") {
+            locate(base)?;
+        }
+        let mut params = seat.params.get_mut("base_params");
+        while let Some(toml::Value::Table(table)) = params {
+            if let Some(toml::Value::String(base)) = table.get_mut("base") {
+                locate(base)?;
+            }
+            params = table.get_mut("base_params");
+        }
+    }
+    Ok(())
+}
+
+/// The chart file a seat plays from, through any `noisy` or `explore` around it.
+/// [FR-VIZ-012]
+pub fn chart_file(seat: &SeatConfig) -> Result<Option<String>, SimError> {
+    let mut seat = seat.clone();
+    while matches!(seat.strategy.as_str(), "noisy" | "explore") {
+        seat = base_seat(&seat)?;
+    }
+    Ok(seat.strategy.ends_with(".toml").then_some(seat.strategy))
 }
 
 /// A whole-shoe oracle plans rounds ahead, so every seat's answers must be

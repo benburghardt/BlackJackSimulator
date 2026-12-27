@@ -5,6 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
+use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, RoundMoney, SeatRng, Strategy};
 
 /// A seat's own answer to insurance, whatever its strategy would say.
@@ -52,6 +53,23 @@ impl Strategy for WithInsurance {
         self.inner.even_money(view, rng)
     }
 
+    // [FR-IO-020]
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        self.inner.action_probability(view, action)
+    }
+
+    fn insurance_probability(&mut self, _view: &InsuranceView) -> f64 {
+        match self.setting {
+            InsuranceSetting::Never => 0.0,
+            InsuranceSetting::Always => 1.0,
+            InsuranceSetting::Probability(p) => p,
+        }
+    }
+
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        self.inner.even_money_probability(view)
+    }
+
     fn privileges(&self) -> Privileges {
         self.inner.privileges()
     }
@@ -64,6 +82,11 @@ impl Strategy for WithInsurance {
     // [FR-STRAT-025]
     fn needs_predictable_table(&self) -> bool {
         self.inner.needs_predictable_table()
+    }
+
+    // [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        self.inner.chart()
     }
 
     // [FR-BET-011]

@@ -143,6 +143,12 @@ impl Strategy for IllustriousStrategy {
         DEVIATIONS.iter().find(|d| d.applies(view)).map_or(basic, |d| d.play)
     }
 
+    /// The basic strategy chart, so that each deviation is a departure from it.
+    /// [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        Some(self.basic.chart())
+    }
+
     fn insurance(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
         view.true_count >= f32::from(INSURANCE_INDEX)
     }

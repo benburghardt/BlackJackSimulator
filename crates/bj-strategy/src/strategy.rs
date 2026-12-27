@@ -5,8 +5,11 @@ use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
-use crate::bettor::BetLimits;
+use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
+
+use crate::bettor::BetLimits;
+use crate::chart::CompiledChart;
 
 /// Per-seat RNG, seeded from chunk seed + seat index.
 pub type SeatRng = Xoshiro256PlusPlus;
@@ -69,6 +72,11 @@ pub struct OracleContext {
     pub my_seat: usize,
 }
 
+/// For strategies that take an RNG and never draw from it.
+fn unused_rng() -> SeatRng {
+    SeatRng::seed_from_u64(0)
+}
+
 /// The money side of the round about to be dealt, for a strategy that plans
 /// rounds ahead. [FR-BET-011]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,6 +104,27 @@ pub trait Strategy: Send + CloneStrategy {
         false
     }
 
+    /// The chance that `decide` picks this action in this state. A recorded
+    /// decision carries it, so that a model can correct for how often each action
+    /// was tried. [FR-IO-020]
+    ///
+    /// The default asks again, which is right for a strategy that never draws from
+    /// its RNG; one that does must override it, and a wrapper must ask its base.
+    /// A strategy with `SHOE_ORDER` needs its context set first, as for `decide`.
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        f64::from(self.decide(view, &mut unused_rng()) == action)
+    }
+
+    /// The chance that `insurance` takes it. See `action_probability`.
+    fn insurance_probability(&mut self, view: &InsuranceView) -> f64 {
+        f64::from(self.insurance(view, &mut unused_rng()))
+    }
+
+    /// The chance that `even_money` takes it. See `action_probability`.
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        f64::from(self.even_money(view, &mut unused_rng()))
+    }
+
     fn privileges(&self) -> Privileges {
         Privileges::NONE
     }
@@ -113,6 +142,12 @@ pub trait Strategy: Send + CloneStrategy {
     /// [FR-STRAT-025]
     fn needs_predictable_table(&self) -> bool {
         false
+    }
+
+    /// The chart it plays from, if it has one. It may depart from it. Wrappers
+    /// must forward this. [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        None
     }
 
     /// Whether the seat insures as this strategy answers, so that an oracle can

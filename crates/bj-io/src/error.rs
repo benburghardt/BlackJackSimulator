@@ -19,6 +19,10 @@ pub enum IoError {
     #[error(transparent)]
     Sim(#[from] bj_sim::SimError),
 
+    /// [FR-IO-024]
+    #[error("output directory {0} already holds a run: choose another, or empty it first")]
+    DirectoryInUse(std::path::PathBuf),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
