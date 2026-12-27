@@ -145,10 +145,10 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | Module | Owns | May import | Must not |
 |---|---|---|---|
 | `error` | `IoError` enum | `arrow`, `parquet`, `csv`, `std::io` | know about game types |
-| `schema` | Arrow `Schema` for hands and decisions tables | `arrow` | know about row structs |
-| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `bj-sim::rows`, `arrow`, `parquet` | know about config or the runner |
-| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `bj-sim::rows`, `csv` | know about Arrow or Parquet |
-| `excel_writer` | `write_summary()`: 7-sheet Excel workbook; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
+| `schema` | Each table's columns: name, role, and how to read the value from a row | `bj-sim::rows`, `arrow` | write files |
+| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `arrow`, `parquet` | know about config or the runner |
+| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `schema`, `csv` | know about Parquet |
+| `excel_writer` | `write_summary()`: Excel workbook of a run; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
 | `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
 ### bj-py
@@ -165,7 +165,7 @@ commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
 play timer.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md)
 
 ## Key flows
 

@@ -105,7 +105,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 
 `Manifest` JSON includes: experiment name, seed, rounds, chunk_size, threads
 used, start/end time (ISO 8601), wall_clock_secs, throughput
-(seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
+(seat-rounds/sec), `run_id` (`FR-IO-023`), git commit (`FR-RUN-019`), per-seat
+summary (strategy_id, params, mean_net, std_dev,
 ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
 with the mean and 95% CI of a shoe's net, `FR-STRAT-025`, and the betting
 results of `FR-BET-009`), software version.
@@ -170,7 +171,7 @@ point 0, gives the same results it did before sweeps existed.
 
 A sweep writes each point's `manifest.json` and rows to
 `<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
-directory, per-seat results), and, with `excel_summary`, one `summary.xlsx`
+directory, per-seat results) with the run's `run_id`, and, with `excel_summary`, one `summary.xlsx`
 for the whole sweep (`FR-IO-015`). Every hands and decisions row carries its `config_id`, and
 each point's manifest records `config_id` and the swept values. A run without
 a sweep keeps the single-directory layout.
@@ -185,8 +186,10 @@ manifest and rows, plus `sweep.json` and `summary.xlsx`.
 `bjsim.run(path, rounds=, seed=, threads=, out=)` runs an experiment file,
 with or without a sweep, with the same overrides as the CLI. The result exposes
 `summary` (a pandas DataFrame, one row per point × seat, with a column per
-swept key), `hands_path`/`decisions_path`, `output_dir`, `summary_path`,
+swept key), `run_id`, `hands_path`/`decisions_path`,
+`hands_files`/`decisions_files` (`FR-IO-006`), `output_dir`, `summary_path`,
 `manifest` and `points`. The GIL is released while simulating.
+`bjsim.columns(table, role=)` lists the columns of a table (`FR-IO-020`).
 
 **Acceptance:** Summary row counts and swept-value columns match the
 experiment; paths exist when rows were written and are `None` otherwise.
@@ -299,10 +302,18 @@ hitting look worse than it is.
 
 ### FR-RUN-019 — The manifest names the git commit of the simulator
 
-**Status:** draft
+**Status:** active
 
-The manifest records the git commit `bjsim` was built from (SPEC §8.4), or
-says that it is unknown.
+The manifest records the git commit `bjsim` was built from (SPEC §8.4), with
+`-dirty` if a tracked source file differed from it, or `unknown`.
+
+**Constraints:**
+- The commit is looked up when `bj-io` is built. Without git, outside a
+  repository, or for a copy of the sources inside another repository, the build
+  still works and the commit is `unknown`.
+
+**Acceptance:** A build from a commit names it, and a build from an exported
+copy says `unknown`.
 
 **Depends on:** `FR-RUN-007`
 

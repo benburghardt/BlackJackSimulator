@@ -496,7 +496,7 @@ fn declined_offers_make_surrender_comparable() {
                 assert_eq!((d.out_return, d.out_terminal), (-1.0, d.out_round_done));
             }
         }
-        (blackjacks / n, (0.13 * 0.87 / n as f64).sqrt())
+        (blackjacks / n, (0.13 * 0.87 / n).sqrt())
     };
     let ((taken, a), (declined, b)) = (share(SURRENDER), share(EARLY_SURRENDER_DECLINED));
     assert!((taken - declined).abs() < 4.0 * a.hypot(b), "{taken} {declined}");

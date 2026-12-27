@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1–M12 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections and the M12 strategies. M13–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
+**Status:** M1–M12 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections and the M12 strategies. M13–M15 are approved and partly built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -74,8 +74,11 @@ cargo run --release --bin bjsim -- bench --strategy basic_computed    # book_car
 
 ```bash
 cargo run --release --bin bjsim -- run experiments/example.toml --out my_run
-ls my_run/hands/ my_run/decisions/
+ls my_run/hands/ my_run/decisions/    # Parquet; CSV goes to hands_csv/ and decisions_csv/
 ```
+
+The columns, and which of them a model may use as input, are in
+[SPEC.md](SPEC.md) §9.
 
 ### Run a sweep
 
@@ -103,13 +106,15 @@ cargo run --release --bin bjsim -- run experiments/betting/spread_illustrious_18
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install maturin pandas    # .venv/bin/python on Linux/macOS
-.venv/Scripts/python -m pip install -e crates/bj-py
+.venv/Scripts/python -m pip install -e "crates/bj-py[parquet]"    # leave out [parquet] if you only need summaries
 ```
 
 ```python
 import bjsim
 res = bjsim.run("experiments/mistake_curve.toml", rounds=1_000_000)
 res.summary                      # pandas DataFrame, one row per sweep point x seat
+res.hands_files                  # with [output] hands on: pandas.read_parquet(res.hands_files)
+bjsim.columns("decisions", role="feature")
 
 env = bjsim.Env(rules={"decks": 6}, seats=[{"strategy": "agent"}, {"strategy": "book_card"}], seed=1)
 obs = env.reset()
@@ -176,7 +181,7 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 ## Not built yet
 
 - Bets chosen by the oracle, the last of M13 ([bet.md](docs/spec/bet.md))
-- The workbook's betting sheets and the table columns for them (M14)
+- A Gymnasium environment and an example notebook, the rest of M14 ([run.md](docs/spec/run.md))
 
 ## Non-goals
 

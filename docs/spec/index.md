@@ -78,7 +78,7 @@
 | `FR-IO-003`      | Output config parsing (hands/decisions/sample_every)                               | active |
 | `FR-IO-004`      | sample_every gating — only write 1-of-N rounds                                    | active |
 | `FR-IO-005`      | Replay command regenerates any round from seed                                     | active |
-| `FR-IO-006`      | Chunk-level file output (part-NNN.parquet)                                         | active |
+| `FR-IO-006`      | Chunk-level file output (part-NNN.parquet)                                                           | active |
 | `FR-IO-007`      | book_action reference column from book_card chart                                  | active |
 | `FR-IO-008`      | Excel summary workbook writer with all §9.4 sheets                                | active |
 | `FR-IO-009`      | Overview sheet with per-seat statistics and outcome rates                          | active |
@@ -115,14 +115,14 @@
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
 | `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
-| `FR-RUN-019` | The manifest names the git commit of the simulator | draft |
+| `FR-RUN-019` | The manifest names the git commit of the simulator | active |
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
 | `FR-IO-018` | Overview reports agreement with basic_computed | active |
-| `FR-IO-019` | Output tables record bets and sessions | draft |
+| `FR-IO-019` | Output tables record bets and sessions | active |
 | `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
-| `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
-| `FR-IO-022` | Decisions can carry the perfect counter's EV per action | draft |
-| `FR-IO-023` | Hands and decisions rows carry run_id | draft |
+| `FR-IO-021` | Excel summary reports betting and bankroll results | active |
+| `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
+| `FR-IO-023` | Hands and decisions rows carry run_id | active |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
 | `FR-BET-002` | Flat bettor bets the same amount every round | active |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | active |

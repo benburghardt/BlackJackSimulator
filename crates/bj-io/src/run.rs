@@ -435,7 +435,7 @@ excel_summary = true
                     let batch = batch.unwrap();
                     let ids = batch.column_by_name("config_id").expect(table);
                     let ids = ids.as_any().downcast_ref::<UInt32Array>().unwrap();
-                    assert!(ids.len() > 0 && ids.values().iter().all(|&id| id == p.point.config_id));
+                    assert!(!ids.is_empty() && ids.values().iter().all(|&id| id == p.point.config_id));
                     let runs = batch.column_by_name("run_id").expect(table);
                     let runs = runs.as_any().downcast_ref::<StringArray>().unwrap();
                     assert!(runs.iter().all(|r| r == Some(out.run_id.as_str())));

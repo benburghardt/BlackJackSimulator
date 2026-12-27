@@ -477,7 +477,7 @@ Action codes: 0 hit, 1 stand, 2 double, 3 split, 4 surrender, 5 insurance declin
 
 ### 9.3 Files
 - `runs/<name>/<ts>/hands/part-<chunk>.parquet` (zstd), and likewise `decisions/`. With `csv` selected, a `.csv` file per chunk in `hands_csv/` and `decisions_csv/`.
-- Size estimate: 100M rounds × 1 seat comes to a few GB of Parquet for `hands`, and about 2–3× that for `decisions`. Use `sample_every` or turn `decisions` off for very large sweeps.
+- Size: a million rounds of one seat take about 18 MB of Parquet for `hands` and 29 MB for `decisions`, or about 10 times that as CSV. `counter_ev` adds about 20 MB. Small chunks cost some space: 10,000 rounds each instead of 100,000 add about 10%. Use `sample_every` or turn `decisions` off for very large sweeps.
 
 ### 9.4 Excel summary (`summary.xlsx`)
 Generated from the streaming aggregates. One workbook per run, and a single workbook for a whole sweep.
@@ -485,10 +485,11 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 | Sheet | Contents |
 |---|---|
 | `Overview` | Per seat and strategy: rounds, hands, total wagered, net, **return per initial bet** and **return per unit wagered**, standard deviation, 95% CI, win/push/loss/blackjack/bust/surrender rates, double and split frequencies, agreement rate with `book_card` and `basic_computed` |
-| `Compare` | Pairwise differences in return between seats, with CIs. A cell shows "not significant" when the CI includes 0. |
+| `Betting` | Per seat: mean initial bet, return per initial bet, N0, SCORE, and the bankroll sessions' risk of ruin and drawdown, with CIs |
+| `Compare` | Pairwise differences in return per initial bet between seats, with CIs. A cell shows "not significant" when the CI includes 0. |
 | `EV_by_situation_<strategy>` | **A grid in the card's own layout** (rows = hand classes, columns = 2…A) of mean net and n for each cell, with green–red conditional formatting. |
 | `Action_EV` | For `explore` seats, the EV ± CI of each action in each cell, the best action, and whether it matches each chart. This is the empirical basic-strategy check. |
-| `Count_buckets` | Return by true-count bucket per strategy, prepared for Phase 3. |
+| `Count_buckets` | Return per initial bet and mean bet by true-count bucket per strategy. |
 | `Sweep` | One row per sweep point: varied parameters and the key metrics per seat. |
 | `Config` | The resolved manifest. |
 
