@@ -49,6 +49,7 @@ pub struct Rules {
     pub hole_card: HoleCardRule,
     pub enhc_lose: EnhcLose,
     pub insurance_offered: bool,
+    /// Off by default: a blackjack is then offered insurance like any other hand. [FR-ENGINE-011]
     pub even_money_offered: bool,
     pub surrender: SurrenderRule,
     pub double_on: DoubleOn,
@@ -71,7 +72,7 @@ impl Default for Rules {
             hole_card: HoleCardRule::UsPeek,
             enhc_lose: EnhcLose::All,
             insurance_offered: true,
-            even_money_offered: true,
+            even_money_offered: false,
             surrender: SurrenderRule::None,
             double_on: DoubleOn::AnyTwo,
             double_after_split: true,

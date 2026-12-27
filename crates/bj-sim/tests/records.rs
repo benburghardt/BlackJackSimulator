@@ -42,9 +42,10 @@ fn record_config(
     (collector, excel, result.seat_accumulators)
 }
 
-fn random_table() -> (RoundCollector, Vec<ExcelAccumulator>) {
+fn random_table(even_money: bool) -> (RoundCollector, Vec<ExcelAccumulator>) {
     let seat = "strategy = \"random\"\np_insurance = 0.5";
-    record(20_000, "decks = 6\nsurrender = \"late\"", &[seat, seat])
+    let rules = format!("decks = 6\nsurrender = \"late\"\neven_money_offered = {even_money}");
+    record(20_000, &rules, &[seat, seat])
 }
 
 /// Hand rows grouped by the seat and round they belong to, in hand order.
@@ -59,7 +60,17 @@ fn seat_rounds(rows: &[HandRow]) -> BTreeMap<(u32, u8), Vec<&HandRow>> {
 #[test]
 fn insurance_answers_are_not_play_actions() {
     // [FR-IO-001] [FR-IO-002]
-    let (c, _) = random_table();
+    check_insurance_answers(true);
+}
+
+#[test]
+fn a_blackjack_answers_insurance_when_even_money_is_off() {
+    // [FR-ENGINE-011]
+    check_insurance_answers(false);
+}
+
+fn check_insurance_answers(even_money: bool) {
+    let (c, _) = random_table(even_money);
     let hands = seat_rounds(&c.hand_rows);
     let mut keys = HashSet::new();
     let mut plays: BTreeMap<(u32, u8, u8), Vec<u8>> = BTreeMap::new();
@@ -76,7 +87,7 @@ fn insurance_answers_are_not_play_actions() {
         }
         // An insurance or even-money answer: always the seat's first, on its original hand.
         assert_eq!((d.hand_idx, d.decision_idx, d.dealer_up), (0, 0, 1));
-        let natural = d.p_total == 21;
+        let natural = even_money && d.p_total == 21;
         assert!(if natural { [7, 8] } else { [5, 6] }.contains(&d.action), "{d:?}");
         assert_eq!(d.book_action, if natural { 7 } else { 5 }, "book_card always declines");
         if !natural {
@@ -84,7 +95,8 @@ fn insurance_answers_are_not_play_actions() {
         }
         answers.insert(d.action);
     }
-    assert_eq!(answers, HashSet::from([5, 6, 7, 8]));
+    let expected: &[u8] = if even_money { &[5, 6, 7, 8] } else { &[5, 6] };
+    assert_eq!(answers, expected.iter().copied().collect());
 
     for h in &c.hand_rows {
         let played = plays.get(&(h.round_in_chunk, h.seat, h.hand_idx)).cloned().unwrap_or_default();
@@ -190,7 +202,7 @@ fn only_plays_that_took_effect_are_recorded() {
 #[test]
 fn insurance_is_recorded_once_per_seat() {
     // [FR-IO-001]
-    let (c, _) = random_table();
+    let (c, _) = random_table(false);
     let seat_net: BTreeMap<_, _> =
         c.decision_rows.iter().map(|d| ((d.round_in_chunk, d.seat), d.round_seat_net)).collect();
     let mut insured_splits = 0;
