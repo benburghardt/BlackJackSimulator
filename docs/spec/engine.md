@@ -160,6 +160,11 @@ values in §4.
 - Validation errors must be clear (e.g., incompatible rule combinations).
 - Chart cells that can't be played under active rules produce a warning and use
   the fallback, not an error.
+- The restricted `double_on` options count hard totals only: A-8 is a soft 19,
+  not a nine.
+- Split aces that may be resplit but not hit are offered Stand or Split on a
+  second ace. Any other second card, or an ace at the hand limit, stands
+  without a decision.
 
 **Acceptance:**
 - Each rule variant has at least one scenario test exercising it.

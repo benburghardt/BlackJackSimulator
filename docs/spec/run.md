@@ -289,15 +289,26 @@ Single-threaded with `book_card` strategy, 6-deck shoe, 1M rounds.
 
 **Status:** active
 
-Same config with 1 and 4 threads produces bit-identical mean/variance per seat.
+The same config gives bit-identical results at 1, 4 and 16 threads: every
+per-seat statistic and every Excel accumulator (`FR-IO-008`).
 
 ### NFR-RUN-003 — Simulated returns match published house edges
 
-**Status:** draft
+**Status:** active
 
-Basic-strategy returns under the rule sets of SPEC §12.5 agree with a
-published house-edge calculator, cited in the test. Tolerance: `<TBD>`, to be
-set from the calculator's figures as SPEC §12.5 asks.
+`basic_computed` returns the house edge that a published calculator, cited in
+the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
+6:5, resplit aces and ENHC, and for 1, 2 and 8 decks.
+
+**Constraints:**
+- With a fresh shoe every round, the simulated edge is within 3 standard errors
+  of the published "continuous shuffler" figure, plus the correction the source
+  itself makes from its exact figure, for composition-dependent play, to
+  total-dependent basic strategy. It applies one correction per deck count
+  whatever the other rules, so its figure is not known more closely than that.
+- Dealing a normal shoe to a cut card, the comparison is with the published
+  cut-card figure, and the tolerance adds half the published cut-card effect,
+  because the source does not say where its cut card is.
 
 ## Out of scope
 

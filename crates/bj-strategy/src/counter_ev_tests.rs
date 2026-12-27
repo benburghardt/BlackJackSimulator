@@ -306,6 +306,7 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
         Rules { hole_card: HoleCardRule::Enhc, ..Rules::default() },
         Rules { hole_card: HoleCardRule::Enhc, enhc_lose: EnhcLose::OriginalBetOnly, ..Rules::default() },
         Rules { hit_split_aces: true, resplit_aces: true, ..Rules::default() },
+        Rules { resplit_aces: true, ..Rules::default() },
     ] {
         for (shoe_counts, pair, up) in shoes {
             for max_split_hands in 2..=4 {
@@ -350,7 +351,36 @@ fn fr_strat_026_split_ev_equals_fixed_policy_enumeration() {
             }
         }
     }
-    assert_eq!(checked, 5 * 7 * 6);
+    assert_eq!(checked, 6 * 7 * 6);
+}
+
+/// The evaluation splits again and doubles exactly where the table allows it.
+/// [FR-STRAT-026] [FR-ENGINE-007]
+#[test]
+fn fr_strat_026_split_hands_have_the_tables_options() {
+    use bj_core::card::Card;
+    use bj_core::rules::DoubleOn;
+    for (resplit_aces, hit_split_aces) in [(false, false), (false, true), (true, false), (true, true)] {
+        for double_on in [DoubleOn::AnyTwo, DoubleOn::NineToEleven, DoubleOn::TenEleven] {
+            let rules = Rules { resplit_aces, hit_split_aces, double_on, ..Rules::default() };
+            for (pair, second) in (1..=10u8).flat_map(|p| (1..=10u8).map(move |v| (p, v))) {
+                let mut hand = bj_core::Hand::new();
+                hand.push(Card::new(pair - 1));
+                hand.push(Card::new(second - 1));
+                hand.is_split_hand = true;
+                hand.from_split_aces = pair == 1;
+                let legal = AllowedActions::compute(&hand, &rules, false, 2);
+                let one_card_only = pair == 1 && !hit_split_aces;
+                let doubles =
+                    !one_card_only && can_double_after_split(PlayerHand::split(pair, second), &rules);
+                assert_eq!(doubles, legal.contains(AllowedActions::DOUBLE), "{pair},{second} {rules:?}");
+                if pair == second {
+                    let again = split_limit(pair, 2, &rules) > 3;
+                    assert_eq!(again, legal.contains(AllowedActions::SPLIT), "{pair},{second} {rules:?}");
+                }
+            }
+        }
+    }
 }
 
 /// Stand and double with a hidden hole card, and every play under ENHC.

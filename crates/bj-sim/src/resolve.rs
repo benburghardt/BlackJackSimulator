@@ -28,6 +28,7 @@ fn rules_hash(rules: &Rules) -> u64 {
     rules.dealer_hits_soft_17.hash(&mut h);
     // blackjack_payout doesn't affect the chart (only settlement)
     rules.hole_card.hash(&mut h);
+    rules.enhc_lose.hash(&mut h);
     rules.surrender.hash(&mut h);
     rules.double_on.hash(&mut h);
     rules.double_after_split.hash(&mut h);

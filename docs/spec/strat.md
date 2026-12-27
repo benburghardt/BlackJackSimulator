@@ -34,7 +34,7 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-015` | oracle_hole: sees hole card, picks highest-EV action per known dealer hand | active |
 | `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
 | `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
-| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
+| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | active |
 | `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
 | `FR-STRAT-018` | explore scope is the first decision or every decision | active |
 | `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
@@ -171,6 +171,11 @@ Computes optimal EV for each player action: stand, hit, double, surrender,
 split. Hit uses recursive optimal play (choose best of stand/hit at each
 draw). Double draws exactly one card at 2× stakes. Surrender = −0.5.
 
+Under ENHC the EVs include losing to a dealer blackjack, which beats every hand
+asked to act, 21 included. With `enhc_lose = all` it takes every bet; with
+`original_bet_only` it takes one, so a double or split gets its added bet back
+(`FR-ENGINE-005`). Late surrender is never offered under ENHC.
+
 Under US peek these EVs assume the peek found no dealer blackjack. Early
 surrender is chosen before the peek, so its −0.5 is weighed against EVs that
 include losing one bet to a dealer blackjack.
@@ -187,6 +192,10 @@ Composition is NOT updated on player draws (D-004). Player cache keys on
 `BasicComputedStrategy` computes the optimal total-dependent chart from rules
 at construction time, then delegates to a `ChartStrategy`. Process-level cache
 keyed by rules hash avoids recomputation across threads.
+
+A hard total has one cell for several two-card hands. Each action's EV is
+averaged over the hands played by that row, weighted by how often they are
+dealt against the up-card; a pair that is split is left out, having its own row.
 
 ### FR-STRAT-013 — `strategy compute` CLI serializes computed chart to TOML
 
@@ -209,7 +218,8 @@ prints all cells that differ, organized by section (hard/soft/pairs).
 
 Dealer cache: `HashMap<(Composition, DealerState), DealerDist>`. Player cache:
 `HashMap<(PlayerState, u8), f64>`. Chart computed once per rules hash via a
-process-level `LazyLock<Mutex<HashMap>>`.
+process-level `LazyLock<Mutex<HashMap>>`. The hash covers every rule that can
+change the chart, `enhc_lose` included.
 
 ### FR-STRAT-015 — oracle_hole: sees hole card, picks highest-EV action per known dealer hand
 
@@ -267,11 +277,24 @@ The driver loop in `chunk.rs` populates privileged view fields before each
 
 ### NFR-STRAT-004 — EV calculator and generated charts are validated against simulation
 
-**Status:** draft
+**Status:** active
 
-The three validations of SPEC §7 run as real statistical tests with the
-sample sizes and tolerances given there. They replace two placeholder tests
-that only print a message.
+The three validations of SPEC §7 run as statistical tests, at least as large
+and as strict as given there. They are slow, so they are ignored by default.
+
+**Constraints:**
+- The `explore` comparison (SPEC §7, validation 3) leaves out the pairs the
+  chart splits, and the split action everywhere. `explore` also randomizes the
+  first decision of each split hand, so its runs hold no value for "split, then
+  play well". A second test covers those cells: it plays every action of every
+  cell on the same shoes.
+- With one or two decks, a few computed cells are not the best play or differ
+  from the published chart, because drawn cards are not removed from the shoe
+  ([ADR-0010](../decisions/0010-limits-of-the-ev-approximation.md)). The tests
+  list each such cell, and any other fails them. One pair differs because a
+  chart cannot say "surrender, else do not split" (`FR-STRAT-003`).
+- Four to six decks have no exceptions. Eight decks differ from the published
+  chart in one cell, a tie.
 
 ### FR-STRAT-017 — Each seat can set insurance to never, always or a probability
 

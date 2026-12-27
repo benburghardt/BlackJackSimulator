@@ -99,7 +99,7 @@
 | `FR-VIZ-006`       | Viewer steps back one event and jumps to any round | active |
 | `FR-VIZ-007`       | Viewer replays a finished run or an event log | active |
 | `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
-| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
+| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | active |
 | `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
 | `FR-STRAT-018` | explore scope is the first decision or every decision | active |
 | `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
@@ -110,7 +110,7 @@
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
-| `NFR-RUN-003` | Simulated returns match published house edges | draft |
+| `NFR-RUN-003` | Simulated returns match published house edges | active |
 | `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | draft |
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | draft |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
