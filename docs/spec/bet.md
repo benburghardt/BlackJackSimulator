@@ -76,8 +76,8 @@ count.
   below the table minimum.
 
 **Notes:** With those values and a 200-unit bankroll, half Kelly stays at the
-1-unit minimum until about true count +7. A larger bankroll is needed to see
-it spread.
+1-unit minimum until about true count +7, so the shipped example Kelly
+experiment uses 1,000 units.
 
 ---
 
@@ -105,13 +105,17 @@ bankroll and session length default to 200 units and 500 rounds. With no
 bankroll configured, funds are unlimited and there are no sessions.
 
 **Constraints:**
-- A session lies inside one chunk and is never cut off by its end.
-- How sessions fill a chunk, and what a ruined seat does while others play on,
-  is proposed in ADR-0008 and awaits the owner.
+- A session lies inside one chunk and is never cut off by its end. `rounds` and
+  `chunk_rounds` must be multiples of the session length, or loading fails.
+- All seats at a table start a session together. A ruined seat sits out, with
+  no bet and no cards, until the table's session ends: at full length, or once
+  every seat is ruined.
 
 **Acceptance:**
 - A seat whose bankroll falls below the table minimum plays no further round
-  in that session.
+  in that session, and starts the next one with a full bankroll.
+- Every chunk of the same size plays the same number of sessions, however many
+  seats go broke.
 - An experiment without a bankroll gives the same results as before M13.
 
 **Depends on:** `FR-RUN-003`, `FR-RUN-004`
@@ -193,8 +197,8 @@ in dollars as well. It changes no simulated result.
 **Status:** draft
 **Behavior:** As an option, off by default, an `oracle_shoe` seat with the
 `shoe` objective chooses its bets as well as its plays, within the table
-limits and its bankroll. Otherwise its seat's bettor sets the bets, and the
-plan treats every round's bet as equal.
+limits and its bankroll. Otherwise its seat's bettor sets the bets. Proposed:
+the plan then treats every round's bet as equal.
 
 **Constraints:**
 - Flat bets remain the standard for comparing playing skill.
@@ -227,4 +231,4 @@ can be regenerated from its chunk alone (`FR-IO-005`).
 
 ## Open questions
 
-- Everything marked "proposed" above and in ADR-0008 awaits the owner.
+- Everything marked "proposed" above awaits the owner.

@@ -361,8 +361,8 @@ training data.
 
 `oracle_shoe` (`FR-STRAT-016`) takes an `objective`:
 
-- `"round"`: the best net for the current round, as today. An omitted objective
-  still means this, so existing experiments keep their meaning.
+- `"round"`: the best net for the current round, as today. Proposed: an omitted
+  objective still means this, so existing experiments keep their meaning.
 - `"shoe"`: the best total net for its seat from the current position to the
   cut card. An optional `round_cost` (default 0) is subtracted for each round
   played, which finds the plan with the highest average per round.

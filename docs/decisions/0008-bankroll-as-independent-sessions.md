@@ -1,6 +1,6 @@
 # ADR-0008 — A bankroll is simulated as many independent sessions inside chunks
 
-**Status:** accepted; the session layout below is proposed and awaits the owner
+**Status:** accepted
 **Date:** 2026-12-26
 **Requirements:** FR-BET-006, NFR-BET-001
 
@@ -22,15 +22,16 @@ approved this with defaults of a 200-unit bankroll and 500-round sessions. Every
 session starts with a fresh shuffle and a full bankroll, including after a
 ruin, and none is cut off by the end of its chunk.
 
-### Session layout (proposed)
+### Session layout
+
+Approved by the owner on 2026-12-26.
 
 Those last two rules pull against each other. If a ruined seat starts over at
 once and the chunk still ends after a fixed number of rounds, the last session
 is usually cut short. And at a table with several seats, one seat's fresh
 shuffle would interrupt the others' sessions.
 
-The proposal fixes the number of sessions in a chunk instead of the number of
-rounds:
+So the number of sessions in a chunk is fixed, instead of the number of rounds:
 
 1. Sessions belong to the table. All seats start one together, with a fresh
    shuffle and full bankrolls.
@@ -59,10 +60,10 @@ shared table does it wait for the others.
 
 **Accepted costs:**
 - A session cannot be longer than a chunk.
-- With the proposed layout, a run plays at most `rounds` rounds, and fewer when
-  every seat of a session goes broke early. A chunk's last round is known only
-  once it has been played, which `bjsim replay` and the viewer must handle.
-- With the proposed layout, seats at a shared table play different numbers of
+- A run plays at most `rounds` rounds, and fewer when every seat of a session
+  goes broke early. A chunk's last round is known only once it has been played,
+  which `bjsim replay` and the viewer must handle.
+- Seats at a shared table play different numbers of
   rounds, and a ruined seat leaving changes the cards the others get. The deal
   stays random for them, but fewer hands per round means more rounds per shoe,
   so a counter's results can shift slightly. Bankroll studies are cleanest
@@ -70,7 +71,7 @@ shared table does it wait for the others.
 
 **Gained:**
 - Chunks stay parallel, deterministic and independently replayable.
-- With the proposed layout, every session runs to its natural end and their
+- Every session runs to its natural end and their
   number is fixed in advance, so the share that go broke is an unbiased
   estimate.
 - One run gives many bankroll outcomes, which is what an estimate of risk of

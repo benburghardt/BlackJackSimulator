@@ -249,7 +249,7 @@ and whether to take insurance. Bets are not the agent's to choose.
 **Status:** draft
 
 The notebook runs from a fresh install of the package with its optional
-extras. `pyarrow` is approved as an optional extra for reading Parquet.
+extras: `pyarrow` to read Parquet, Jupyter to run it and `matplotlib` to draw.
 
 Proposed: it carries the first proof (`FR-IO-020`) by averaging outcomes per
 situation, without a trained model. It works back from the last play of a
@@ -302,7 +302,5 @@ set from the calculator's figures as SPEC §12.5 asks.
 ## Open questions
 
 - Everything marked "proposed" above awaits the owner.
-- `FR-RUN-018` needs Jupyter, and a plotting library if it draws charts.
-  Neither is an approved dependency yet.
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).
