@@ -290,7 +290,7 @@ outside it for each of three goals:
 **Acceptance:** First proof: a strategy learned from outcomes alone matches
 `basic_computed` on at least 95% of decisions, and every miss is a near-tie.
 
-Proposed readings:
+How this is measured:
 - Decisions are counted as often as they come up when `basic_computed` plays,
   so common situations weigh more than rare ones.
 - A miss is a near-tie when the EV calculator (`FR-STRAT-011`) puts the two
@@ -369,7 +369,3 @@ so bj-sim doesn't depend on bj-io.
 - Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
 - Training a model, or loading one back into the simulator
-
-## Open questions
-
-- Everything marked "proposed" above awaits the owner.

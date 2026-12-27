@@ -21,8 +21,6 @@
 | `partial` | implemented, with a stated gap                     |
 | `removed` | no longer required; kept so the ID is never reused |
 
-Inside a requirement, "proposed" marks a detail the owner has not confirmed yet.
-
 ## Requirement registry
 
 | ID                 | Summary                                                                            | Status |

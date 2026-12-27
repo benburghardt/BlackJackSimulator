@@ -171,7 +171,7 @@ the rounds in it. Both stop at their last event and say so.
 is shown with the cell used highlighted.
 
 **Constraints:**
-- Proposed: a seat without a chart shows "no chart", and a play that departs
+- A seat without a chart shows "no chart", and a play that departs
   from the highlighted cell is marked as a departure.
 
 ---
@@ -246,7 +246,3 @@ compile Tauri or need a webview runtime.
 - Human play at the table
 - Animation
 - An installer
-
-## Open questions
-
-- Everything marked "proposed" above awaits the owner.

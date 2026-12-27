@@ -233,7 +233,7 @@ and whether to take insurance. Bets are not the agent's to choose.
 - It plays on the same engine and under the same limits as `FR-RUN-013`,
   except that insurance is the agent's decision. `bjsim.Env` itself keeps
   declining it.
-- Proposed: every observation comes with a mask of the legal actions, and an
+- Every observation comes with a mask of the legal actions, and an
   illegal action raises an error.
 - `gymnasium` is an optional extra: `bjsim` installs and runs without it.
 
@@ -251,7 +251,7 @@ and whether to take insurance. Bets are not the agent's to choose.
 The notebook runs from a fresh install of the package with its optional
 extras: `pyarrow` to read Parquet, Jupyter to run it and `matplotlib` to draw.
 
-Proposed: it carries the first proof (`FR-IO-020`) by averaging outcomes per
+It carries the first proof (`FR-IO-020`) by averaging outcomes per
 situation, without a trained model. It works back from the last play of a
 hand to the first, so that an early play is judged by the best later plays.
 
@@ -298,9 +298,5 @@ set from the calculator's figures as SPEC §12.5 asks.
 - Vectorized environments
 - Training a model, or loading one back into the simulator
 - Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
-
-## Open questions
-
-- Everything marked "proposed" above awaits the owner.
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

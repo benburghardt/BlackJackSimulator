@@ -34,7 +34,7 @@ and default to 1 to 12 units. A seat with no bettor configured bets 1 unit.
 **Constraints:**
 - A bettor decides from the bankroll, the counts and past results. It never
   sees a card that has not been shown; `FR-BET-011` is the one exception.
-- Proposed: a bettor asking for more than the table maximum or its bankroll
+- A bettor asking for more than the table maximum or its bankroll
   allows bets the most whole units it can.
 
 ---
@@ -70,7 +70,7 @@ count.
 
 **Constraints:**
 - It needs a bankroll; a seat with unlimited funds is rejected at load.
-- Proposed: Kelly bet = bankroll × edge ÷ 1.32, the variance of one hand (SPEC
+- Kelly bet = bankroll × edge ÷ 1.32, the variance of one hand (SPEC
   §1.3's standard deviation, squared). Edge = −0.5% + 0.5% × true count, both
   numbers configurable. The result is rounded down to whole units, and never
   below the table minimum.
@@ -89,7 +89,7 @@ returns to its base after a win. Once doubling would pass the table maximum,
 it bets the maximum until a win: 1, 2, 4, 8, 12, 12 at the default limits.
 
 **Constraints:**
-- Proposed: won, lost or pushed is judged on the round's total net, splits and
+- Won, lost or pushed is judged on the round's total net, splits and
   insurance included.
 - Every session starts again from the base bet.
 
@@ -163,7 +163,7 @@ surrender, insurance and even money.
 **Behavior:** Per seat, a run reports its risk of ruin, drawdown, return per
 initial bet, N0 and SCORE.
 
-Definitions, proposed:
+Definitions:
 
 | Result | Means |
 |---|---|
@@ -197,8 +197,8 @@ in dollars as well. It changes no simulated result.
 **Status:** draft
 **Behavior:** As an option, off by default, an `oracle_shoe` seat with the
 `shoe` objective chooses its bets as well as its plays, within the table
-limits and its bankroll. Otherwise its seat's bettor sets the bets. Proposed:
-the plan then treats every round's bet as equal.
+limits and its bankroll. Otherwise its seat's bettor sets the bets, and
+the plan treats every round's bet as equal.
 
 **Constraints:**
 - Flat bets remain the standard for comparing playing skill.
@@ -228,7 +228,3 @@ can be regenerated from its chunk alone (`FR-IO-005`).
 
 - Bet sizing by a trained model: later than M15
 - Counting systems other than Hi-Lo
-
-## Open questions
-
-- Everything marked "proposed" above awaits the owner.

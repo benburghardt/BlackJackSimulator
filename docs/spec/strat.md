@@ -279,7 +279,7 @@ A seat's insurance setting is `"never"`, `"always"` or `{ p = 0.x }` (SPEC
 declines insurance except the oracles, `random` (`FR-STRAT-019`) and the
 count-based strategies below.
 
-Proposed: it does not govern even money, and giving a seat both `insurance` and
+It does not govern even money, and giving a seat both `insurance` and
 `p_insurance` is an error at load.
 
 ### FR-STRAT-018 — explore scope is the first decision or every decision
@@ -289,7 +289,7 @@ Proposed: it does not govern even money, and giving a seat both `insurance` and
 `scope = "all"` randomizes every play of the round. The data for discovering
 basic strategy uses it (`FR-IO-020`).
 
-Proposed: `scope = "first_decision"`, the default, randomizes only the first
+`scope = "first_decision"`, the default, randomizes only the first
 play on the original two cards, then follows `base`, on split hands too. This
 narrows today's behavior (`FR-STRAT-008`), which also randomizes the first
 play of each split hand, and matches the one sample per round that Action_EV
@@ -341,10 +341,10 @@ Illustrious 18, each applied when the true count reaches its index. One of the
 18 is taking insurance.
 
 **Constraints:**
-- The indices are transcribed from a published source, cited beside them.
+- The indices are transcribed from Schlesinger's *Blackjack Attack*, cited
+  beside them. Under rules they do not cover, the strategy still runs, with a
+  warning.
 - Uses only the count a player at the table would have.
-- Proposed: the source is Schlesinger's *Blackjack Attack*. Under rules its
-  indices do not cover, the strategy still runs, with a warning.
 
 **Acceptance:** Each deviation has a test on either side of its index.
 
@@ -361,7 +361,7 @@ training data.
 
 `oracle_shoe` (`FR-STRAT-016`) takes an `objective`:
 
-- `"round"`: the best net for the current round, as today. Proposed: an omitted
+- `"round"`: the best net for the current round, as today. An omitted
   objective still means this, so existing experiments keep their meaning.
 - `"shoe"`: the best total net for its seat from the current position to the
   cut card. An optional `round_cost` (default 0) is subtracted for each round
@@ -444,7 +444,3 @@ strategies' EVs decision by decision as well as their realized results.
 - Bet sizing: domain `BET`, see [bet.md](bet.md)
 - Counting systems other than Hi-Lo
 - Loading ML-trained policies as strategies: not planned for M11–M15
-
-## Open questions
-
-- Everything marked "proposed" above awaits the owner.
