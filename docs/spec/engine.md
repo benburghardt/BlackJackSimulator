@@ -171,7 +171,8 @@ values in §4.
 
 **Status:** active
 **Behavior:** `Shoe::from_order(Vec<u8>)` builds a shoe with a predetermined
-card order, dealing from the front. Used exclusively in tests.
+card order, dealing from the front. Its cut card is at the end unless placed
+with `with_cut`. Used exclusively in tests.
 
 **Acceptance:**
 - Cards dealt from a stacked shoe match the input order exactly.

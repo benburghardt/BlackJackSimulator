@@ -141,7 +141,8 @@ Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
 
 Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
 wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
-double/split frequency, insurance taken/won, book agreement rate. Agreement
+double/split frequency, insurance taken/won, book agreement rate, and net per
+completed shoe with its 95% CI (`FR-STRAT-025`). Agreement
 compares the first play of each hand; hands without one are left out.
 
 **Acceptance:** Overview numbers match manifest JSON.

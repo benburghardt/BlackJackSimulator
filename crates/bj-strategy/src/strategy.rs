@@ -1,6 +1,7 @@
 // [FR-STRAT-001] [NFR-STRAT-001]
 
 use bj_core::action::Action;
+use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
@@ -46,6 +47,18 @@ impl Clone for Box<dyn Strategy> {
     }
 }
 
+/// The hole card, for a strategy whose privileges let it see one. Play and
+/// oracle look-ahead both use this, so a seat gets the same view in either.
+/// [NFR-STRAT-003] [FR-STRAT-025]
+pub fn visible_hole_card(strategy: &dyn Strategy, table: &Table) -> Option<Card> {
+    let privs = strategy.privileges();
+    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
+        table.dealer_hole_card()
+    } else {
+        None
+    }
+}
+
 /// Context provided to oracle_shoe before each decide()/insurance()/even_money() call. [NFR-STRAT-003]
 #[derive(Clone)]
 pub struct OracleContext {
@@ -71,6 +84,21 @@ pub trait Strategy: Send + CloneStrategy {
 
     fn privileges(&self) -> Privileges {
         Privileges::NONE
+    }
+
+    /// Whether every answer follows from the view alone. A strategy that draws
+    /// from its RNG or remembers earlier rounds must return false: a whole-shoe
+    /// oracle plans around the table's future answers. A wrapper is predictable
+    /// only if what it wraps is. [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        true
+    }
+
+    /// Whether it plans rounds ahead, and so can only play where every seat is
+    /// predictable, its own included. Wrappers must forward this.
+    /// [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        false
     }
 
     fn on_event(&mut self, _event: &GameEvent) {}

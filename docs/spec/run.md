@@ -95,7 +95,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 `Manifest` JSON includes: experiment name, seed, rounds, chunk_size, threads
 used, start/end time (ISO 8601), wall_clock_secs, throughput
 (seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
-ci_95_lower, ci_95_upper, total_rounds, total_hands), software version.
+ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
+with the mean and 95% CI of a shoe's net, `FR-STRAT-025`), software version.
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 

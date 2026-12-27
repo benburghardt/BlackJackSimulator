@@ -5,7 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::random::pick_random_legal;
-use crate::strategy::{Privileges, SeatRng, Strategy};
+use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// Which plays are random. [FR-STRAT-018]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -75,6 +75,21 @@ impl Strategy for ExploreStrategy {
 
     fn privileges(&self) -> Privileges {
         self.base.privileges()
+    }
+
+    // [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        false
+    }
+
+    // [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        self.base.needs_predictable_table()
+    }
+
+    // [FR-STRAT-016]
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.base.set_oracle_context(ctx);
     }
 
     fn on_event(&mut self, event: &GameEvent) {

@@ -123,6 +123,10 @@ fn write_overview_sheet(
         "Insurance Won",
         "Book Agreement",
         "basic_computed Agreement",
+        "Shoes",
+        "Mean Net/Shoe",
+        "Net/Shoe 95% CI Lower",
+        "Net/Shoe 95% CI Upper",
     ];
     write_header_row(sheet, 0, &headers)?;
 
@@ -183,6 +187,13 @@ fn write_overview_sheet(
         let rate = |same: u64, compared: u64| same as f64 / compared.max(1) as f64;
         sheet.write_number_with_format(row, 22, rate(acc.book_agreements, acc.book_comparisons), &pct)?;
         sheet.write_number_with_format(row, 23, rate(acc.basic_agreements, acc.basic_comparisons), &pct)?;
+
+        // Net per completed shoe [FR-STRAT-025]
+        let shoe_ci_half = acc.shoe_net.ci_95_half();
+        sheet.write_number(row, 24, acc.shoe_net.count as f64)?;
+        sheet.write_number_with_format(row, 25, acc.shoe_net.mean, &d6)?;
+        sheet.write_number_with_format(row, 26, acc.shoe_net.mean - shoe_ci_half, &d6)?;
+        sheet.write_number_with_format(row, 27, acc.shoe_net.mean + shoe_ci_half, &d6)?;
     }
 
     // Auto-fit column widths.

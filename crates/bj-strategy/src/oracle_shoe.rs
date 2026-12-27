@@ -1,22 +1,51 @@
 // [FR-STRAT-016]
 
+use std::sync::Arc;
+
 use bj_core::action::{Action, Decision};
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::{Step, Table};
 
-use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use crate::shoe_plan::{Lookahead, RoundLines, ShoePlan};
+use crate::strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
+
+/// What the oracle plays for. [FR-STRAT-025]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum OracleObjective {
+    /// The best net for the round in progress, whatever it leaves behind.
+    #[default]
+    Round,
+    /// The best total net from here to the cut card, less `round_cost` for each
+    /// round played. Needs `Strategy::needs_predictable_table`.
+    Shoe { round_cost: f64 },
+}
 
 /// Oracle that knows the exact shoe order and searches its own decision tree
 /// via table cloning. At most one per table (enforced by the config loader).
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct OracleShoeStrategy {
+    /// Set before every question, and used up by `decide`.
     context: Option<OracleContext>,
+    objective: OracleObjective,
+    /// The solved shoe, for the shoe objective. Shared, because every look-ahead
+    /// context clones the strategies.
+    plan: Option<Arc<ShoePlan>>,
+}
+
+/// A copy gets no context. Contexts hold copies of every strategy, so one left
+/// unused (`explore` can play without asking its base) would otherwise be nested
+/// inside the next, and that inside the one after, without end.
+impl Clone for OracleShoeStrategy {
+    fn clone(&self) -> Self {
+        Self { context: None, objective: self.objective, plan: self.plan.clone() }
+    }
 }
 
 impl std::fmt::Debug for OracleShoeStrategy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OracleShoeStrategy")
             .field("has_context", &self.context.is_some())
+            .field("objective", &self.objective)
             .finish()
     }
 }
@@ -25,11 +54,38 @@ impl OracleShoeStrategy {
     pub fn new() -> Self {
         Self::default()
     }
+
+    pub fn with_objective(objective: OracleObjective) -> Self {
+        Self { objective, ..Self::default() }
+    }
+
+    /// The action that starts the best line from here to the cut card. The plan
+    /// is solved once per shoe, and again if play is somewhere it does not
+    /// cover. [FR-STRAT-025]
+    fn decide_for_shoe(
+        &mut self,
+        mut ctx: OracleContext,
+        view: &DecisionView,
+        round_cost: f64,
+    ) -> Action {
+        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
+        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
+        let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
+
+        let shoe = ctx.table.shoe();
+        let plan = match self.plan.take() {
+            Some(plan) if plan.is_for(shoe) && lines.covered_by(&plan) => plan,
+            _ => Arc::new(ShoePlan::solve(shoe, lines.take_ends(), &mut ahead, round_cost)),
+        };
+        let action = lines.best_action(&plan).expect("a legal action and a plan for every line");
+        self.plan = Some(plan);
+        action
+    }
 }
 
 /// Tie-break order: Stand > Hit > Double > Split > Surrender.
 /// Iterating in this order with strict `>` gives the right priority.
-const TIE_BREAK_ORDER: [Action; 5] = [
+pub(crate) const TIE_BREAK_ORDER: [Action; 5] = [
     Action::Stand,
     Action::Hit,
     Action::Double,
@@ -49,7 +105,7 @@ fn best_net_for_oracle(
     step: Step,
 ) -> f64 {
     match step {
-        Step::NeedDecision { seat, view, .. } => {
+        Step::NeedDecision { seat, mut view, .. } => {
             if seat == oracle_seat {
                 let mut best = f64::NEG_INFINITY;
                 for &action in &TIE_BREAK_ORDER {
@@ -68,26 +124,22 @@ fn best_net_for_oracle(
                 }
                 best
             } else {
+                view.hole_card = visible_hole_card(&*strategies[seat], &table);
                 let action = strategies[seat].decide(&view, &mut seat_rngs[seat]);
                 let next = table.apply(Decision::Play(action), &mut ());
                 best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
             }
         }
-        Step::NeedInsurance { seat, view } => {
-            let take = if seat == oracle_seat {
-                dealer_has_blackjack_from_view(&view, &table)
-            } else {
-                strategies[seat].insurance(&view, &mut seat_rngs[seat])
-            };
+        Step::NeedInsurance { seat, mut view } => {
+            // The oracle's own seat too: a seat can override its oracle's answer.
+            view.hole_card = visible_hole_card(&*strategies[seat], &table);
+            let take = strategies[seat].insurance(&view, &mut seat_rngs[seat]);
             let next = table.apply(Decision::Insurance(take), &mut ());
             best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
         }
-        Step::NeedEvenMoney { seat, view } => {
-            let take = if seat == oracle_seat {
-                dealer_has_blackjack_from_view(&view, &table)
-            } else {
-                strategies[seat].even_money(&view, &mut seat_rngs[seat])
-            };
+        Step::NeedEvenMoney { seat, mut view } => {
+            view.hole_card = visible_hole_card(&*strategies[seat], &table);
+            let take = strategies[seat].even_money(&view, &mut seat_rngs[seat]);
             let next = table.apply(Decision::EvenMoney(take), &mut ());
             best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
         }
@@ -95,15 +147,11 @@ fn best_net_for_oracle(
     }
 }
 
-/// Check if the dealer has blackjack by examining the hole card.
-fn dealer_has_blackjack_from_view(_view: &InsuranceView, table: &Table) -> bool {
-    if let Some(hole) = table.dealer_hole_card() {
-        let up = _view.dealer_up.value();
-        let hv = hole.value();
-        (up == 1 && hv == 10) || (up == 10 && hv == 1)
-    } else {
-        false
-    }
+/// Whether the hole card in the view gives the dealer a blackjack.
+fn dealer_has_blackjack(view: &InsuranceView) -> bool {
+    view.hole_card.is_some_and(|hole| {
+        matches!((view.dealer_up.value(), hole.value()), (1, 10) | (10, 1))
+    })
 }
 
 impl Strategy for OracleShoeStrategy {
@@ -113,6 +161,9 @@ impl Strategy for OracleShoeStrategy {
 
     fn decide(&mut self, view: &DecisionView, _rng: &mut SeatRng) -> Action {
         let ctx = self.context.take().expect("oracle_shoe: no context set before decide()");
+        if let OracleObjective::Shoe { round_cost } = self.objective {
+            return self.decide_for_shoe(ctx, view, round_cost);
+        }
 
         let mut best_action = Action::Stand;
         let mut best_net = f64::NEG_INFINITY;
@@ -136,19 +187,15 @@ impl Strategy for OracleShoeStrategy {
     }
 
     fn insurance(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
-        if let Some(ref ctx) = self.context {
-            dealer_has_blackjack_from_view(view, &ctx.table)
-        } else {
-            false
-        }
+        dealer_has_blackjack(view)
     }
 
     fn even_money(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
-        if let Some(ref ctx) = self.context {
-            dealer_has_blackjack_from_view(view, &ctx.table)
-        } else {
-            false
-        }
+        dealer_has_blackjack(view)
+    }
+
+    fn needs_predictable_table(&self) -> bool {
+        matches!(self.objective, OracleObjective::Shoe { .. })
     }
 
     fn privileges(&self) -> Privileges {

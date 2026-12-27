@@ -25,6 +25,7 @@ strategy = "book_card"
 
 [[seats]]
 strategy = "oracle_shoe"
+params = { objective = "shoe" }
 
 [[seats]]
 strategy = "book_card"

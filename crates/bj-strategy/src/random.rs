@@ -58,6 +58,11 @@ impl Strategy for RandomStrategy {
     fn privileges(&self) -> Privileges {
         Privileges::NONE
     }
+
+    // [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        false
+    }
 }
 
 /// Pick a random legal action (public for use by other strategies).

@@ -5,7 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
-use crate::strategy::{Privileges, SeatRng, Strategy};
+use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// Wraps a base strategy. With `error_rate` probability, picks a random
 /// *other* legal action instead of the base action.
@@ -75,6 +75,21 @@ impl Strategy for NoisyStrategy {
 
     fn privileges(&self) -> Privileges {
         self.base.privileges()
+    }
+
+    // [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        false
+    }
+
+    // [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        self.base.needs_predictable_table()
+    }
+
+    // [FR-STRAT-016]
+    fn set_oracle_context(&mut self, ctx: OracleContext) {
+        self.base.set_oracle_context(ctx);
     }
 
     fn on_event(&mut self, event: &GameEvent) {

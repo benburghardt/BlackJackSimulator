@@ -58,6 +58,16 @@ pub struct ManifestSeat {
     pub ci_95_upper: f64,
     pub total_rounds: u64,
     pub total_hands: u64,
+    /// Shoes played to the cut card, and the net of one. 0 in manifests written
+    /// before these were recorded. [FR-STRAT-025]
+    #[serde(default)]
+    pub total_shoes: u64,
+    #[serde(default)]
+    pub mean_net_per_shoe: f64,
+    #[serde(default)]
+    pub ci_95_lower_per_shoe: f64,
+    #[serde(default)]
+    pub ci_95_upper_per_shoe: f64,
 }
 
 impl Manifest {
@@ -84,6 +94,7 @@ impl Manifest {
             .enumerate()
             .map(|(i, acc)| {
                 let ci_half = acc.net.ci_95_half();
+                let shoe_ci_half = acc.shoe_net.ci_95_half();
                 ManifestSeat {
                     index: i,
                     strategy_id: result.strategy_ids[i].clone(),
@@ -93,6 +104,10 @@ impl Manifest {
                     ci_95_upper: acc.net.mean + ci_half,
                     total_rounds: acc.total_rounds,
                     total_hands: acc.total_hands,
+                    total_shoes: acc.shoe_net.count,
+                    mean_net_per_shoe: acc.shoe_net.mean,
+                    ci_95_lower_per_shoe: acc.shoe_net.mean - shoe_ci_half,
+                    ci_95_upper_per_shoe: acc.shoe_net.mean + shoe_ci_half,
                 }
             })
             .collect();

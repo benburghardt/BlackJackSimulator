@@ -84,6 +84,8 @@ class RunResult:
                     std_dev=seat["std_dev"],
                     ci_95_lower=seat["ci_95_lower"],
                     ci_95_upper=seat["ci_95_upper"],
+                    shoes=seat["total_shoes"],
+                    mean_net_per_shoe=seat["mean_net_per_shoe"],
                 )
                 rows.append(row)
         return pd.DataFrame(rows)

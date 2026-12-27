@@ -48,6 +48,12 @@ impl Shoe {
         }
     }
 
+    /// Put the cut card of a stacked shoe before card `position`. [FR-ENGINE-008]
+    pub fn with_cut(mut self, position: usize) -> Self {
+        self.cut_position = position;
+        self
+    }
+
     /// Fill the shoe with `num_decks` standard decks, unshuffled.
     fn fill(&mut self) {
         self.cards.clear();
@@ -225,6 +231,12 @@ impl Shoe {
     #[inline]
     pub fn num_decks(&self) -> u8 {
         self.num_decks
+    }
+
+    /// Whether both hold the same cards in the same order with the cut card in
+    /// the same place, however far each has been dealt. [FR-STRAT-025]
+    pub fn is_same_shoe(&self, other: &Shoe) -> bool {
+        self.cut_position == other.cut_position && self.cards == other.cards
     }
 
     /// Peek at the card at the given offset from the current position (0-indexed).

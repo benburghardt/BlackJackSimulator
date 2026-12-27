@@ -56,6 +56,16 @@ impl Strategy for WithInsurance {
         self.inner.privileges()
     }
 
+    // Only a probability is drawn at random. [FR-STRAT-025]
+    fn is_predictable(&self) -> bool {
+        !matches!(self.setting, InsuranceSetting::Probability(_)) && self.inner.is_predictable()
+    }
+
+    // [FR-STRAT-025]
+    fn needs_predictable_table(&self) -> bool {
+        self.inner.needs_predictable_table()
+    }
+
     fn on_event(&mut self, event: &GameEvent) {
         self.inner.on_event(event);
     }

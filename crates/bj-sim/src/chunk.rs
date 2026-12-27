@@ -3,7 +3,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
-use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
+use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
 use crate::collector::RoundCollector;
@@ -30,11 +30,8 @@ pub(crate) fn wire_privileges(
     seat: usize,
     hole_card: &mut Option<Card>,
 ) {
-    let privs = strats[seat].privileges();
-    if privs.contains(Privileges::HOLE_CARD) || privs.contains(Privileges::SHOE_ORDER) {
-        *hole_card = table.dealer_hole_card();
-    }
-    if privs.contains(Privileges::SHOE_ORDER) {
+    *hole_card = visible_hole_card(&*strats[seat], table);
+    if strats[seat].privileges().contains(Privileges::SHOE_ORDER) {
         let ctx = OracleContext {
             table: table.clone(),
             strategies: strats.to_vec(),
@@ -105,6 +102,7 @@ pub fn run_chunk(
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
 
     let mut shoe_id: u32 = 0;
+    let mut shoe_net = vec![0.0; num_seats]; // this shoe so far, per seat
 
     // Per-hand decision counters: [seat][hand_idx] -> count.
     // Reset per round.
@@ -271,6 +269,7 @@ pub fn run_chunk(
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);
+                        shoe_net[seat_idx] += seat_result.total_net;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;
                         acc.total_wagered += seat_result
@@ -387,6 +386,13 @@ pub fn run_chunk(
                     }
                     break;
                 }
+            }
+        }
+
+        // [FR-STRAT-025]
+        if table.needs_shuffle() {
+            for (acc, net) in accumulators.iter_mut().zip(&mut shoe_net) {
+                acc.shoe_net.push(std::mem::take(net));
             }
         }
     }

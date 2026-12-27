@@ -167,6 +167,15 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
                 "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
                 seat.index, seat.strategy_id, seat.mean_net, seat.ci_95_lower, seat.ci_95_upper,
             );
+            if seat.total_shoes > 0 {
+                eprintln!(
+                    "    per shoe ({} shoes): mean_net={:.4}, 95% CI [{:.4}, {:.4}]",
+                    seat.total_shoes,
+                    seat.mean_net_per_shoe,
+                    seat.ci_95_lower_per_shoe,
+                    seat.ci_95_upper_per_shoe,
+                );
+            }
         }
     }
     if let Some(p) = &outcome.summary_path {

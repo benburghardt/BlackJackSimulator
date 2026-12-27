@@ -1,5 +1,7 @@
 # SPEC §14.5 — Value of information. [FR-RUN-014]
-# oracle_shoe alone: knows the whole shoe order. Slow (tree search per decision).
+# oracle_shoe alone: knows the whole shoe order and plays for the best total
+# to the cut card (FR-STRAT-025). Read its net per shoe as well as per round.
+# Slow (solves every shoe).
 # The four files in this folder share rules and seed. Seat strategies
 # cannot be swept, so each table is its own experiment.
 
@@ -20,6 +22,7 @@ double_after_split = true
 
 [[seats]]
 strategy = "oracle_shoe"
+params = { objective = "shoe" }
 
 [output]
 dir = "runs/{name}/{timestamp}"

@@ -86,6 +86,9 @@ impl Default for WelfordAccumulator {
 #[derive(Debug, Clone)]
 pub struct SeatAccumulator {
     pub net: WelfordAccumulator,
+    /// Total net of each shoe played to its cut card. A chunk's last shoe is
+    /// left out when the chunk stops short of the cut. [FR-STRAT-025]
+    pub shoe_net: WelfordAccumulator,
     pub total_rounds: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
@@ -120,6 +123,7 @@ impl SeatAccumulator {
     pub fn new() -> Self {
         Self {
             net: WelfordAccumulator::new(),
+            shoe_net: WelfordAccumulator::new(),
             total_rounds: 0,
             total_hands: 0,
             total_wagered: 0.0,
@@ -144,6 +148,7 @@ impl SeatAccumulator {
     /// Merge another seat accumulator.
     pub fn merge(&mut self, other: &SeatAccumulator) {
         self.net.merge(&other.net);
+        self.shoe_net.merge(&other.shoe_net);
         self.total_rounds += other.total_rounds;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;

@@ -85,12 +85,19 @@ mode = "approx"
 #[test]
 #[ignore]
 fn oracle_shoe_throughput() {
-    let toml = r#"
+    for objective in ["round", "shoe"] {
+        oracle_shoe_throughput_for(objective);
+    }
+}
+
+fn oracle_shoe_throughput_for(objective: &str) {
+    let toml = format!(
+        r#"
 [experiment]
 name = "oracle_shoe_bench"
-rounds = 100
+rounds = 20_000
 seed = 42
-chunk_rounds = 10
+chunk_rounds = 10_000
 threads = 1
 
 [rules]
@@ -100,8 +107,10 @@ penetration = 0.75
 
 [[seats]]
 strategy = "oracle_shoe"
-"#;
-    let config = ExperimentConfig::from_toml(toml).unwrap();
+params = {{ objective = "{objective}" }}
+"#
+    );
+    let config = ExperimentConfig::from_toml(&toml).unwrap();
 
     let start = std::time::Instant::now();
     let result = bj_sim::run_experiment(&config, None).unwrap();
@@ -111,7 +120,7 @@ strategy = "oracle_shoe"
     let throughput = seat_rounds / elapsed;
 
     eprintln!(
-        "oracle_shoe: {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
+        "oracle_shoe ({objective}): {:.0} seat-rounds/sec ({:.4}s for {} rounds)",
         throughput, elapsed, result.total_rounds,
     );
 }
