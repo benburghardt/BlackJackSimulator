@@ -206,7 +206,7 @@ impl RoundCollector {
         }
 
         let penetration_start = 1.0 - (self.cards_remaining_start as f32 / self.shoe_size as f32);
-        let seats_active = result.seats.len() as u8;
+        let seats_active = result.seats.iter().filter(|s| !s.hands.is_empty()).count() as u8;
 
         let dealer_cards: Vec<u8> = result.dealer_cards.iter().map(|c| c.value()).collect();
         let dealer_hole = if result.dealer_cards.len() >= 2 {
@@ -408,6 +408,7 @@ mod tests {
             is_split_hand: false,
             split_depth: 0,
             num_hands: 1,
+            extra_bets: f64::INFINITY,
             dealer_up: Card::new(dealer_up),
             allowed: AllowedActions::new(AllowedActions::HIT | AllowedActions::STAND),
             cards_remaining: 300,
@@ -436,6 +437,7 @@ mod tests {
 
         let result = RoundResult {
             seats: smallvec![SeatResult {
+                bet: 1.0,
                 hands: smallvec![HandResult {
                     outcome: Outcome::Bust,
                     net: -1.0,

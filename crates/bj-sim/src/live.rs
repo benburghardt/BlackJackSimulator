@@ -194,8 +194,10 @@ impl HandView {
 }
 
 /// One seat as a viewer draws it.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SeatView {
+    /// The initial bet; 0 when the seat sits the round out. [FR-BET-001]
+    pub bet: f64,
     pub hands: Vec<HandView>,
     /// `Some` once the seat was offered insurance.
     pub insured: Option<bool>,
@@ -205,6 +207,13 @@ pub struct SeatView {
     pub insurance_net: Option<f64>,
     /// Hands plus insurance; set at the round's end.
     pub total_net: Option<f64>,
+}
+
+impl Default for SeatView {
+    fn default() -> Self {
+        // A bet of one unit has no event.
+        SeatView { bet: 1.0, hands: Vec::new(), insured: None, even_money: None, insurance_net: None, total_net: None }
+    }
 }
 
 /// What a viewer draws, rebuilt from `GameEvent`s alone. [FR-VIZ-004]
@@ -235,6 +244,10 @@ pub struct TableView {
     enhc: bool,
     #[serde(skip)]
     started: bool,
+    /// Bets placed for the round about to be dealt, by seat. The view keeps
+    /// showing the finished round until the first card.
+    #[serde(skip)]
+    next_bets: Vec<(usize, f64)>,
     /// The hand a split decision was taken on, until its `Split` event.
     #[serde(skip)]
     pending_split: Option<(usize, usize)>,
@@ -261,6 +274,7 @@ impl TableView {
             total_cards,
             enhc: rules.hole_card == HoleCardRule::Enhc,
             started: false,
+            next_bets: Vec::new(),
             pending_split: None,
         }
     }
@@ -277,6 +291,7 @@ impl TableView {
             GameEvent::Burn { card_count } => {
                 self.cards_remaining = self.cards_remaining.saturating_sub(card_count as usize)
             }
+            GameEvent::BetPlaced { seat, amount } => self.next_bets.push((seat as usize, amount)),
             GameEvent::Deal { to, card } => {
                 self.cards_remaining = self.cards_remaining.saturating_sub(1);
                 // Under US peek the hole card is face down: out of the shoe, not yet counted.
@@ -341,6 +356,7 @@ impl TableView {
     fn check(&self, event: &GameEvent) -> Result<(), SimError> {
         let bad = |why: String| Err(SimError::Config(why));
         if let GameEvent::Deal { to: DealTarget::Seat(seat) | DealTarget::SeatHand { seat, .. }, .. }
+        | GameEvent::BetPlaced { seat, .. }
         | GameEvent::InsuranceOffered { seat }
         | GameEvent::InsuranceTaken { seat, .. }
         | GameEvent::EvenMoneyOffered { seat }
@@ -359,6 +375,14 @@ impl TableView {
         {
             if card.rank() as usize >= NUM_RANKS {
                 return bad(format!("{} is not a card rank", card.rank()));
+            }
+        }
+        if let GameEvent::BetPlaced { amount, .. } = *event {
+            if !(amount.is_finite() && amount >= 0.0) {
+                return bad(format!("{amount} is not a bet"));
+            }
+            if !self.round_over {
+                return bad("a bet placed during a round".into());
             }
         }
         if let GameEvent::Split { seat } = *event {
@@ -409,6 +433,9 @@ impl TableView {
         for seat in &mut self.seats {
             *seat = SeatView::default();
         }
+        for (seat, bet) in self.next_bets.drain(..) {
+            self.seats[seat].bet = bet;
+        }
     }
 
     fn finish_round(&mut self) {
@@ -420,7 +447,8 @@ impl TableView {
             first_two.is_blackjack()
         };
         for seat in &mut self.seats {
-            let insurance = (seat.insured == Some(true)).then(|| settle::settle_insurance(dealer_bj));
+            let insurance =
+                (seat.insured == Some(true)).then(|| settle::settle_insurance(seat.bet, dealer_bj));
             let hands: f64 = seat.hands.iter().filter_map(|h| h.net).sum();
             seat.insurance_net = insurance;
             seat.total_net = Some(hands + insurance.unwrap_or(0.0));

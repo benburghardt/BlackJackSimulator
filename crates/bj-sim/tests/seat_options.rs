@@ -151,6 +151,7 @@ fn perfect_counter_weighs_early_surrender_by_its_seats_insurance() {
         is_split_hand: false,
         split_depth: 0,
         num_hands: 1,
+        extra_bets: f64::INFINITY,
         dealer_up: Card::new(0),
         allowed: AllowedActions::new(AllowedActions::STAND | AllowedActions::HIT | AllowedActions::SURRENDER),
         cards_remaining: 219,

@@ -7,6 +7,13 @@
 //! best, over every way to play the round there, of the round's net plus the
 //! best total from where that round ends. This needs a table whose answers
 //! follow from the view alone (`Strategy::is_predictable`).
+//!
+//! Every round counts alike, whatever is bet on it: nets are per unit of the
+//! initial bet, so a plan stays good when the bet changes. It also needs
+//! unlimited funds. With a bankroll, what can be doubled or split depends on the
+//! rounds won so far, and a ruined neighbor stops taking cards, so a position
+//! alone no longer fixes what follows. The config loader
+//! keeps such tables out. [FR-BET-007]
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -50,13 +57,14 @@ impl<'a> Lookahead<'a> {
     }
 
     /// Finish the round every distinct way and give `visit` the table and the
-    /// seat's net each time. Lines come in tie-break order, and a line that
+    /// seat's net per unit of its initial bet each time. Lines come in tie-break order, and a line that
     /// reaches a state an earlier one reached is dropped.
     pub fn explore(&mut self, mut table: Table, mut step: Step, visit: &mut dyn FnMut(Table, f64)) {
         let (view, hand_idx) = loop {
             let decision = match step {
                 Step::RoundComplete(result) => {
-                    return visit(table, result.seats[self.seat].total_net);
+                    let seat = &result.seats[self.seat];
+                    return visit(table, seat.total_net / seat.bet);
                 }
                 Step::NeedDecision { seat, hand_idx, view } if seat == self.seat => {
                     break (view, hand_idx);

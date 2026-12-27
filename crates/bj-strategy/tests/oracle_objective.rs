@@ -5,7 +5,7 @@
 //! small enough to search exhaustively and some of them run out mid-round.
 
 use bj_core::rules::{DoubleOn, EnhcLose, HoleCardRule, Rules, SurrenderRule};
-use bj_core::{Action, Card, Decision, Shoe, Step, Table};
+use bj_core::{Action, Card, Decision, Shoe, Stake, Step, Table};
 use bj_strategy::{
     book_card, ChartStrategy, DealerMimic, InsuranceSetting, OracleContext, OracleHoleMode,
     OracleHoleStrategy, OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges,
@@ -414,4 +414,69 @@ fn shoe_objective_equals_brute_force_beside_a_perfect_counter() {
         multi_round += (rounds > 1) as u32;
     }
     assert!(multi_round > 100, "{multi_round}");
+}
+
+/// With bets and money that differ by seat, `round` still wins the most the
+/// round can give: the look-ahead table carries both, so it never counts on a
+/// double or split the seat cannot fund. [FR-BET-007] [FR-STRAT-016]
+#[test]
+fn round_objective_equals_brute_force_with_limited_funds() {
+    let mut poorer = 0;
+    for seed in 0..1_500 {
+        let mut s = small_shoe(seed, OracleShoeStrategy::new(), |_| {});
+        let mut rng = SeatRng::seed_from_u64(seed);
+        while !s.table.needs_shuffle() {
+            let stakes: Vec<Stake> = (0..s.strategies.len())
+                .map(|_| {
+                    let bet = rng.gen_range(1..=12) as f64;
+                    Stake { bet, bankroll: bet + 0.5 * rng.gen_range(0..=(4.0 * bet) as u32) as f64 }
+                })
+                .collect();
+            let rich: Vec<Stake> =
+                stakes.iter().map(|s| Stake { bankroll: f64::INFINITY, ..*s }).collect();
+            let mut t = s.table.clone();
+            let step = t.begin_round_with(&rich, &mut ());
+            let unlimited = brute_force(t, step, &mut s.strategies, &mut s.rngs, s.seat, None);
+
+            let step = s.table.begin_round_with(&stakes, &mut ());
+            let best =
+                brute_force(s.table.clone(), step.clone(), &mut s.strategies, &mut s.rngs, s.seat, None);
+            let net = finish_round(&mut s.table, step, &mut s.strategies, &mut s.rngs, s.seat);
+            assert!((net - best).abs() < 1e-9, "seed {seed}: played {net}, best {best}");
+            poorer += (s.strategies.len() == 1 && best < unlimited - 1e-9) as u32;
+        }
+    }
+    assert!(poorer > 100, "money limited only {poorer} rounds");
+}
+
+/// A plan counts every round's bet as equal, so changing the bet from round to
+/// round neither changes the play nor spoils the plan. [FR-BET-008] [FR-BET-011]
+#[test]
+fn shoe_objective_is_planned_per_unit_bet() {
+    let mut multi_round = 0;
+    for seed in 0..600 {
+        let round_cost = [0.0, 0.4][seed as usize % 2];
+        let mut s = small_shoe(seed, shoe_oracle(round_cost), |_| {});
+        if s.table.needs_shuffle() {
+            continue;
+        }
+        let mut t = s.table.clone();
+        let step = t.begin_round(&mut ());
+        let best = brute_force(t, step, &mut s.strategies, &mut s.rngs, s.seat, Some(round_cost));
+
+        let mut rng = SeatRng::seed_from_u64(seed);
+        let (mut value, mut rounds) = (0.0, 0);
+        while !s.table.needs_shuffle() {
+            let stakes: Vec<Stake> = (0..s.strategies.len())
+                .map(|_| Stake { bet: rng.gen_range(1..=12) as f64, bankroll: f64::INFINITY })
+                .collect();
+            let step = s.table.begin_round_with(&stakes, &mut ());
+            let net = finish_round(&mut s.table, step, &mut s.strategies, &mut s.rngs, s.seat);
+            value += net / stakes[s.seat].bet - round_cost;
+            rounds += 1;
+        }
+        assert!((value - best).abs() < 1e-9, "seed {seed}: played {value}, best {best}");
+        multi_round += (rounds > 1) as u32;
+    }
+    assert!(multi_round > 250, "{multi_round}");
 }

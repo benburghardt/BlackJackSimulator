@@ -16,7 +16,8 @@ pub enum OracleObjective {
     #[default]
     Round,
     /// The best total net from here to the cut card, less `round_cost` for each
-    /// round played. Needs `Strategy::needs_predictable_table`.
+    /// round played, both per unit of the initial bet. Needs unlimited funds and
+    /// `Strategy::needs_predictable_table`.
     Shoe { round_cost: f64 },
 }
 
@@ -68,6 +69,7 @@ impl OracleShoeStrategy {
         view: &DecisionView,
         round_cost: f64,
     ) -> Action {
+        debug_assert_eq!(view.extra_bets, f64::INFINITY, "a plan does not follow the bankroll");
         let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
         let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
         let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
