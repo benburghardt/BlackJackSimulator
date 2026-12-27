@@ -6,10 +6,11 @@
 | Domain     | Covers                                                                            | File                  | Next ID           |
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-010` |
-| `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-017`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-015`    |
-| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-017`     |
-| `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-008`     |
+| `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles        | [strat.md](strat.md)   | `FR-STRAT-027`  |
+| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-019`    |
+| `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-022`     |
+| `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
+| `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-011`     |
 
 ## Status legend
 
@@ -96,6 +97,44 @@
 | `FR-VIZ-006`       | Viewer steps back one event and jumps to any round | active |
 | `FR-VIZ-007`       | Viewer replays a finished run or an event log | active |
 | `NFR-VIZ-001`      | The simulator builds and tests without Tauri | active |
+| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
+| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
+| `NFR-RUN-003` | Simulated returns match published house edges | draft |
+| `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | draft |
+| `FR-RUN-016` | `bjsim bench` reports rounds per second | draft |
+| `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | draft |
+| `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
+| `FR-IO-017` | basic_action records what basic_computed would do | draft |
+| `FR-IO-018` | Overview reports agreement with basic_computed | draft |
+| `FR-IO-019` | Output tables record bets and sessions | draft |
+| `FR-IO-020` | Output supports imitating, discovering and beating basic strategy | draft |
+| `FR-IO-021` | Excel summary reports betting and bankroll results | draft |
+| `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | draft |
+| `FR-BET-002` | Flat bettor bets the same amount every round | draft |
+| `FR-BET-003` | Spread bettor sizes its bet by the count | draft |
+| `FR-BET-004` | Kelly bettor bets a fraction of the Kelly-optimal amount | draft |
+| `FR-BET-005` | Martingale bettor doubles its bet after a loss | draft |
+| `FR-BET-006` | A bankroll is played as many independent sessions | draft |
+| `FR-BET-007` | A double or split the player cannot fund is not allowed | draft |
+| `FR-BET-008` | Settlement scales with the hand's bet | draft |
+| `FR-BET-009` | Results report risk of ruin, drawdown and return per initial bet | draft |
+| `FR-BET-010` | Money can be shown in dollars per unit | draft |
+| `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | draft |
+| `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | draft |
+| `FR-VIZ-009` | Viewer shows bets and bankrolls | draft |
+| `FR-VIZ-010` | Viewer charts the bankroll over time | draft |
+| `FR-VIZ-011` | Viewer shows the insurance result | draft |
+| `FR-VIZ-012` | Experiments naming charts by relative path open in the viewer | draft |
+| `FR-VIZ-013` | Event log keeps earlier events after stepping back | draft |
 
 ## Command map
 
@@ -106,8 +145,8 @@
 | `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
 | `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
 | `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
-| `bjsim validate <experiment.toml>`            | Config consistency check              | `FR-RUN-*`     |
-| `bjsim bench`                                 | Benchmark rounds per second           | `NFR-ENGINE-*` |
+| `bjsim validate <experiment.toml>`            | Config consistency check (not built yet) | `FR-RUN-015` |
+| `bjsim bench`                                 | Benchmark rounds per second (not built yet) | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`007` |

@@ -34,6 +34,17 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-015` | oracle_hole: sees hole card, picks highest-EV action per known dealer hand | active |
 | `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
 | `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
+| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | draft |
+| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | draft |
+| `FR-STRAT-018` | explore scope is the first decision or every decision | draft |
+| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | draft |
+| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | draft |
+| `FR-STRAT-021` | noisy and explore can configure their base strategy | draft |
+| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | draft |
+| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | draft |
+| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | draft |
+| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | draft |
+| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | draft |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -242,7 +253,125 @@ The driver loop in `chunk.rs` populates privileged view fields before each
 
 `SHOE_ORDER` implies `HOLE_CARD` data population (D-006).
 
+### NFR-STRAT-004 — EV calculator and generated charts are validated against simulation
+
+**Status:** draft
+
+The three validations of SPEC §7 run as real statistical tests with the
+sample sizes and tolerances given there. They replace two placeholder tests
+that only print a message.
+
+### FR-STRAT-017 — Each seat can set insurance to never, always or a probability
+
+**Status:** draft
+
+A seat's insurance setting is `"never"`, `"always"` or `{ p = 0.x }` (SPEC
+§6.5) and overrides what its strategy would do. Without it, every strategy
+declines insurance except the oracles, `random` (`FR-STRAT-019`) and the
+count-based strategies below.
+
+Whether the setting also governs even money: `<TBD — ask owner>`.
+
+### FR-STRAT-018 — explore scope is the first decision or every decision
+
+**Status:** draft
+
+`scope = "first_decision"` randomizes a hand's first decision and then follows
+`base`, as `FR-STRAT-008` does now. `scope = "all"` randomizes every decision.
+Default: `<TBD — ask owner>`; SPEC §6.5 gives none, and `first_decision` keeps
+current behavior.
+
+### FR-STRAT-019 — random takes insurance half the time unless told otherwise
+
+**Status:** draft
+
+`p_insurance` defaults to 0.5 in an experiment file (SPEC §6.5). Today an
+omitted value means 0.
+
+### FR-STRAT-020 — dealer_mimic follows the table's soft-17 rule unless told otherwise
+
+**Status:** draft
+
+`hit_soft_17` defaults to the table's `dealer_hits_soft_17` (SPEC §6.5). Today
+an omitted value means false, whatever the table does.
+
+### FR-STRAT-021 — noisy and explore can configure their base strategy
+
+**Status:** draft
+
+Parameters for the base strategy of `noisy` or `explore` can be given in the
+experiment file and reach it. Today they are dropped and the base always runs
+with its defaults.
+
+### FR-STRAT-022 — A chart used under rules it does not apply to gives a warning
+
+**Status:** draft
+
+A chart file's `applies_to` (SPEC §6.2) is compared with the active rules, and
+each mismatch gives a warning naming the rule and both values. The run
+continues.
+
+### FR-STRAT-023 — Loading a chart reports the rows filled in by default
+
+**Status:** draft
+
+When a chart file leaves rows out, the user is told which rows took the
+defaults of `FR-STRAT-003`.
+
+### FR-STRAT-024 — Illustrious 18: play deviates from basic strategy by the Hi-Lo true count
+
+**Status:** draft
+
+Plays basic strategy except for the 18 published Hi-Lo deviations known as the
+Illustrious 18, each applied when the true count reaches its index. One of the
+18 is taking insurance.
+
+**Constraints:**
+- The indices are transcribed from a published source, cited beside them.
+- Uses only the count a player at the table would have.
+
+**Acceptance:** Each deviation has a test on either side of its index.
+
+**Depends on:** `FR-STRAT-012`
+
+### FR-STRAT-025 — Whole-shoe oracle plays the best game for a known card order
+
+**Status:** draft
+
+**Owner's intent:** an oracle that knows every card in the shoe and its order,
+and plays the theoretically perfect game for that arrangement. It serves as
+the ceiling other strategies are compared with, and as a source of ML
+training data.
+
+`oracle_shoe` (`FR-STRAT-016`) already knows the order, but optimizes only the
+current round. Objective, algorithm, limits, and whether this replaces or
+joins `oracle_shoe`: pending the oracle study.
+
+### FR-STRAT-026 — Perfect counter plays by the exact composition of the unseen cards
+
+**Status:** draft
+
+**Owner's intent:** the theoretical best a card counter can do. It knows the
+exact composition of every card it has not seen, but no future card and not
+the dealer's face-down card, and plays by probability.
+
+**Constraints:**
+- The dealer's hole card counts as unseen until it is revealed. So do burned
+  cards.
+
+Algorithm, approximations and speed: pending the oracle study.
+
 ## Out of scope
 
-- Count-based play deviations — Phase 3
-- ML-trained policies — Phase 4
+- Bet sizing: domain `BET`, see [bet.md](bet.md)
+- Counting systems other than Hi-Lo
+- Loading ML-trained policies as strategies: not planned for M11–M15
+
+## Open questions
+
+All for the owner:
+
+- If a seat gives both an insurance setting (`FR-STRAT-017`) and `random`'s
+  `p_insurance`, which wins, or is that an error?
+- Published Illustrious 18 indices are for particular rules. Which source, and
+  what should happen under rules it does not cover, such as H17 or one deck?

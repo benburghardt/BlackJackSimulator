@@ -10,8 +10,8 @@ The visualizer is a Tauri desktop app that links the engine directly and
 drives `Table` through the same state machine the simulator uses
 (`FR-ENGINE-004`), so what it shows is what the simulator computes. M9 covers
 live stepping; M10 adds replaying finished runs and event logs, and moving
-backwards or straight to a round. Strategy overlays are a later milestone (see
-Out of scope).
+backwards or straight to a round. M15 adds the strategy chart, bets and
+bankroll.
 
 ## Vocabulary
 
@@ -164,6 +164,67 @@ the rounds in it. Both stop at their last event and say so.
 
 ---
 
+### FR-VIZ-008 — Viewer shows the strategy chart with the current cell highlighted
+
+**Status:** draft
+**Behavior:** When a seat that plays from a chart decides, its full chart
+is shown with the cell used highlighted.
+
+---
+
+### FR-VIZ-009 — Viewer shows bets and bankrolls
+
+**Status:** draft
+**Behavior:** Each hand shows its bet, and each seat its bankroll.
+
+**Constraints:**
+- Drawn from the event stream like the rest of the view (`FR-VIZ-004`), so
+  bets and bankrolls must be in the events. An event log that carries them
+  needs a new format version ([ADR-0007](../decisions/0007-replay-by-regeneration.md)).
+- Amounts can also be shown in dollars (`FR-BET-010`).
+
+**Depends on:** `FR-BET-001`, `FR-BET-006`
+
+---
+
+### FR-VIZ-010 — Viewer charts the bankroll over time
+
+**Status:** draft
+**Behavior:** A chart shows a seat's bankroll over the rounds played.
+
+**Depends on:** `FR-VIZ-009`
+
+---
+
+### FR-VIZ-011 — Viewer shows the insurance result
+
+**Status:** draft
+**Behavior:** Once insurance settles, the seat shows what it won or lost, not
+only whether it was taken.
+
+---
+
+### FR-VIZ-012 — Experiments naming charts by relative path open in the viewer
+
+**Status:** draft
+**Behavior:** A seat whose strategy is a chart file given by relative path
+plays the same chart in the viewer as under `bjsim run`.
+
+**Depends on:** `FR-VIZ-001`, `FR-RUN-002`
+
+---
+
+### FR-VIZ-013 — Event log keeps earlier events after stepping back
+
+**Status:** draft
+**Behavior:** After stepping back, including just after a jump, the event log
+lists the events leading up to the position shown. Today stepping back after a
+jump leaves it blank.
+
+**Depends on:** `FR-VIZ-006`
+
+---
+
 ## Non-functional requirements
 
 ### NFR-VIZ-001 — The simulator builds and tests without Tauri
@@ -178,7 +239,13 @@ compile Tauri or need a webview runtime.
 
 ## Out of scope
 
-- Per-seat strategy overlays highlighting the chart cell used: a later Phase 2
-  milestone
-- Bets other than 1 unit, and bankroll display: Phase 3
+- Human play at the table
+- Animation
+- An installer
+
+## Open questions
+
+- What should `FR-VIZ-008` show for a seat with no chart, such as an oracle or
+  `random`, and for a play that departs from its chart (`noisy`, or a count
+  deviation)? For the owner.
 

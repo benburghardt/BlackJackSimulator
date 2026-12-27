@@ -203,6 +203,49 @@ because seat strategies are not sweepable.
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.
 
+### FR-RUN-015 — `bjsim validate` checks an experiment without simulating
+
+**Status:** draft
+
+`bjsim validate <experiment.toml>` reports configuration errors and
+rule/chart mismatches (SPEC §10) and plays no rounds.
+
+**Constraints:**
+- It rejects exactly what `bjsim run` would reject, with the same message.
+- It shows the chart warnings of `FR-STRAT-022` and `FR-STRAT-023`, and cells
+  the active rules cannot play (`FR-ENGINE-007`).
+
+### FR-RUN-016 — `bjsim bench` reports rounds per second
+
+**Status:** draft
+
+`bjsim bench [--strategy id]` measures and prints rounds per second (SPEC
+§10).
+
+### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
+
+**Status:** draft
+
+A trainer that speaks the Gymnasium API can play one seat, choosing play
+decisions only. Bets are not the agent's to choose.
+
+**Constraints:**
+- It plays on the same engine and under the same limits as `FR-RUN-013`.
+- `gymnasium` is an optional extra: `bjsim` installs and runs without it.
+
+**Acceptance:** The environment passes Gymnasium's own environment checker.
+
+**Depends on:** `FR-RUN-013`
+
+### FR-RUN-018 — An example Python notebook loads and explores a run's output
+
+**Status:** draft
+
+The notebook runs from a fresh install of the package with its optional
+extras. `pyarrow` is approved as an optional extra for reading Parquet.
+
+**Depends on:** `FR-IO-019`, `FR-IO-020`
+
 ## Non-functional requirements
 
 ### NFR-RUN-001 — ≥1M seat-rounds/sec per core throughput
@@ -217,10 +260,33 @@ Single-threaded with `book_card` strategy, 6-deck shoe, 1M rounds.
 
 Same config with 1 and 4 threads produces bit-identical mean/variance per seat.
 
+### NFR-RUN-003 — Simulated returns match published house edges
+
+**Status:** draft
+
+Basic-strategy returns under the rule sets of SPEC §12.5 agree with a
+published house-edge calculator, cited in the test. Tolerance: `<TBD>`, to be
+set from the calculator's figures as SPEC §12.5 asks.
+
 ## Out of scope
 
 - Sweeping `[experiment]`, `[output]` or a seat's strategy name
-- Gymnasium compatibility and vectorized environments — Phase 4
-- Betting strategy configuration — Phase 3
+- Vectorized environments
+- Training a model, or loading one back into the simulator
+- Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
+
+## Open questions
+
+All for the owner:
+
+- Should the Gymnasium agent decide insurance? `FR-RUN-013` always declines
+  it, yet insurance is one of the plays where the count matters
+  (`FR-STRAT-024`), so an agent meant to beat basic strategy would lack it.
+- How should the Gymnasium environment treat an illegal action? `FR-RUN-013`
+  raises an error; trainers often expect an action mask or a penalty.
+- Does the notebook carry the first proof (`FR-IO-020`)? Averaging outcomes
+  per situation can show it without training a model.
+- Notebook tools such as Jupyter or a plotting library are not among the
+  approved dependencies.
 
 **Note:** Parquet/CSV output and replay are in domain `IO`, see [io.md](io.md).

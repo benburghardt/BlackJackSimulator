@@ -1,14 +1,15 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** Phase 1 spec, ready for implementation
+**Status:** M1–M10 built; M11–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Build **Phase 1 only** (Sections 1–14). Sections 15–16 describe later phases. They are here so Phase 1's architecture does not block them. Do not implement them yet.
+- Phase 1 and the Phase 2 visualizer (M1–M10) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
 - Never trade correctness for speed. A wrong blackjack rule invalidates every result built on top of it.
@@ -21,10 +22,10 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 
 | Phase | Focus | Status |
 |---|---|---|
-| **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | **This spec** |
-| 2 | Visual display (Tauri desktop app) that replays and animates rounds | Future |
-| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Future |
-| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Future |
+| **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | Built (M1–M8); corrections and missing options in M11–M12 |
+| 2 | Visual display (Tauri desktop app) that plays and replays rounds | Built (M9–M10); completed in M15 |
+| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Approved (M13) |
+| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment approved (M14); training and running models: future |
 
 ### 1.1 Phase 1 goals
 1. Simulate 10M–100M+ rounds per run on a normal desktop in minutes.
@@ -35,6 +36,8 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 6. Make results fully reproducible from a seed.
 
 ### 1.2 Phase 1 non-goals
+These bounded Phase 1 only. M12 adds count-based play and M13 variable bets.
+
 - No variable betting. Every seat bets **1 unit** every round.
 - No count-based changes to play. Counts are **recorded**, not acted on.
 - No GUI. The engine does, however, emit a game-event stream that Phase 2 will consume (Section 5.4).
@@ -484,7 +487,7 @@ obs = env.reset()                # advances to the next NeedDecision for the "ag
 obs, reward, done, info = env.step(action)
 ```
 
-Phase 1 only needs to show that `Env` works using the state machine from Section 5.1. Gymnasium compatibility and vectorized environments come in Phase 4.
+Phase 1 only needs to show that `Env` works using the state machine from Section 5.1. Gymnasium compatibility comes in M14 (`FR-RUN-017`).
 
 ---
 
@@ -525,6 +528,13 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M8 | Sweeps, `bj-py` (`run` + minimal `Env`), example experiments (Section 14) | Each example runs end to end |
 | M9 | Phase 2 visualizer, live stepping: `bj-viz` Tauri app driving a `Table` from an experiment config (Section 15) | The app steps, plays and pauses a live table; `docs/spec/viz.md` requirements are active |
 | M10 | Phase 2 replay: `events.jsonl`, and the visualizer replaying a run's manifest or an event log, stepping back and jumping to a round (Section 15) | A run and its event log replay identically in the app, and every replayed round matches the run's recorded rows |
+| M11 | Correctness: fix known data and rules bugs; replace the placeholder statistical tests | `NFR-STRAT-004` and `NFR-RUN-003` are active, and the fixed requirements have tests |
+| M12 | Strategies: the missing Section 6 options and defaults, a real `basic_action` and `basic_computed` agreement, `validate` and `bench`, the Illustrious 18, the whole-shoe oracle and the perfect counter | `FR-STRAT-017`..`026`, `FR-RUN-015`..`016` and `FR-IO-017`..`018` are active |
+| M13 | Betting and funds: bettors, table limits, bankroll sessions, risk results | Every `BET` requirement is active |
+| M14 | History and ML data: Excel summary, Parquet tables, example notebook, Gymnasium environment | `FR-IO-019`..`021` and `FR-RUN-017`..`018` are active, first proof included |
+| M15 | Visualizer: strategy chart, bets, bankroll and bankroll chart, small fixes | `FR-VIZ-008`..`013` are active |
+
+M14 follows M13 because the table formats should change once, after the betting design is settled. Results from before the M11 fixes may change, and old runs need not stay replayable.
 
 ---
 
@@ -540,13 +550,15 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 
 ---
 
-## 15. Future phases (design constraints only)
+## 15. Later phases
+
+The original design constraints on Phase 1, with what has since been approved.
 
 **Phase 2: visual display (Tauri).** The Tauri backend will link `bj-core` directly and drive `Table` through the state machine in Section 5.1. It will step, pause, run at variable speed, and replay `events.jsonl` or `bjsim replay` output. It will show per-seat strategy overlays, such as highlighting the chart cell being used. Phase 1 requirement: the event stream and `replay` must contain enough information to draw any round exactly.
 
-**Phase 3: betting strategies.** A new `BetStrategy` trait (`fn bet(&mut self, ctx: &BetContext) -> f32`) that receives the bankroll, counts and history. Count-based play deviations would also come here (the `on_event` hook already exists). Output adds bankroll paths, risk of ruin, N0, SCORE and Kelly fractions. Phase 1 requirement: the bet is a field on `Hand`, not hard-coded to 1 outside the default bettor, and counts are already recorded.
+**Phase 3: betting strategies.** Approved as M13 (`docs/spec/bet.md`); count-based play deviations are in M12. The original outline: a new `BetStrategy` trait (`fn bet(&mut self, ctx: &BetContext) -> f32`) that receives the bankroll, counts and history. Count-based play deviations would also come here (the `on_event` hook already exists). Output adds bankroll paths, risk of ruin, N0, SCORE and Kelly fractions. Phase 1 requirement: the bet is a field on `Hand`, not hard-coded to 1 outside the default bettor, and counts are already recorded.
 
-**Phase 4: machine learning.** Train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models. Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
+**Phase 4: machine learning.** M14 delivers the data and a Gymnasium environment for playing decisions. The first proof is discovering basic strategy from outcomes; the owner's longer-term goal is to perform better than basic strategy. Bet sizing by a model comes later, and training a model or loading one back into the simulator is out of scope for now. The original outline: train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models. Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
 
 ---
 
@@ -554,5 +566,5 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 1. The card's "8-3" row means hard 5–8.
 2. Insurance is a separate 0.5-unit side bet, included in the seat's round net and reported separately.
 3. "Return" in headline metrics means net per **initial** bet (the standard house-edge definition). Return per unit actually wagered is also reported.
-4. Recorded count systems: Hi-Lo by default. Others (KO, Hi-Opt II, Omega II, Zen) can be added as tag arrays in config if desired.
+4. Counting system: Hi-Lo only. Running count and true count are recorded. (Confirmed by the owner, 2026-12-26.)
 5. Suits are not modeled in Phase 1.

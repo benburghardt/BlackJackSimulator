@@ -197,6 +197,66 @@ order.
 **Depends on:** `FR-ENGINE-006`, `FR-IO-005`
 **Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
 
+### FR-IO-017 — basic_action records what basic_computed would do
+
+**Status:** draft
+
+Each decision row's `basic_action` is what `basic_computed` would choose in
+that state under the run's rules. Today the column repeats `book_action`.
+
+**Acceptance:** Where the two charts differ, the columns differ.
+
+**Depends on:** `FR-STRAT-012`
+
+### FR-IO-018 — Overview reports agreement with basic_computed
+
+**Status:** draft
+
+Overview shows each seat's agreement rate with `basic_computed` beside its
+agreement with `book_card` (SPEC §9.4). Today the cell reads "N/A".
+
+**Depends on:** `FR-STRAT-012`
+
+### FR-IO-019 — Output tables record bets and sessions
+
+**Status:** draft
+
+From the tables alone, a reader can tell what each seat bet, which session a
+round belongs to and the bankroll it was played with.
+
+**Constraints:**
+- The table formats change once, in M14, after the betting design (`BET`) is
+  settled. Column names and types are pending until then.
+
+**Depends on:** `FR-BET-001`, `FR-BET-006`
+
+### FR-IO-020 — Output supports imitating, discovering and beating basic strategy
+
+**Status:** draft
+
+The output is enough, without rerunning the simulator, to train a model
+outside it for each of three goals:
+
+- **Imitate** basic strategy: each state is paired with the action
+  `basic_computed` takes (`FR-IO-017`).
+- **Discover** basic strategy: states are paired with explored legal actions
+  and their outcomes, without reading a reference action.
+- **Beat** basic strategy: each state carries the running count, true count
+  and remaining composition.
+
+**Acceptance:** First proof: basic strategy is recovered from outcomes alone.
+How close to `basic_computed` counts as recovered: `<TBD — ask owner>`.
+
+**Depends on:** `FR-STRAT-018`, `FR-IO-017`
+
+### FR-IO-021 — Excel summary reports betting and bankroll results
+
+**Status:** draft
+
+`summary.xlsx` shows the results of `FR-BET-009` per seat.
+
+**Depends on:** `FR-IO-008`, `FR-BET-009`
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -238,7 +298,19 @@ so bj-sim doesn't depend on bj-io.
 
 - Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
-- `basic_computed` agreement column in Overview: written as "N/A". It was
-  planned for M6 but not implemented.
-- `basic_action` column of the decisions table: currently repeats
-  `book_action`. It was planned for M6 but not wired to `basic_computed`.
+- Training a model, or loading one back into the simulator
+
+## Open questions
+
+All for the owner, before the M14 format change:
+
+- With `explore`'s `first_decision` scope and `base = "basic_computed"`, each
+  outcome depends on basic strategy playing out the rest of the hand, so
+  discovery is not independent of the answer. Suggested: use `scope = "all"`
+  for the first proof.
+- SPEC §9.1 lists `run_id` in the hands table, but it is not written. The
+  decisions table has no `config_id`, so the rows of a sweep's points cannot
+  be told apart once read together. Add both in M14?
+- SPEC §8.4 and §9.3 also describe a git commit in the manifest, an
+  `aggregates.parquet` and compressed CSV, none of them built or in the
+  approved scope. Are they still wanted?

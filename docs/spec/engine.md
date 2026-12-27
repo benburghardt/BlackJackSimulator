@@ -211,9 +211,14 @@ the oracle strategies that clone the table to explore alternatives.
 
 - Strategy logic — lives in `STRAT` domain
 - I/O and output formats — lives in `RUN` domain
-- Variable betting — Phase 3
+- Choosing bets, and bankrolls: domain `BET`, see [bet.md](bet.md)
 - Continuous shuffling machine — not planned
 
 ## Open questions
 
-- <TBD — none currently; spec is detailed for this domain>
+- For the owner: should a dealer who beats both hands of a split, for example
+  by drawing to 21, ever cost one bet in total? Standard rules lose each
+  hand's bet (−2 units), and that stays the behavior until decided. The owner
+  wants to see how the choice affects training. This is separate from a dealer
+  natural under ENHC `original_bet_only`, which costs one original bet in
+  total even after splits and doubles.
