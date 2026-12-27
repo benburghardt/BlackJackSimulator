@@ -334,8 +334,9 @@ impl RoundCollector {
                     doubled: hand_result.doubled,
                     surrendered: hand_result.surrendered,
                     is_bj: hand_result.is_blackjack,
-                    insured: seat_result.insured,
-                    insurance_net: seat_result.insurance_net as f32,
+                    // Once per seat, so that summing rows does not double-count. [FR-IO-001]
+                    insured: h == 0 && seat_result.insured,
+                    insurance_net: if h == 0 { seat_result.insurance_net as f32 } else { 0.0 },
                     bet: hand_result.bet as f32,
                     net: hand_result.net as f32,
                     outcome: outcome_to_u8(hand_result.outcome),

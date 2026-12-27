@@ -25,6 +25,10 @@ gated behind `excel_summary = true` for zero overhead when disabled.
 SPEC §9.1 schema: 36 columns, starting with `config_id` (the sweep point), including player cards, dealer cards, start class,
 actions, outcome, net, and count state at round start.
 
+**Constraints:**
+- `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
+  only, so `net + insurance_net` summed over a seat's rows is its round net.
+
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
 ### FR-IO-002 — Decisions table Parquet/CSV writer with SPEC §9.2 schema
