@@ -76,3 +76,12 @@ package, are in [AGENTS.md](AGENTS.md), with a map of the repository.
 ## License
 
 [MIT](LICENSE)
+
+The MIT license does not cover some published figures in the tests. They are
+cited from [Wizard of Odds](https://wizardofodds.com/), whose site says "All
+rights reserved", and are included only to check the simulator:
+
+- expected returns by hand: `crates/bj-strategy/tests/data/woo_6d_s17_*.tsv`
+- strategy charts: `crates/bj-strategy/tests/published_charts.rs`
+- dealer bust rates: `crates/bj-strategy/tests/ev_validation.rs`
+- house edges: `crates/bj-sim/tests/validation.rs`
