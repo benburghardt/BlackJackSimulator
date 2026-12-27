@@ -6,8 +6,11 @@ use bj_core::action::{Action, Decision};
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::{Step, Table};
 
-use crate::shoe_plan::{Lookahead, RoundLines, ShoePlan};
-use crate::strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
+use crate::money_plan::{tenths, BetRange, MoneyPlan};
+use crate::shoe_plan::{Bets, Lookahead, RoundLines, ShoePlan};
+use crate::strategy::{
+    visible_hole_card, OracleContext, Privileges, RoundMoney, SeatRng, Strategy,
+};
 
 /// What the oracle plays for. [FR-STRAT-025]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -16,8 +19,12 @@ pub enum OracleObjective {
     #[default]
     Round,
     /// The best total net from here to the cut card, less `round_cost` for each
-    /// round played, both per unit of the initial bet. Needs unlimited funds and
-    /// `Strategy::needs_predictable_table`.
+    /// round played: both per unit of the initial bet, or in units if the oracle
+    /// chooses its bets. Needs `Strategy::needs_predictable_table`.
+    ///
+    /// With a bankroll, the most money at the cut card, at the end of the session
+    /// or when ruined. The oracle must then play alone, without a `round_cost`,
+    /// and with bets that are its own or fixed. [FR-BET-011]
     Shoe { round_cost: f64 },
 }
 
@@ -31,14 +38,37 @@ pub struct OracleShoeStrategy {
     /// The solved shoe, for the shoe objective. Shared, because every look-ahead
     /// context clones the strategies.
     plan: Option<Arc<ShoePlan>>,
+    /// Whether it sets its own bets, for the shoe objective. [FR-BET-011]
+    choose_bets: bool,
+    /// The solved shoe when there is a bankroll.
+    money_plan: Option<MoneyPlan>,
+    /// The round in progress, from `plan_round`.
+    round: Option<RoundPlan>,
+}
+
+/// The stake of the round in progress.
+#[derive(Clone, Copy)]
+struct RoundPlan {
+    money: RoundMoney,
+    bet: u32,
 }
 
 /// A copy gets no context. Contexts hold copies of every strategy, so one left
 /// unused (`explore` can play without asking its base) would otherwise be nested
 /// inside the next, and that inside the one after, without end.
+///
+/// Nor does it get the money plan, which grows as it is used and so cannot be
+/// shared: a copy asked to play solves its own.
 impl Clone for OracleShoeStrategy {
     fn clone(&self) -> Self {
-        Self { context: None, objective: self.objective, plan: self.plan.clone() }
+        Self {
+            context: None,
+            objective: self.objective,
+            plan: self.plan.clone(),
+            choose_bets: self.choose_bets,
+            money_plan: None,
+            round: self.round,
+        }
     }
 }
 
@@ -47,6 +77,7 @@ impl std::fmt::Debug for OracleShoeStrategy {
         f.debug_struct("OracleShoeStrategy")
             .field("has_context", &self.context.is_some())
             .field("objective", &self.objective)
+            .field("choose_bets", &self.choose_bets)
             .finish()
     }
 }
@@ -60,6 +91,28 @@ impl OracleShoeStrategy {
         Self { objective, ..Self::default() }
     }
 
+    /// Set its own bets within the table limits. Only for the shoe objective;
+    /// `round` leaves them to the seat's bettor. [FR-BET-011]
+    pub fn choosing_bets(self) -> Self {
+        Self { choose_bets: true, ..self }
+    }
+
+    fn range(&self, money: &RoundMoney) -> BetRange {
+        if self.choose_bets {
+            BetRange { min: money.limits.min, max: money.limits.max, fixed: false }
+        } else {
+            BetRange { min: money.limits.min, max: money.bettor_units, fixed: true }
+        }
+    }
+
+    /// What the plan for unlimited funds counts a round as.
+    fn bets(&self) -> Bets {
+        match self.round {
+            Some(round) if self.choose_bets => Bets::Chosen(round.money.limits),
+            _ => Bets::PerUnit,
+        }
+    }
+
     /// The action that starts the best line from here to the cut card. The plan
     /// is solved once per shoe, and again if play is somewhere it does not
     /// cover. [FR-STRAT-025]
@@ -69,20 +122,93 @@ impl OracleShoeStrategy {
         view: &DecisionView,
         round_cost: f64,
     ) -> Action {
-        debug_assert_eq!(view.extra_bets, f64::INFINITY, "a plan does not follow the bankroll");
+        let round = self.round;
+        if view.extra_bets.is_finite() {
+            let round = round.expect("oracle_shoe: no plan_round() before a round with a bankroll");
+            return self.decide_for_money(ctx, view, round);
+        }
+        assert!(round.is_some() || !self.choose_bets, "oracle_shoe: no plan_round() before the deal");
+        let bets = self.bets();
         let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
         let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
         let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
 
         let shoe = ctx.table.shoe();
         let plan = match self.plan.take() {
-            Some(plan) if plan.is_for(shoe) && lines.covered_by(&plan) => plan,
-            _ => Arc::new(ShoePlan::solve(shoe, lines.take_ends(), &mut ahead, round_cost)),
+            Some(plan)
+                if plan.is_for(shoe, bets)
+                    && lines.covered_by(|p| plan.best_from(Some(p)).is_some()) =>
+            {
+                plan
+            }
+            _ => Arc::new(ShoePlan::solve(shoe, lines.take_ends(), &mut ahead, bets, round_cost)),
         };
-        let action = lines.best_action(&plan).expect("a legal action and a plan for every line");
+        let bet = round.filter(|_| self.choose_bets).map_or(1.0, |r| r.bet as f64);
+        let action = lines
+            .best_action(|l| l.net * bet + plan.best_from(l.end).expect("a plan for every line"))
+            .expect("a legal action");
         self.plan = Some(plan);
         action
     }
+
+    /// The same with a bankroll, from what the seat really has and has left to
+    /// play. [FR-BET-011]
+    fn decide_for_money(
+        &mut self,
+        mut ctx: OracleContext,
+        view: &DecisionView,
+        round: RoundPlan,
+    ) -> Action {
+        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
+        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
+        // The table holds the seat's funds, so these are lines it can pay for.
+        let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
+
+        let (shoe, range) = (ctx.table.shoe(), self.range(&round.money));
+        let mut plan = match self.money_plan.take() {
+            Some(plan) if plan.is_for(shoe, range) && lines.covered_by(|p| plan.covers(p)) => plan,
+            _ => MoneyPlan::new(shoe, lines.take_ends(), &mut ahead, range),
+        };
+        let (money, left) = (tenths(round.money.bankroll), rounds_left(&round.money) - 1);
+        let action = lines
+            .best_action(|l| {
+                plan.final_money(l.end, left, money + tenths(l.net * round.bet as f64)) as f64
+            })
+            .expect("a legal action");
+        self.money_plan = Some(plan);
+        action
+    }
+
+    /// The bet that starts the best plan from here. [FR-BET-011]
+    fn best_bet(&mut self, mut ctx: OracleContext, money: &RoundMoney, round_cost: f64) -> u32 {
+        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
+        let position = ctx.table.shoe().cards_dealt();
+        let shoe = ctx.table.shoe().clone();
+        let starts = [(position, ctx.table)].into();
+        if money.bankroll.is_finite() {
+            let range = self.range(money);
+            let mut plan = match self.money_plan.take() {
+                Some(plan) if plan.is_for(&shoe, range) && plan.covers(position) => plan,
+                _ => MoneyPlan::new(&shoe, starts, &mut ahead, range),
+            };
+            let bet = plan.best_bet(position, rounds_left(money), tenths(money.bankroll));
+            self.money_plan = Some(plan);
+            return bet;
+        }
+        let bets = Bets::Chosen(money.limits);
+        let plan = match self.plan.take() {
+            Some(plan) if plan.is_for(&shoe, bets) && plan.best_bet(position).is_some() => plan,
+            _ => Arc::new(ShoePlan::solve(&shoe, starts, &mut ahead, bets, round_cost)),
+        };
+        let bet = plan.best_bet(position).expect("the plan starts here");
+        self.plan = Some(plan);
+        bet
+    }
+}
+
+/// Rounds left in the session, this one included. No shoe lasts `u32::MAX`.
+fn rounds_left(money: &RoundMoney) -> u32 {
+    money.rounds_left.min(u32::MAX as u64) as u32
 }
 
 /// Tie-break order: Stand > Hit > Double > Split > Surrender.
@@ -198,6 +324,22 @@ impl Strategy for OracleShoeStrategy {
 
     fn needs_predictable_table(&self) -> bool {
         matches!(self.objective, OracleObjective::Shoe { .. })
+    }
+
+    fn plan_round(&mut self, ctx: OracleContext, money: &RoundMoney) -> Option<u32> {
+        let OracleObjective::Shoe { round_cost } = self.objective else { return None };
+        let limited = money.bankroll.is_finite();
+        // The config loader keeps other tables out.
+        assert!(!limited || (ctx.strategies.len() == 1 && round_cost == 0.0));
+        let bet = if self.choose_bets {
+            self.best_bet(ctx, money, round_cost)
+        } else if limited {
+            money.bettor_units.min(money.bankroll as u32)
+        } else {
+            money.bettor_units
+        };
+        self.round = Some(RoundPlan { money: *money, bet });
+        self.choose_bets.then_some(bet)
     }
 
     fn privileges(&self) -> Privileges {

@@ -51,6 +51,12 @@ pub trait Bettor: Send + CloneBettor {
     /// limits, and down to what the bankroll covers.
     fn bet(&mut self, view: &BetView) -> u32;
 
+    /// The bet it wants every round, if that never changes. An oracle planning a
+    /// bankroll must know its bets in advance (`FR-BET-011`).
+    fn fixed_units(&self) -> Option<u32> {
+        None
+    }
+
     /// The seat's total net of the round it last bet on, splits, doubles and
     /// insurance included. Not called for rounds it sits out.
     fn round_ended(&mut self, _net: f64) {}
@@ -74,5 +80,9 @@ impl FlatBettor {
 impl Bettor for FlatBettor {
     fn bet(&mut self, _view: &BetView) -> u32 {
         self.units
+    }
+
+    fn fixed_units(&self) -> Option<u32> {
+        Some(self.units)
     }
 }
