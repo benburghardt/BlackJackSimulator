@@ -1,7 +1,7 @@
 // Draws the `BalanceChart` that `bj_sim::balance` makes of a seat's rounds.
 // [FR-VIZ-010]
 
-export interface BalanceStretch { points: [round: number, balance: number][]; ruined: boolean }
+export interface BalanceStretch { session: number | null; points: [round: number, balance: number][]; ruined: boolean }
 export interface BalanceChart { bankroll: number | null; from: number; to: number; stretches: BalanceStretch[] }
 
 const HEIGHT = 150;
@@ -37,11 +37,12 @@ function ticks(low: number, high: number, count: number, whole = false): number[
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** Redraw `svg`; `pointed` is told the round under the mouse, or null. */
+/** Redraw `svg`; `pointed` is told the round picked with the mouse or
+ *  the arrow keys, or null. */
 export function drawBalance(
   svg: SVGSVGElement,
   chart: BalanceChart,
-  pointed: (at: { round: number; balance: number; session: number } | null) => void,
+  pointed: (at: { round: number; balance: number; session: number | null } | null) => void,
 ) {
   const width = svg.clientWidth;
   svg.setAttribute("viewBox", `0 0 ${width} ${HEIGHT}`);
@@ -99,7 +100,10 @@ export function drawBalance(
       svg.append(node("rect", { class: "out", x: left, y: TOP - 8, width: right - left, height: HEIGHT - BOTTOM - TOP + 8 }));
     }
     if (right - left >= MIN_LABEL_PX) {
-      svg.append(node("text", { class: "tick named", x: (left + right) / 2, y: (TOP + HEIGHT - BOTTOM) / 2, "text-anchor": "middle" }, "sits out"));
+      // Clear of the starting line, whose label is at the right edge.
+      const middle = (TOP + HEIGHT - BOTTOM) / 2;
+      const labelY = Math.abs(middle - y(start)) < 20 ? middle + 30 : middle;
+      svg.append(node("text", { class: "tick named", x: (left + right) / 2, y: labelY, "text-anchor": "middle" }, "sits out"));
     }
     if (spacing >= MIN_BOUNDARY_PX * 2) {
       svg.append(node("text", { class: "ruin", x: left, y: y(ruinBalance) + 4, "text-anchor": "middle" }, "✕"));
@@ -112,23 +116,48 @@ export function drawBalance(
 
   const cross = node("line", { class: "cross", y1: TOP - 8, y2: HEIGHT - BOTTOM });
   const dot = node("circle", { class: "dot", r: 4 });
-  svg.onmousemove = (ev) => {
-    const round = from + ((ev.offsetX - LEFT) / (width - LEFT - RIGHT)) * (to - from);
-    let session = bounds.length - 1;
-    while (session > 0 && bounds[session] > round) session--;
-    const nearest = stretches[session].points.reduce((a, b) =>
-      Math.abs(b[0] - round) < Math.abs(a[0] - round) ? b : a);
-    const at = x(nearest[0]);
+  // Every point in order, each with its stretch.
+  const points = stretches.flatMap((s, i) => s.points.map((p) => ({ p, i })));
+  let picked: number | null = null;
+  const pick = (index: number) => {
+    picked = index;
+    const { p, i } = points[index];
+    const at = x(p[0]);
     cross.setAttribute("x1", `${at}`);
     cross.setAttribute("x2", `${at}`);
     dot.setAttribute("cx", `${at}`);
-    dot.setAttribute("cy", `${y(nearest[1])}`);
+    dot.setAttribute("cy", `${y(p[1])}`);
     svg.append(cross, dot);
-    pointed({ round: nearest[0], balance: nearest[1], session });
+    pointed({ round: p[0], balance: p[1], session: stretches[i].session });
   };
-  svg.onmouseleave = () => {
+  const drop = () => {
+    picked = null;
     cross.remove();
     dot.remove();
     pointed(null);
+  };
+  svg.onmousemove = (ev) => {
+    const round = from + ((ev.offsetX - LEFT) / (width - LEFT - RIGHT)) * (to - from);
+    let stretch = bounds.length - 1;
+    while (stretch > 0 && bounds[stretch] > round) stretch--;
+    let nearest = points.findIndex((q) => q.i === stretch);
+    for (let k = nearest; k < points.length && points[k].i === stretch; k++) {
+      if (Math.abs(points[k].p[0] - round) < Math.abs(points[nearest].p[0] - round)) nearest = k;
+    }
+    pick(nearest);
+  };
+  svg.onmouseleave = drop;
+  svg.onblur = drop;
+  svg.onkeydown = (ev) => {
+    const last = points.length - 1;
+    const to = {
+      ArrowLeft: picked === null ? last : Math.max(0, picked - 1),
+      ArrowRight: picked === null ? 0 : Math.min(last, picked + 1),
+      Home: 0,
+      End: last,
+    }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    pick(to);
   };
 }

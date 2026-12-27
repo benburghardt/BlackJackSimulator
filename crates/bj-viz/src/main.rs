@@ -8,6 +8,7 @@
 //! Commands are `async` so that a long jump through a run does not freeze the
 //! window; the mutex keeps them one at a time.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -27,8 +28,22 @@ impl AppState {
         f: impl FnOnce(&mut Player) -> Result<T, SimError>,
     ) -> Result<T, String> {
         let mut guard = self.0.lock().map_err(|e| e.to_string())?;
-        f(guard.as_mut().ok_or("no file is open")?).map_err(|e| e.to_string())
+        let player = guard.as_mut().ok_or("no file is open")?;
+        let done = guarded(|| f(player).map_err(|e| e.to_string()));
+        if done.is_none() {
+            // Whatever it was doing is half done.
+            *guard = None;
+        }
+        done.unwrap_or_else(|| Err(format!("{BUG}; open the file again to go on")))
     }
+}
+
+const BUG: &str = "something went wrong inside the viewer, which is a bug";
+
+/// `None` if `f` panicked. A command that panics would never answer the webview,
+/// and would leave the mutex poisoned.
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
 }
 
 #[derive(Serialize)]
@@ -89,13 +104,16 @@ fn open(
     chart_folder: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Opened, OpenError> {
-    let player = chart_folders(chart_folder.as_deref())
-        .map_err(SimError::from)
-        .and_then(|folders| Player::open_with_charts_in(&name, &text, &folders))
-        .map_err(|e| OpenError {
-            needs_chart_folder: matches!(e, SimError::ChartNotFound { .. }),
-            message: e.to_string(),
-        })?;
+    let player = guarded(|| {
+        chart_folders(chart_folder.as_deref())
+            .map_err(SimError::from)
+            .and_then(|folders| Player::open_with_charts_in(&name, &text, &folders))
+    })
+    .ok_or_else(|| OpenError { needs_chart_folder: false, message: BUG.into() })?
+    .map_err(|e| OpenError {
+        needs_chart_folder: matches!(e, SimError::ChartNotFound { .. }),
+        message: e.to_string(),
+    })?;
     let opened = Opened {
         seats: player.seats().to_vec(),
         hole_card_face_down: player.hole_card_face_down(),

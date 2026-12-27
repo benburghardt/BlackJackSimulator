@@ -11,7 +11,12 @@ body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
   padding: 10px 16px; background: #082615;
 }
 .controls .name { flex: 1; opacity: 0.8; }
-.file input { display: none; }
+.file { position: relative; }
+/* Hidden from sight only, so that Tab still reaches it. */
+.file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file input::file-selector-button { cursor: pointer; }
+.file:focus-within, .balance-plot:focus-visible { outline: 2px solid #f2d06b; outline-offset: 2px; }
+.balance-plot:focus-visible { outline-offset: -2px; }
 .goto { display: flex; gap: 8px; align-items: center; }
 .goto input { width: 72px; cursor: text; }
 .file, button, select, .goto input {

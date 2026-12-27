@@ -391,10 +391,9 @@ async function renderBalance() {
   $("balance-note").textContent = summary;
   const now = v.seats[seat].balance;
   svg.setAttribute("aria-label", `Seat ${seat + 1}: ${summary}. Now ${money(now)}.`);
-  const first = v.session ? v.session.number - sessions + 1 : 0;
   drawBalance(svg, chart, (at) => {
     $("balance-note").textContent = at
-      ? `${v.session ? `Session ${first + at.session} · ` : ""}after ${rounds(at.round)}: ${money(at.balance)}`
+      ? `${at.session === null ? "" : `Session ${at.session} · `}after ${rounds(at.round)}: ${money(at.balance)}`
       : summary;
   });
 }
@@ -404,6 +403,9 @@ function redrawBalance() {
   pending = pending.then(renderBalance).catch((e) => showError(String(e)));
 }
 
+// Read out a point picked with the arrow keys, but not every round that ends.
+$("balance").addEventListener("focus", () => ($("balance-note").ariaLive = "polite"));
+$("balance").addEventListener("blur", () => ($("balance-note").ariaLive = "off"));
 for (const id of ["balance-seat", "balance-scope"]) $(id).addEventListener("change", redrawBalance);
 new ResizeObserver(redrawBalance).observe(document.querySelector("#balance")!);
 
