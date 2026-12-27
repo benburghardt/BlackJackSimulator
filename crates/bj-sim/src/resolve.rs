@@ -11,6 +11,24 @@ use bj_strategy::{
 use crate::config::{ExperimentConfig, SeatConfig};
 use crate::error::SimError;
 
+/// The built-in strategies with the options each reads. A `.toml` chart path is
+/// a strategy too, and reads none. [FR-RUN-002]
+pub const STRATEGIES: &[(&str, &[&str])] = &[
+    ("book_card", &[]),
+    ("basic_computed", &[]),
+    ("dealer_mimic", &["hit_soft_17"]),
+    ("random", &["p_insurance"]),
+    ("noisy", &["base", "base_params", "error_rate"]),
+    ("explore", &["base", "base_params", "scope"]),
+    ("oracle_hole", &["mode"]),
+    ("oracle_shoe", &["objective", "round_cost"]),
+    ("illustrious_18", &[]),
+    ("perfect_counter", &[]),
+];
+
+/// Options of the seat itself, whatever its strategy. [FR-STRAT-017]
+const SEAT_OPTIONS: &[&str] = &["insurance"];
+
 /// Process-level cache for computed basic strategy charts, keyed by rules hash.
 /// Avoids recomputing the chart on every thread. [NFR-STRAT-002]
 static COMPUTED_CHART_CACHE: std::sync::LazyLock<
@@ -136,12 +154,53 @@ pub fn resolve_strategy(
     seat: &SeatConfig,
     rules: &Rules,
 ) -> Result<Box<dyn Strategy>, SimError> {
+    check_options(seat, None)?;
     let insurance = insurance_setting(seat)?;
     let strategy = resolve_unwrapped(seat, rules, insurance)?;
     Ok(match insurance {
         Some(setting) => Box::new(WithInsurance::new(strategy, setting)),
         None => strategy,
     })
+}
+
+/// The options a strategy reads, or `None` for an unknown strategy.
+fn strategy_options(strategy: &str) -> Option<&'static [&'static str]> {
+    if strategy.ends_with(".toml") {
+        return Some(&[]);
+    }
+    STRATEGIES.iter().find(|(name, _)| *name == strategy).map(|(_, options)| *options)
+}
+
+/// Reject an option that nothing would read. `wrapper` is the strategy whose
+/// `base_params` these are, or `None` for the seat's own. [FR-RUN-002]
+fn check_options(seat: &SeatConfig, wrapper: Option<&str>) -> Result<(), SimError> {
+    let name = &seat.strategy;
+    let Some(own) = strategy_options(name) else {
+        return Err(SimError::Strategy(format!("unknown strategy: {name:?}")));
+    };
+    let of_seat = if wrapper.is_none() { SEAT_OPTIONS } else { &[] };
+    let known = [own, of_seat].concat();
+    // The first in order, so that the message does not vary between runs.
+    let Some(key) = seat.params.keys().filter(|k| !known.contains(&k.as_str())).min() else {
+        return Ok(());
+    };
+
+    let reads = |strategy: Option<&str>| {
+        strategy.and_then(strategy_options).is_some_and(|options| options.contains(&key.as_str()))
+    };
+    let base = seat.params.get("base").and_then(|b| b.as_str()).filter(|_| own.contains(&"base"));
+    let hint = if wrapper.is_some() && SEAT_OPTIONS.contains(&key.as_str()) {
+        "it belongs on the seat, not in 'base_params'".to_string()
+    } else if reads(base) {
+        format!("it belongs in 'base_params', with the options of the base {}", base.unwrap_or_default())
+    } else if reads(wrapper) {
+        format!("it belongs beside 'base', with the options of {}", wrapper.unwrap_or_default())
+    } else if known.is_empty() {
+        "it takes none".to_string()
+    } else {
+        format!("it takes {}", known.join(", "))
+    };
+    Err(SimError::Strategy(format!("unknown option '{key}' for {name}: {hint}")))
 }
 
 /// The seat's strategy, before its `insurance` setting is applied. The setting
@@ -266,18 +325,15 @@ fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
         SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
     })?;
     let params = match seat.params.get("base_params") {
-        Some(toml::Value::Table(t)) if t.contains_key("insurance") => {
-            return Err(SimError::Strategy(
-                "'insurance' belongs on the seat, not in 'base_params'".into(),
-            ))
-        }
         Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
         Some(other) => {
             return Err(SimError::Strategy(format!("param 'base_params' must be a table, got {other}")))
         }
         None => Default::default(),
     };
-    Ok(SeatConfig { strategy, params })
+    let base = SeatConfig { strategy, params };
+    check_options(&base, Some(&seat.strategy))?;
+    Ok(base)
 }
 
 fn get_bool_param(

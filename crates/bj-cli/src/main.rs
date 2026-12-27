@@ -360,7 +360,8 @@ fn load_rules(path: &Path) -> Result<bj_core::Rules> {
         .with_context(|| format!("reading rules from {}", path.display()))?;
 
     // Try parsing as a full experiment config first.
-    if let Ok(config) = bj_sim::ExperimentConfig::from_toml(&text) {
+    let as_experiment = bj_sim::ExperimentConfig::from_toml(&text);
+    if let Ok(config) = as_experiment {
         return Ok(config.rules);
     }
 
@@ -371,6 +372,10 @@ fn load_rules(path: &Path) -> Result<bj_core::Rules> {
     }
     if let Ok(wrapper) = toml::from_str::<RulesWrapper>(&text) {
         return Ok(wrapper.rules);
+    }
+    // An experiment that does not load has its own reason to give.
+    if toml::from_str::<toml::Table>(&text).is_ok_and(|t| t.contains_key("experiment")) {
+        as_experiment.with_context(|| format!("reading rules from {}", path.display()))?;
     }
 
     // Try parsing directly as Rules.

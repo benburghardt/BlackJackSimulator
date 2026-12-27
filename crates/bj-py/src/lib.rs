@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use bj_core::{Action, Rules};
-use bj_sim::config::SeatConfig;
+use bj_sim::config::{flatten_seat_params, SeatConfig};
 use bj_sim::{AgentEnv, AgentObs, EnvStep, RunOverrides};
 
 /// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
@@ -211,8 +211,8 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
                 Some(serde_json::Value::String(name)) => name,
                 _ => return Err(PyValueError::new_err("each seat needs a \"strategy\" string")),
             };
-            if let Some(serde_json::Value::Object(inner)) = s.remove("params") {
-                s.extend(inner);
+            if s.get("params").is_some_and(|p| p.is_null()) {
+                s.remove("params");
             }
             let mut params = HashMap::new();
             for (k, v) in s {
@@ -220,6 +220,8 @@ fn parse_seats(json: &str) -> PyResult<Vec<SeatConfig>> {
                     .map_err(|e| PyValueError::new_err(format!("seat param {k:?}: {e}")))?;
                 params.insert(k, tv);
             }
+            let params =
+                flatten_seat_params(params).map_err(|e| PyValueError::new_err(e.to_string()))?;
             Ok(SeatConfig { strategy, params })
         })
         .collect()

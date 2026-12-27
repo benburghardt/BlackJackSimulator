@@ -149,6 +149,28 @@ class EnvTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bjsim.Env(seats=[{"strategy": "agent"}, {"strategy": "oracle_shoe"}])
 
+    def test_unknown_keys_are_rejected(self):
+        """[FR-RUN-002] [FR-RUN-013]"""
+        agent = {"strategy": "agent"}
+        for neighbour, key in [
+            ({"strategy": "book_card", "error_rate": 0.1}, "error_rate"),
+            ({"strategy": "noisy", "params": {"base": "book_card", "eror_rate": 0.1}}, "eror_rate"),
+            ({"strategy": "book_card", "params": 3}, "params"),
+        ]:
+            with self.assertRaisesRegex(ValueError, key):
+                bjsim.Env(seats=[agent, neighbour])
+        with self.assertRaisesRegex(ValueError, "base"):
+            bjsim.Env(seats=[{"strategy": "agent", "base": "book_card"}])
+        bjsim.Env(seats=[agent, {"strategy": "book_card", "params": None}])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "typo.toml"
+            path.write_text(
+                '[experiment]\nname = "t"\nrounds = 10\nseed = 1\n[rules]\ndeck = 2\n'
+                '[[seats]]\nstrategy = "book_card"\n'
+            )
+            with self.assertRaisesRegex(RuntimeError, "deck"):
+                bjsim.run(path)
+
     def test_chart_warnings(self):
         """[FR-STRAT-022] [FR-STRAT-023]"""
         with tempfile.TemporaryDirectory() as tmp:

@@ -120,6 +120,11 @@ impl AgentEnv {
                         "the agent seat always declines insurance, so it cannot set 'insurance'".into(),
                     ));
                 }
+                if let Some(key) = seat.params.keys().min() {
+                    return Err(SimError::Config(format!(
+                        "unknown option '{key}' for the agent seat: it takes none"
+                    )));
+                }
                 strategies.push(None);
                 continue;
             }
@@ -274,7 +279,9 @@ mod tests {
         let wrap = |strategy: &str, base: &str| {
             let mut s = seat(strategy);
             s.params.insert("base".into(), toml::Value::String(base.into()));
-            s.params.insert("error_rate".into(), toml::Value::Float(0.1));
+            if strategy == "noisy" {
+                s.params.insert("error_rate".into(), toml::Value::Float(0.1));
+            }
             s
         };
         for neighbour in
@@ -287,6 +294,15 @@ mod tests {
         }
         let ordinary = wrap("noisy", "book_card");
         assert!(AgentEnv::new(Rules::default(), vec![seat("agent"), ordinary], 1).is_ok());
+    }
+
+    /// [FR-RUN-013]
+    #[test]
+    fn agent_seat_rejects_unknown_options() {
+        let mut agent = seat("agent");
+        agent.params.insert("base".into(), toml::Value::String("book_card".into()));
+        let error = AgentEnv::new(Rules::default(), vec![agent], 1).err().unwrap().to_string();
+        assert!(error.contains("'base'") && error.contains("agent"), "{error}");
     }
 
     #[test]
