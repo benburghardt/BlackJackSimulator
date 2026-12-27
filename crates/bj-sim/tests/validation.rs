@@ -239,8 +239,11 @@ fn measure(chart: &CompiledChart, rules: &Rules, cell: &Cell, samples: u64, seed
         let chosen = chart.action(&view, das);
         if measured.is_empty() {
             measured.push((chosen, Default::default(), Default::default()));
+            // Not every hand of a cell with several can be split. Pairs have cells of
+            // their own.
+            let same_for_all = |a| a != Action::Split || cell.hands.len() == 1;
             for a in Action::ALL {
-                if a != chosen && view.allowed.is_allowed(a) {
+                if a != chosen && view.allowed.is_allowed(a) && same_for_all(a) {
                     measured.push((a, Default::default(), Default::default()));
                 }
             }
