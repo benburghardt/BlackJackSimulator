@@ -28,6 +28,8 @@ actions, outcome, net, and count state at round start.
 **Constraints:**
 - `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
   only, so `net + insurance_net` summed over a seat's rows is its round net.
+- `actions`, `first_action` and `book_first_action` cover play decisions only,
+  never insurance or even-money answers.
 
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
@@ -38,6 +40,15 @@ actions, outcome, net, and count state at round start.
 `bj-io` writes one row per decision point matching SPEC §9.2 schema: 25 columns,
 starting with `config_id` (the sweep point), including hand state, allowed actions, chosen action, book reference action,
 remaining shoe composition, and final net labels.
+
+**Constraints:**
+- `action`, `book_action` and `basic_action` share one set of codes: 0 hit,
+  1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
+  taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
+  insurance and even-money rows, which have `allowed_mask` 0.
+- `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
+  `decision_idx` identify a row. `decision_idx` counts all of a hand's
+  decisions in order, so after an insurance answer the first play is 1.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
@@ -97,7 +108,8 @@ partitioning for tools like polars `read_parquet("hands/")`.
 
 Each decision row includes `book_action`: what `book_card` chart would choose in
 the same state. Computed via `CompiledChart::lookup().resolve()` with the same
-view/allowed state.
+view/allowed state. On insurance and even-money rows it is always "declined":
+the card never takes either.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
 

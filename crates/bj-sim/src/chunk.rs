@@ -45,6 +45,18 @@ pub(crate) fn wire_privileges(
     }
 }
 
+/// Take the next `decision_idx` of a hand. Every answer a seat gives for a hand
+/// counts, insurance included, so decision keys are unique. [FR-IO-002]
+fn next_decision_idx(counters: &mut [Vec<u8>], seat: usize, hand_idx: usize) -> u8 {
+    let hands = &mut counters[seat];
+    if hands.len() <= hand_idx {
+        hands.resize(hand_idx + 1, 0);
+    }
+    let idx = hands[hand_idx];
+    hands[hand_idx] += 1;
+    idx
+}
+
 /// Run a single chunk of simulation rounds. [FR-RUN-004]
 ///
 /// Each chunk is fully independent: it creates its own Table, shoe RNG,
@@ -162,20 +174,14 @@ pub fn run_chunk(
 
                     if collecting {
                         if let Some(ref mut coll) = collector {
-                            // Ensure decision_counters has enough entries.
-                            while decision_counters[seat].len() <= hand_idx {
-                                decision_counters[seat].push(0);
-                            }
-                            let dec_idx = decision_counters[seat][hand_idx];
                             coll.record_decision(
                                 seat as u8,
                                 hand_idx as u8,
-                                dec_idx,
+                                next_decision_idx(&mut decision_counters, seat, hand_idx),
                                 &view,
                                 action,
                                 &strategy_ids[seat],
                             );
-                            decision_counters[seat][hand_idx] += 1;
                         }
                     }
 
@@ -217,7 +223,7 @@ pub fn run_chunk(
                         if let Some(ref mut coll) = collector {
                             coll.record_insurance_decision(
                                 seat as u8,
-                                0, // insurance is always decision_idx 0 for the seat
+                                next_decision_idx(&mut decision_counters, seat, 0),
                                 take,
                                 false,
                                 &strategy_ids[seat],
@@ -237,7 +243,7 @@ pub fn run_chunk(
                         if let Some(ref mut coll) = collector {
                             coll.record_insurance_decision(
                                 seat as u8,
-                                0,
+                                next_decision_idx(&mut decision_counters, seat, 0),
                                 take,
                                 true,
                                 &strategy_ids[seat],

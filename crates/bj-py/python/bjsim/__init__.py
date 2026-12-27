@@ -20,7 +20,8 @@ from . import _bjsim
 
 __all__ = ["run", "RunResult", "Env", "ACTIONS"]
 
-#: Action letters by code, as in the ``decisions`` table (H=0 ... R=4).
+#: Action letters by code, as in the ``decisions`` table (H=0 ... R=4). That
+#: table also has codes 5-8 for insurance and even-money answers (FR-IO-002).
 ACTIONS = ("H", "S", "D", "P", "R")
 
 

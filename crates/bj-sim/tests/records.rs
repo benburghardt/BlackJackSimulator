@@ -41,6 +41,45 @@ fn seat_rounds(rows: &[HandRow]) -> BTreeMap<(u32, u8), Vec<&HandRow>> {
 }
 
 #[test]
+fn insurance_answers_are_not_play_actions() {
+    // [FR-IO-001] [FR-IO-002]
+    let (c, _) = random_table();
+    let hands = seat_rounds(&c.hand_rows);
+    let mut keys = HashSet::new();
+    let mut plays: BTreeMap<(u32, u8, u8), Vec<u8>> = BTreeMap::new();
+    let mut answers = HashSet::new();
+    for d in &c.decision_rows {
+        assert!(keys.insert((d.round_in_chunk, d.seat, d.hand_idx, d.decision_idx)), "repeated key: {d:?}");
+        let aces = d.p_cards.contains(&1);
+        assert_eq!(d.p_soft, aces && d.p_cards.iter().sum::<u8>() <= 11, "{d:?}");
+        assert_eq!(d.p_pair, d.p_cards.len() == 2 && d.p_cards[0] == d.p_cards[1], "{d:?}");
+        if d.allowed_mask != 0 {
+            assert!(d.action <= 4);
+            plays.entry((d.round_in_chunk, d.seat, d.hand_idx)).or_default().push(d.action);
+            continue;
+        }
+        // An insurance or even-money answer: always the seat's first, on its original hand.
+        assert_eq!((d.hand_idx, d.decision_idx, d.dealer_up), (0, 0, 1));
+        let natural = d.p_total == 21;
+        assert!(if natural { [7, 8] } else { [5, 6] }.contains(&d.action), "{d:?}");
+        assert_eq!(d.book_action, if natural { 7 } else { 5 }, "book_card always declines");
+        if !natural {
+            assert_eq!(hands[&(d.round_in_chunk, d.seat)][0].insured, d.action == 6);
+        }
+        answers.insert(d.action);
+    }
+    assert_eq!(answers, HashSet::from([5, 6, 7, 8]));
+
+    for h in &c.hand_rows {
+        let played = plays.get(&(h.round_in_chunk, h.seat, h.hand_idx)).cloned().unwrap_or_default();
+        let letters: String = played.iter().map(|&a| b"HSDPR"[a as usize] as char).collect();
+        assert_eq!(h.actions, letters);
+        assert_eq!(h.first_action, played.first().copied().unwrap_or(1));
+        assert!(h.book_first_action <= 4);
+    }
+}
+
+#[test]
 fn insurance_is_recorded_once_per_seat() {
     // [FR-IO-001]
     let (c, _) = random_table();

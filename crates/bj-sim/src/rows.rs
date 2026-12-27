@@ -88,6 +88,17 @@ pub fn action_to_u8(action: Action) -> u8 {
     }
 }
 
+/// Code of an insurance or even-money answer in the `action` columns of the
+/// decisions table, apart from the play codes of [`action_to_u8`]. [FR-IO-002]
+pub fn insurance_to_u8(is_even_money: bool, taken: bool) -> u8 {
+    match (is_even_money, taken) {
+        (false, false) => 5,
+        (false, true) => 6,
+        (true, false) => 7,
+        (true, true) => 8,
+    }
+}
+
 /// Map an Action to its single-character code.
 pub fn action_to_char(action: Action) -> char {
     match action {
