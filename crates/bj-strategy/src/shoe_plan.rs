@@ -25,7 +25,7 @@ use bj_core::{SeatResult, Shoe, Stake, Step, Table};
 
 use crate::bettor::BetLimits;
 use crate::oracle_shoe::TIE_BREAK_ORDER;
-use crate::strategy::{visible_hole_card, SeatRng, Strategy};
+use crate::strategy::{look_ahead_play, visible_hole_card, SeatRng, Strategy};
 
 /// `Rules::max_split_hands` allows at most four hands.
 const MAX_HANDS: usize = 4;
@@ -95,9 +95,11 @@ impl<'a> Lookahead<'a> {
                 Step::NeedDecision { seat, hand_idx, view } if seat == self.seat => {
                     break (view, hand_idx);
                 }
-                Step::NeedDecision { seat, mut view, .. } => {
+                Step::NeedDecision { seat, hand_idx, mut view } => {
                     view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
-                    Decision::Play(self.strategies[seat].decide(&view, &mut self.seat_rngs[seat]))
+                    let rng = &mut self.seat_rngs[seat];
+                    let strategy = &mut *self.strategies[seat];
+                    Decision::Play(look_ahead_play(strategy, &table, seat, hand_idx, &view, rng))
                 }
                 Step::NeedInsurance { seat, .. } if seat == self.seat && self.searches_insurance() => {
                     return self.explore_each([true, false].map(Decision::Insurance), &table, visit);

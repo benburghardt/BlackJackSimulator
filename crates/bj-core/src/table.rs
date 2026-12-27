@@ -143,13 +143,20 @@ enum RoundPhase {
     /// Early surrender window (before insurance/peek).
     EarlySurrender { seat: usize },
     /// Insurance / even-money offers.
-    Insurance { seat: usize },
+    Insurance { seat: usize, even_money: bool },
     /// After peek, late surrender + normal play.
     Play { seat: usize, hand_idx: usize },
     /// Dealer draws.
     DealerPlay,
     /// Settlement.
     Settling,
+}
+
+/// Stop on a decision that a hand may not make. [FR-ENGINE-012]
+#[cold]
+#[inline(never)]
+fn refuse(decision: Decision, seat: usize, hand_idx: usize, allowed: AllowedActions) -> ! {
+    panic!("illegal answer {decision:?} from seat {seat} for hand {hand_idx}, which may {allowed}")
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +174,8 @@ pub struct Table {
     dealer_hand: Hand,
     dealer_hole_card: Option<Card>,
     phase: RoundPhase,
+    /// What the last `NeedDecision` allowed. [FR-ENGINE-012]
+    allowed: AllowedActions,
     shuffled_this_round: bool,
     dealer_blackjack: bool,
     peek_done: bool,
@@ -185,6 +194,7 @@ impl Table {
             dealer_hand: Hand::new(),
             dealer_hole_card: None,
             phase: RoundPhase::Idle,
+            allowed: AllowedActions::EMPTY,
             shuffled_this_round: false,
             dealer_blackjack: false,
             peek_done: false,
@@ -202,6 +212,7 @@ impl Table {
             dealer_hand: Hand::new(),
             dealer_hole_card: None,
             phase: RoundPhase::Idle,
+            allowed: AllowedActions::EMPTY,
             shuffled_this_round: false,
             dealer_blackjack: false,
             peek_done: false,
@@ -344,13 +355,17 @@ impl Table {
     }
 
     /// Apply a decision and return the next Step.
+    ///
+    /// Panics, in release builds too, on a decision that the last `Step` did not
+    /// allow: whoever plays the table must check a play against its view first,
+    /// so this is a bug, and playing on would give wrong results. [FR-ENGINE-012]
     pub fn apply(&mut self, decision: Decision, obs: &mut dyn Observer) -> Step {
         match self.phase {
             RoundPhase::EarlySurrender { seat } => {
                 self.handle_early_surrender(seat, decision, obs)
             }
-            RoundPhase::Insurance { seat } => {
-                self.handle_insurance(seat, decision, obs)
+            RoundPhase::Insurance { seat, even_money } => {
+                self.handle_insurance(seat, even_money, decision, obs)
             }
             RoundPhase::Play { seat, hand_idx } => {
                 self.handle_play(seat, hand_idx, decision, obs)
@@ -489,9 +504,10 @@ impl Table {
         decision: Decision,
         obs: &mut dyn Observer,
     ) -> Step {
+        let allowed = self.allowed;
         match decision {
+            Decision::Play(action) if !allowed.is_allowed(action) => refuse(decision, seat, 0, allowed),
             Decision::Play(Action::Surrender) => {
-                let allowed = self.compute_allowed(seat, 0);
                 self.seats[seat].hands[0].surrendered = true;
                 self.seats[seat].hands[0].stood = true;
                 obs.observe(&GameEvent::PlayerDecision {
@@ -501,14 +517,11 @@ impl Table {
                     allowed,
                 });
             }
-            Decision::Play(Action::Hit) | Decision::Play(Action::Stand) => {
+            Decision::Play(_) => {
                 // Player declined early surrender — continue.
                 // We don't emit a decision event for declining.
             }
-            _ => {
-                // During early surrender window, only Surrender or pass is valid.
-                // Treat as decline.
-            }
+            _ => refuse(decision, seat, 0, allowed),
         }
         self.enter_early_surrender(seat + 1, obs)
     }
@@ -546,7 +559,7 @@ impl Table {
                 && self.seats[s].hands[0].is_blackjack()
                 && !self.seats[s].even_money_decided
             {
-                self.phase = RoundPhase::Insurance { seat: s };
+                self.phase = RoundPhase::Insurance { seat: s, even_money: true };
                 obs.observe(&GameEvent::EvenMoneyOffered { seat: s as u8 });
                 return Step::NeedEvenMoney {
                     seat: s,
@@ -557,7 +570,7 @@ impl Table {
             // Insurance, for a seat that can fund it. [FR-BET-007]
             let affordable = self.seats[s].funds >= settle::insurance_stake(self.seats[s].bet);
             if self.rules.insurance_offered && affordable && !self.seats[s].insurance_decided {
-                self.phase = RoundPhase::Insurance { seat: s };
+                self.phase = RoundPhase::Insurance { seat: s, even_money: false };
                 obs.observe(&GameEvent::InsuranceOffered { seat: s as u8 });
                 return Step::NeedInsurance {
                     seat: s,
@@ -572,11 +585,12 @@ impl Table {
     fn handle_insurance(
         &mut self,
         seat: usize,
+        even_money: bool,
         decision: Decision,
         obs: &mut dyn Observer,
     ) -> Step {
         match decision {
-            Decision::EvenMoney(taken) => {
+            Decision::EvenMoney(taken) if even_money => {
                 self.seats[seat].even_money_decided = true;
                 self.seats[seat].even_money_taken = taken;
                 obs.observe(&GameEvent::EvenMoneyTaken {
@@ -592,7 +606,7 @@ impl Table {
                 self.seats[seat].insurance_decided = true;
                 self.enter_insurance(seat + 1, obs)
             }
-            Decision::Insurance(taken) => {
+            Decision::Insurance(taken) if !even_money => {
                 self.seats[seat].insurance_decided = true;
                 self.seats[seat].insured = taken;
                 if taken {
@@ -606,12 +620,10 @@ impl Table {
                 self.seats[seat].even_money_decided = true;
                 self.enter_insurance(seat + 1, obs)
             }
-            _ => {
-                // Invalid decision in insurance phase — treat as decline.
-                self.seats[seat].insurance_decided = true;
-                self.seats[seat].even_money_decided = true;
-                self.enter_insurance(seat + 1, obs)
-            }
+            _ => panic!("illegal answer {decision:?} from seat {seat} to an offer of {}", match even_money {
+                true => "even money",
+                false => "insurance",
+            }),
         }
     }
 
@@ -721,19 +733,12 @@ impl Table {
         decision: Decision,
         obs: &mut dyn Observer,
     ) -> Step {
+        // [FR-ENGINE-012]
+        let allowed = self.allowed;
         let action = match decision {
-            Decision::Play(a) => a,
-            _ => panic!("expected Play decision in play phase"),
+            Decision::Play(a) if allowed.is_allowed(a) => a,
+            _ => refuse(decision, seat, hand_idx, allowed),
         };
-
-        // Validate action is allowed.
-        let allowed = self.compute_allowed(seat, hand_idx);
-        debug_assert!(
-            allowed.is_allowed(action),
-            "illegal action {:?} for seat {seat} hand {hand_idx}, allowed: {:?}",
-            action,
-            allowed
-        );
 
         obs.observe(&GameEvent::PlayerDecision {
             seat: seat as u8,
@@ -1041,9 +1046,10 @@ impl Table {
     // View construction
     // -----------------------------------------------------------------------
 
-    fn make_decision_step(&self, seat: usize, hand_idx: usize) -> Step {
-        let hand = &self.seats[seat].hands[hand_idx];
+    fn make_decision_step(&mut self, seat: usize, hand_idx: usize) -> Step {
         let allowed = self.compute_allowed(seat, hand_idx);
+        self.allowed = allowed;
+        let hand = &self.seats[seat].hands[hand_idx];
 
         // Check if surrender is in the allowed set — if so, it's the right window.
         let view = DecisionView {
