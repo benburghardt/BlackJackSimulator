@@ -1,62 +1,77 @@
 //! A line that shows how far a long run has got. [FR-RUN-020]
 
 use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bj_sim::Progress;
 
 /// Takes the text to show. Each starts with a carriage return and replaces the last.
-pub type ShowProgress<'a> = &'a mut (dyn FnMut(&str) + Send);
+/// It may block, as writing to a paused terminal does: a run does not wait for it.
+pub type ShowProgress = Box<dyn FnMut(&str) + Send>;
 
 /// A run that is over by then shows nothing.
 const QUIET_FOR: Duration = Duration::from_secs(2);
 const EVERY: Duration = Duration::from_secs(1);
+/// How long a point that is over waits for the line to be cleared.
+const CLEAR_WITHIN: Duration = Duration::from_secs(1);
 
 /// The progress of a whole run, every point of a sweep included.
-pub(crate) struct ProgressLine<'a> {
-    show: ShowProgress<'a>,
+pub(crate) struct ProgressLine {
+    /// `None` once showing it blocked: the rest of the run goes without.
+    line: Option<Line>,
+    /// Rounds of the points that are over.
+    before: u64,
+}
+
+/// What the thread that shows the progress owns while a point is played.
+struct Line {
+    show: ShowProgress,
     started: Instant,
     next: Instant,
     points: usize,
     total: u64,
-    /// Rounds of the points that are over.
-    before: u64,
     /// Characters on the screen now.
     width: usize,
 }
 
-impl<'a> ProgressLine<'a> {
+impl ProgressLine {
     /// `total` rounds, over all of the `points`.
-    pub fn new(points: usize, total: u64, show: ShowProgress<'a>) -> Self {
+    pub fn new(points: usize, total: u64, show: ShowProgress) -> Self {
         let started = Instant::now();
-        ProgressLine { show, started, next: started + QUIET_FOR, points, total, before: 0, width: 0 }
+        let line = Line { show, started, next: started + QUIET_FOR, points, total, width: 0 };
+        ProgressLine { line: Some(line), before: 0 }
     }
 
     /// Show the progress of `play`, the point with this index and number of rounds,
-    /// from a thread of its own until it returns.
+    /// from a thread of its own until it returns. The thread shares nothing with the
+    /// run but the counters, and is left behind if it is stuck in `show`, so that
+    /// a terminal that takes no output cannot hold up a run or its results.
     pub fn during<T>(&mut self, point: usize, rounds: u64, play: impl FnOnce(&Progress) -> T) -> T {
-        let progress = Progress::default();
+        let progress = Arc::new(Progress::default());
+        let Some(mut line) = self.line.take() else { return play(&progress) };
         let (playing, over) = channel::<()>();
-        let result = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                // Ends when `playing` is dropped, also by a panic.
-                let over = over;
-                let wait = |next: Instant| over.recv_timeout(next.saturating_duration_since(Instant::now()));
-                while wait(self.next) == Err(RecvTimeoutError::Timeout) {
-                    self.draw(point, self.before + progress.rounds());
-                    self.next = Instant::now() + EVERY;
-                }
-                self.clear();
-            });
-            let playing = playing;
-            let result = play(&progress);
-            drop(playing);
-            result
+        let (give_back, line_back) = channel();
+        let (counters, before) = (progress.clone(), self.before);
+        std::thread::spawn(move || {
+            // Ends when `playing` is dropped, also by a panic.
+            let wait = |next: Instant| over.recv_timeout(next.saturating_duration_since(Instant::now()));
+            while wait(line.next) == Err(RecvTimeoutError::Timeout) {
+                line.draw(point, before + counters.rounds());
+                line.next = Instant::now() + EVERY;
+            }
+            line.clear();
+            let _ = give_back.send(line);
         });
+        let result = play(&progress);
+        drop(playing);
+        self.line = line_back.recv_timeout(CLEAR_WITHIN).ok();
         self.before += rounds;
         result
     }
+}
 
+impl Line {
     fn draw(&mut self, point: usize, done: u64) {
         let text = describe(point, self.points, done, self.total, self.started.elapsed());
         // Spaces cover what is left of a longer line.
@@ -112,6 +127,7 @@ fn duration(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn a_line_says_how_much_is_done_how_fast_and_how_long_is_left() {
@@ -128,16 +144,23 @@ mod tests {
         assert_eq!(duration(7384.2), "2h 03m");
     }
 
+    /// A `show` that keeps what it is given.
+    fn recorder() -> (ShowProgress, Arc<Mutex<Vec<String>>>) {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let copy = shown.clone();
+        (Box::new(move |text: &str| copy.lock().unwrap().push(text.to_string())), shown)
+    }
+
     /// Nothing while the run is short, then a line that is cleared at the end.
     #[test]
     fn a_line_is_drawn_when_due_and_cleared_when_a_point_ends() {
         // [FR-RUN-020]
-        let mut shown = Vec::new();
-        let mut show = |text: &str| shown.push(text.to_string());
-        let mut line = ProgressLine::new(2, 200, &mut show);
+        let (show, shown) = recorder();
+        let mut line = ProgressLine::new(2, 200, show);
         assert_eq!(line.during(0, 100, |_| 7), 7);
-        line.next = Instant::now();
+        line.line.as_mut().unwrap().next = Instant::now();
         line.during(1, 100, |_| std::thread::sleep(Duration::from_millis(300)));
+        let shown = shown.lock().unwrap();
         assert_eq!(shown.len(), 2, "{shown:?}");
         assert!(shown[0].starts_with("\rpoint 2/2, 50%, "), "{shown:?}");
         assert_eq!(shown[1], format!("\r{}\r", " ".repeat(shown[0].len() - 1)));
@@ -146,9 +169,27 @@ mod tests {
     #[test]
     fn a_panic_ends_the_line() {
         // [FR-RUN-020] Instead of waiting for it forever.
-        let mut show = |_: &str| {};
-        let mut line = ProgressLine::new(1, 100, &mut show);
+        let mut line = ProgressLine::new(1, 100, recorder().0);
         let play = std::panic::AssertUnwindSafe(|| line.during(0, 100, |_| panic!("on purpose")));
         assert!(std::panic::catch_unwind(play).is_err());
+    }
+
+    /// As in a terminal where text is being selected, or that is paused.
+    #[test]
+    fn output_that_blocks_does_not_hold_up_the_run() {
+        // [FR-RUN-020]
+        let (unblock, blocked) = channel::<()>();
+        let show: ShowProgress = Box::new(move |_: &str| {
+            let _ = blocked.recv();
+        });
+        let mut line = ProgressLine::new(3, 300, show);
+        line.line.as_mut().unwrap().next = Instant::now();
+        let start = Instant::now();
+        for point in 0..3 {
+            line.during(point, 100, |_| std::thread::sleep(Duration::from_millis(100)));
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "waits once, not for every point");
+        assert!(line.line.is_none());
+        drop(unblock);
     }
 }

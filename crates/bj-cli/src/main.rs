@@ -164,11 +164,11 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides, progress
         }
     };
     // [FR-RUN-020] A run does not fail because this cannot be shown.
-    let mut show = |text: &str| {
+    let show = |text: &str| {
         let mut err = std::io::stderr().lock();
         let _ = err.write_all(text.as_bytes()).and_then(|()| err.flush());
     };
-    let show = progress.then_some(&mut show as bj_io::progress::ShowProgress);
+    let show = progress.then(|| Box::new(show) as bj_io::progress::ShowProgress);
     let outcome = bj_io::run::run_experiment_file_with(config_path, overrides, &mut on_point, show)
     .with_context(|| config_path.display().to_string())?;
     print_warnings(&outcome.warnings);

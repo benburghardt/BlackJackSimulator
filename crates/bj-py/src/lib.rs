@@ -31,15 +31,12 @@ fn run_json(
     show_progress: Option<Py<PyAny>>,
 ) -> PyResult<String> {
     let overrides = RunOverrides { rounds, seed, threads, out_dir: out, ..Default::default() };
-    let mut show = show_progress.map(|show| {
+    let show = show_progress.map(|show| -> bj_io::progress::ShowProgress {
         // A run does not fail because this cannot be shown.
-        move |text: &str| Python::attach(|py| drop(show.call1(py, (text,))))
+        Box::new(move |text: &str| Python::attach(|py| drop(show.call1(py, (text,)))))
     });
     let outcome = py
-        .detach(|| {
-            let show = show.as_mut().map(|s| s as bj_io::progress::ShowProgress);
-            bj_io::run::run_experiment_file_with(&path, &overrides, &mut |_, _, _| {}, show)
-        })
+        .detach(|| bj_io::run::run_experiment_file_with(&path, &overrides, &mut |_, _, _| {}, show))
         .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", path.display())))?;
 
     let points: Vec<serde_json::Value> = outcome

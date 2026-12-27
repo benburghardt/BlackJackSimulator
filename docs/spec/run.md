@@ -367,6 +367,8 @@ a point ends.
   with `--no-progress`. stdout is the same either way.
 - Python shows nothing unless asked with `progress=True`, which writes the line to
   `sys.stderr` whatever that is, so that notebooks can show it.
+- A run never waits for the line: when the terminal takes no output, such as while
+  text is selected in a Windows console, the run goes on without it.
 - Rounds per second are rounds of the table, as in `--rounds`, not seat-rounds. A
   bankroll session that ends early counts as played in full.
 
