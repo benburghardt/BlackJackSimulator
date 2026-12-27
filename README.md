@@ -72,3 +72,7 @@ package, are in [AGENTS.md](AGENTS.md), with a map of the repository.
 - No continuous shuffling machine
 - No model training inside the simulator
 - No human play, animation or installer in the visualizer
+
+## License
+
+[MIT](LICENSE)
