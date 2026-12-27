@@ -115,8 +115,12 @@ side bet paying 2:1, recorded separately and included in seat net. Even money
 pays +1 unit and ends the hand.
 
 **Constraints:**
-- ENHC with `enhc_lose = original_bet_only`: only the original 1 unit is lost
-  to dealer blackjack, not doubled/split bets.
+- ENHC with `enhc_lose = original_bet_only`: a dealer blackjack costs the seat
+  one original bet in total, even after splits and doubles and even if hands
+  have busted. The first hand carries that loss; the others net 0. If the only
+  hands left are busted, the dealer still takes a second card when it decides
+  this. It applies to a two-card dealer blackjack only: a dealer who draws to
+  21, or otherwise wins, beats each hand for its own bet.
 - Player bust loses even if the dealer also busts.
 - ENHC: a player blackjack against an ace or ten is settled only after the
   dealer's second card, even when no other hand is live, because a dealer
@@ -124,7 +128,7 @@ pays +1 unit and ends the hand.
 
 **Acceptance:**
 - One scenario test per row of SPEC.md §5.3.
-- ENHC `original_bet_only` correctly refunds the extra wager on doubled hands.
+- ENHC `original_bet_only` refunds the extra wagers on doubled and split hands.
 
 ---
 

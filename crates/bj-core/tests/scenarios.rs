@@ -1457,3 +1457,112 @@ fn enhc_player_blackjack_waits_for_the_dealers_second_card() {
     assert_eq!(result.dealer_cards.len(), 1);
     assert_net(&result, 0, 1.5);
 }
+
+// ---------------------------------------------------------------------------
+// ENHC original_bet_only: one bet per seat, not per hand [FR-ENGINE-005]
+// ---------------------------------------------------------------------------
+
+/// Split every pair of eights, double 11, hit 16 made of three cards or T-6,
+/// otherwise stand.
+fn split_double_or_stand(step: &Step) -> Decision {
+    let Step::NeedDecision { view, .. } = step else { panic!("unexpected {step:?}") };
+    Decision::Play(if view.allowed.is_allowed(Action::Split) {
+        Action::Split
+    } else if view.best_total == 11 {
+        Action::Double
+    } else if view.best_total == 16 {
+        Action::Hit
+    } else {
+        Action::Stand
+    })
+}
+
+fn enhc(enhc_lose: EnhcLose, seats: u8) -> Rules {
+    Rules { hole_card: HoleCardRule::Enhc, enhc_lose, seats, ..Rules::default() }
+}
+
+fn hand_nets(result: &RoundResult, seat: usize) -> Vec<f64> {
+    result.seats[seat].hands.iter().map(|h| h.net).collect()
+}
+
+/// P splits 8-8: first hand 8-3 doubles to 21 (bet 2), second stands on 18.
+fn split_and_double(dealer_rest: &[u8]) -> Vec<bj_core::Card> {
+    let mut order = vec![c(EIGHT), c(ACE), c(EIGHT), c(THREE), c(TEN), c(TEN)];
+    order.extend(dealer_rest.iter().map(|&r| c(r)));
+    order
+}
+
+#[test]
+fn enhc_original_bet_only_takes_one_bet_after_split_and_double() {
+    let shoe = split_and_double(&[KING]);
+    let result = play_round(
+        shoe.clone(),
+        enhc(EnhcLose::OriginalBetOnly, 1),
+        split_double_or_stand,
+    );
+    assert!(result.dealer_blackjack);
+    assert_eq!(result.seats[0].hands.len(), 2);
+    assert_net(&result, 0, -1.0);
+    // The first hand carries the original bet; added bets are returned.
+    assert_eq!(hand_nets(&result, 0), [-1.0, 0.0]);
+    assert_outcome(&result, 0, 1, Outcome::DealerBlackjackLoss);
+
+    let result = play_round(shoe, enhc(EnhcLose::All, 1), split_double_or_stand);
+    assert_eq!(hand_nets(&result, 0), [-2.0, -1.0]);
+}
+
+/// Only a two-card dealer blackjack is capped. A dealer who draws to 21 or
+/// otherwise beats split hands takes every bet, under every rule set.
+#[test]
+fn dealer_beating_split_hands_without_blackjack_takes_every_bet() {
+    // P splits 8-8 into 18 and 17. D: 6 up, T, 5 = 21, or 9 up, T = 19.
+    for (up, rest) in [(SIX, &[TEN, FIVE][..]), (NINE, &[TEN][..])] {
+        let mut us = vec![c(EIGHT), c(up), c(EIGHT), c(rest[0]), c(TEN), c(NINE)];
+        us.extend(rest[1..].iter().map(|&r| c(r)));
+        let mut eu = vec![c(EIGHT), c(up), c(EIGHT), c(TEN), c(NINE)];
+        eu.extend(rest.iter().map(|&r| c(r)));
+        for (shoe, rules) in [
+            (us, one_seat()),
+            (eu.clone(), enhc(EnhcLose::All, 1)),
+            (eu, enhc(EnhcLose::OriginalBetOnly, 1)),
+        ] {
+            let result = play_round(shoe, rules, split_double_or_stand);
+            assert!(!result.dealer_blackjack);
+            assert_eq!(hand_nets(&result, 0), [-1.0, -1.0]);
+        }
+    }
+}
+
+/// The cap covers bets lost by busting, and does so whether or not another
+/// seat keeps the round alive.
+#[test]
+fn enhc_original_bet_only_covers_busted_hands_at_any_table() {
+    // Seat 0 splits 8-8 and busts both hands (8-8 can't resplit: limit 2).
+    let split_and_bust = [EIGHT, TEN, EIGHT, TEN];
+    let rules = |seats| Rules {
+        max_split_hands: 2,
+        ..enhc(EnhcLose::OriginalBetOnly, seats)
+    };
+    let alone = |second: u8| {
+        let mut order = vec![c(EIGHT), c(ACE), c(EIGHT)];
+        order.extend(split_and_bust.map(c));
+        order.push(c(second));
+        play_round(order, rules(1), split_double_or_stand)
+    };
+    let result = alone(KING);
+    assert!(result.dealer_blackjack);
+    assert_net(&result, 0, -1.0);
+    // No dealer blackjack: both busts cost their bet, and the dealer stops at
+    // the card that settled the question.
+    let result = alone(FIVE);
+    assert_net(&result, 0, -2.0);
+    assert_eq!(result.dealer_cards.len(), 2);
+
+    // Same hands with a neighbour standing on 19.
+    let mut order = vec![c(EIGHT), c(TEN), c(ACE), c(EIGHT), c(NINE)];
+    order.extend(split_and_bust.map(c));
+    order.push(c(KING));
+    let result = play_round(order, rules(2), split_double_or_stand);
+    assert_net(&result, 0, -1.0);
+    assert_net(&result, 1, -1.0);
+}

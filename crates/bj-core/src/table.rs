@@ -5,7 +5,7 @@ use crate::card::Card;
 use crate::counts::HiLoCounter;
 use crate::event::{DealTarget, GameEvent, Observer, Outcome};
 use crate::hand::Hand;
-use crate::rules::{HoleCardRule, Rules, SurrenderRule};
+use crate::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
 use crate::settle;
 use crate::shoe::Shoe;
 use crate::view::{DecisionView, InsuranceView};
@@ -811,10 +811,15 @@ impl Table {
 
     /// ENHC with no live hand left: whether a dealer blackjack, still possible
     /// with this up-card, would change a result. It turns a player blackjack
-    /// from a win into a push. [FR-ENGINE-005]
+    /// from a win into a push, and under `original_bet_only` it caps what a
+    /// seat loses on busted hands at one bet. [FR-ENGINE-005]
     fn dealer_blackjack_would_matter(&self) -> bool {
+        let capped = self.rules.enhc_lose == EnhcLose::OriginalBetOnly;
         matches!(self.dealer_hand.cards[0].value(), 1 | 10)
-            && self.seats.iter().any(|s| s.hands[0].is_blackjack())
+            && self.seats.iter().any(|s| {
+                s.hands[0].is_blackjack()
+                    || (capped && s.hands.iter().map(|h| h.bet).sum::<f64>() > 1.0)
+            })
     }
 
     /// Whether all player hands are resolved (bust, surrendered, BJ, stood after split aces).
@@ -901,7 +906,7 @@ impl Table {
             } else {
                 for (h, hand) in seat.hands.iter().enumerate() {
                     let (outcome, net) =
-                        settle::settle_hand(hand, dealer_total, dealer_bj, &self.rules);
+                        settle::settle_hand(hand, h, dealer_total, dealer_bj, &self.rules);
                     total_net += net;
                     obs.observe(&GameEvent::Settle {
                         seat: s as u8,

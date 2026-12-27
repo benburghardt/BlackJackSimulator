@@ -4,9 +4,11 @@ use crate::rules::{EnhcLose, HoleCardRule, Rules};
 
 /// Settle a single player hand against the dealer. [FR-ENGINE-005]
 ///
-/// Returns `(outcome, net)` where net is in units of the original bet.
+/// `hand_idx` is the hand's position at its seat; hand 0 carries the original
+/// bet. Returns `(outcome, net)` where net is in units of the original bet.
 pub fn settle_hand(
     player: &Hand,
+    hand_idx: usize,
     dealer_total: u8,
     dealer_blackjack: bool,
     rules: &Rules,
@@ -36,12 +38,14 @@ pub fn settle_hand(
     if dealer_blackjack {
         let loss = match rules.hole_card {
             HoleCardRule::Enhc if rules.enhc_lose == EnhcLose::OriginalBetOnly => {
-                // Under ENHC with original_bet_only, only the original 1 unit is lost.
-                1.0
+                // The seat loses its original bet once, however many hands it
+                // split or doubled; the added bets are returned.
+                if hand_idx == 0 { 1.0 } else { 0.0 }
             }
             _ => player.bet,
         };
-        return (Outcome::DealerBlackjackLoss, -loss);
+        // `0.0 - loss` rather than `-loss`: a returned bet nets 0, not -0.
+        return (Outcome::DealerBlackjackLoss, 0.0 - loss);
     }
 
     // Player bust
@@ -104,7 +108,7 @@ mod tests {
     #[test]
     fn player_blackjack_dealer_no_bj() {
         let h = make_hand(&[ACE, TEN], 1.0);
-        let (outcome, net) = settle_hand(&h, 20, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 20, false, &default_rules());
         assert_eq!(outcome, Outcome::BlackjackWin);
         assert!((net - 1.5).abs() < 1e-9); // 3:2
     }
@@ -114,7 +118,7 @@ mod tests {
         let h = make_hand(&[ACE, KING], 1.0);
         let mut rules = default_rules();
         rules.blackjack_payout = 1.2;
-        let (outcome, net) = settle_hand(&h, 20, false, &rules);
+        let (outcome, net) = settle_hand(&h, 0, 20, false, &rules);
         assert_eq!(outcome, Outcome::BlackjackWin);
         assert!((net - 1.2).abs() < 1e-9);
     }
@@ -122,7 +126,7 @@ mod tests {
     #[test]
     fn both_blackjack_push() {
         let h = make_hand(&[ACE, TEN], 1.0);
-        let (outcome, net) = settle_hand(&h, 21, true, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 21, true, &default_rules());
         assert_eq!(outcome, Outcome::Push);
         assert!((net).abs() < 1e-9);
     }
@@ -130,7 +134,7 @@ mod tests {
     #[test]
     fn dealer_blackjack_player_no_bj() {
         let h = make_hand(&[TEN, EIGHT], 1.0);
-        let (outcome, net) = settle_hand(&h, 21, true, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 21, true, &default_rules());
         assert_eq!(outcome, Outcome::DealerBlackjackLoss);
         assert!((net + 1.0).abs() < 1e-9);
     }
@@ -141,7 +145,7 @@ mod tests {
         // but if it did, the full doubled bet is lost.
         let mut h = make_hand(&[FIVE, SIX], 2.0);
         h.doubled = true;
-        let (outcome, net) = settle_hand(&h, 21, true, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 21, true, &default_rules());
         assert_eq!(outcome, Outcome::DealerBlackjackLoss);
         assert!((net + 2.0).abs() < 1e-9);
     }
@@ -153,7 +157,7 @@ mod tests {
         let mut rules = default_rules();
         rules.hole_card = HoleCardRule::Enhc;
         rules.enhc_lose = EnhcLose::OriginalBetOnly;
-        let (outcome, net) = settle_hand(&h, 21, true, &rules);
+        let (outcome, net) = settle_hand(&h, 0, 21, true, &rules);
         assert_eq!(outcome, Outcome::DealerBlackjackLoss);
         assert!((net + 1.0).abs() < 1e-9); // only original bet lost
     }
@@ -162,7 +166,7 @@ mod tests {
     fn surrender_net() {
         let mut h = make_hand(&[TEN, SIX], 1.0);
         h.surrendered = true;
-        let (outcome, net) = settle_hand(&h, 20, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 20, false, &default_rules());
         assert_eq!(outcome, Outcome::Surrender);
         assert!((net + 0.5).abs() < 1e-9);
     }
@@ -170,7 +174,7 @@ mod tests {
     #[test]
     fn player_bust() {
         let h = make_hand(&[TEN, KING, FIVE], 1.0);
-        let (outcome, net) = settle_hand(&h, 18, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 18, false, &default_rules());
         assert_eq!(outcome, Outcome::Bust);
         assert!((net + 1.0).abs() < 1e-9);
     }
@@ -179,7 +183,7 @@ mod tests {
     fn player_bust_dealer_also_busts() {
         // Player bust loses even if dealer also busts.
         let h = make_hand(&[TEN, KING, FIVE], 1.0);
-        let (outcome, net) = settle_hand(&h, 25, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 25, false, &default_rules());
         assert_eq!(outcome, Outcome::Bust);
         assert!((net + 1.0).abs() < 1e-9);
     }
@@ -187,7 +191,7 @@ mod tests {
     #[test]
     fn dealer_bust_player_ok() {
         let h = make_hand(&[TEN, EIGHT], 1.0);
-        let (outcome, net) = settle_hand(&h, 25, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 25, false, &default_rules());
         assert_eq!(outcome, Outcome::Win);
         assert!((net - 1.0).abs() < 1e-9);
     }
@@ -195,7 +199,7 @@ mod tests {
     #[test]
     fn higher_total_wins() {
         let h = make_hand(&[TEN, NINE], 1.0); // 19
-        let (outcome, net) = settle_hand(&h, 18, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 18, false, &default_rules());
         assert_eq!(outcome, Outcome::Win);
         assert!((net - 1.0).abs() < 1e-9);
     }
@@ -203,7 +207,7 @@ mod tests {
     #[test]
     fn lower_total_loses() {
         let h = make_hand(&[TEN, SEVEN], 1.0); // 17
-        let (outcome, net) = settle_hand(&h, 20, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 20, false, &default_rules());
         assert_eq!(outcome, Outcome::Loss);
         assert!((net + 1.0).abs() < 1e-9);
     }
@@ -211,7 +215,7 @@ mod tests {
     #[test]
     fn equal_totals_push() {
         let h = make_hand(&[TEN, EIGHT], 1.0); // 18
-        let (outcome, net) = settle_hand(&h, 18, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 18, false, &default_rules());
         assert_eq!(outcome, Outcome::Push);
         assert!((net).abs() < 1e-9);
     }
@@ -220,7 +224,7 @@ mod tests {
     fn doubled_hand_wins() {
         let mut h = make_hand(&[FIVE, SIX, TEN], 2.0); // 21
         h.doubled = true;
-        let (outcome, net) = settle_hand(&h, 20, false, &default_rules());
+        let (outcome, net) = settle_hand(&h, 0, 20, false, &default_rules());
         assert_eq!(outcome, Outcome::Win);
         assert!((net - 2.0).abs() < 1e-9);
     }
