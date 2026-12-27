@@ -399,3 +399,20 @@ fn strategies_answer_a_resplit_ace_offer_legally() {
         assert!(offers.iter().any(|d| d.action == 3), "{seat} never splits again");
     }
 }
+
+/// `illustrious_18` deviates from `basic_computed`, not from the reference card.
+/// At a true count from 0 up to 1 only 16 vs 10 is played by its index, so all
+/// other plays are the chart's. [FR-STRAT-024]
+#[test]
+fn illustrious_18_plays_the_computed_chart_between_deviations() {
+    let mut charts_differ = 0;
+    for rules in ["decks = 1\ndouble_after_split = false", "dealer_hits_soft_17 = false", "hole_card = \"enhc\""] {
+        let rows = decisions(20_000, rules, "strategy = \"illustrious_18\"");
+        let plays = rows.iter().filter(|r| r.allowed_mask != 0 && (0.0..1.0).contains(&r.tc));
+        for r in plays.filter(|r| !(r.p_total == 16 && r.dealer_up == 10)) {
+            assert_eq!(r.action, r.basic_action, "{rules}: {r:?}");
+            charts_differ += (r.basic_action != r.book_action) as u32;
+        }
+    }
+    assert!(charts_differ > 100, "{charts_differ}");
+}

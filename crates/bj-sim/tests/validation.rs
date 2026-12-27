@@ -389,10 +389,9 @@ fn computed_chart_is_not_beaten() {
 /// SPEC §7 validation 3 as worded: an `explore` run through the experiment
 /// runner. About 1 minute. [FR-STRAT-008] [FR-STRAT-012]
 ///
-/// Left out: every pair the chart splits, and the split action everywhere.
-/// `explore` also randomizes the first decision on each split hand, so the run
-/// holds no "split, then play well" value to compare with.
-/// `computed_chart_is_not_beaten` covers those cells.
+/// Every cell and action is compared, splits included: `explore` randomizes only
+/// the play on the original two cards, so a split is followed by the chart's own
+/// play of the new hands (`FR-STRAT-018`).
 #[test]
 #[ignore]
 fn explore_run_does_not_beat_the_computed_chart() {
@@ -410,7 +409,7 @@ fn explore_run_does_not_beat_the_computed_chart() {
     let table = result.excel_accumulators.as_ref().unwrap()[0].action_ev.as_ref().unwrap();
     let chart = compute_basic_chart(&config.rules);
 
-    let (mut cells, mut left_out, mut comparisons) = (0, 0, 0);
+    let (mut cells, mut split_cells, mut comparisons) = (0, 0, 0);
     let mut fewest = u64::MAX;
     let mut worst = (f64::NEG_INFINITY, String::new());
     for (class, row) in table.iter().enumerate() {
@@ -418,15 +417,14 @@ fn explore_run_does_not_beat_the_computed_chart() {
         let Ok(n) = class[1..].replace('A', "1").parse::<usize>() else { continue }; // BJ
         for (col, actions) in row.iter().enumerate() {
             if class == "S21" {
-                continue; // an ace and a ten after a split, never asked
+                continue; // an ace and a ten are a blackjack, never asked
             }
             let code = match &class[..1] {
                 "S" => chart.soft[n - 12][col],
-                "P" if chart.pairs[n - 1][col].is_split() => {
-                    left_out += 1;
-                    continue;
-                }
-                "P" => chart.hard[2 * n - 4][col],
+                "P" => match chart.pairs[n - 1][col] {
+                    pair if pair.is_split() || pair == CellCode::Rp => pair,
+                    _ => chart.hard[2 * n - 4][col],
+                },
                 _ => chart.hard[n - 4][col],
             };
             let chosen = match code {
@@ -434,7 +432,7 @@ fn explore_run_does_not_beat_the_computed_chart() {
                 CellCode::S => Action::Stand,
                 CellCode::Dh | CellCode::Ds => Action::Double,
                 CellCode::Rh | CellCode::Rs | CellCode::Rp => Action::Surrender,
-                CellCode::P | CellCode::Ph => unreachable!("split codes are for pairs"),
+                CellCode::P | CellCode::Ph => Action::Split, // these rules double after splits
             };
             let of = |a: Action| &actions[bj_sim::rows::action_to_u8(a) as usize];
             let best = of(chosen);
@@ -443,7 +441,8 @@ fn explore_run_does_not_beat_the_computed_chart() {
             }
             assert!(best.count > 0, "no data for {class}, column {col}");
             cells += 1;
-            for a in [Action::Hit, Action::Stand, Action::Double, Action::Surrender] {
+            split_cells += (chosen == Action::Split) as u32;
+            for a in Action::ALL {
                 let other = of(a);
                 if a == chosen || other.count == 0 {
                     continue;
@@ -460,11 +459,12 @@ fn explore_run_does_not_beat_the_computed_chart() {
         }
     }
     println!(
-        "{cells} cells, {comparisons} comparisons, the rarest action played {fewest} times, \
-         {left_out} split cells left out; closest: {} at {:+.2} SE",
+        "{cells} cells ({split_cells} split), {comparisons} comparisons, the rarest action played \
+         {fewest} times; closest: {} at {:+.2} SE",
         worst.1, worst.0
     );
-    assert!(cells > 250 && comparisons > 750, "{cells} cells, {comparisons} comparisons");
+    assert_eq!((cells, split_cells), (330, 52), "cells, of which split");
+    assert!(comparisons > 1_000, "{comparisons} comparisons");
     assert!(worst.0 <= 3.0, "{} is {:.2} SE better", worst.1, worst.0);
 }
 
