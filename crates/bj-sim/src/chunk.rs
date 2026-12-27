@@ -6,6 +6,7 @@ use bj_core::event::Outcome;
 use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
+use crate::betting::Betting;
 use crate::collector::RoundCollector;
 use crate::reference::ReferenceCharts;
 use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket};
@@ -15,6 +16,8 @@ use crate::seed::{derive_chunk_seed, splitmix64};
 /// Result of running a single chunk of rounds. [FR-RUN-004]
 #[derive(Debug, Clone)]
 pub struct ChunkResult {
+    /// Rounds dealt. A seat that sat some out has played fewer.
+    pub rounds: u64,
     pub seat_accumulators: Vec<SeatAccumulator>,
     /// Per-seat Excel accumulators, present when `excel_summary` was true. [FR-IO-008]
     pub excel_accumulators: Option<Vec<ExcelAccumulator>>,
@@ -59,12 +62,17 @@ fn next_decision_idx(counters: &mut [Vec<u8>], seat: usize, hand_idx: usize) -> 
 /// Each chunk is fully independent: it creates its own Table, shoe RNG,
 /// and per-seat strategy instances + RNGs from the derived chunk seed.
 ///
+/// `betting` is copied, so every chunk starts with the bettors and bankrolls it
+/// was given. With a bankroll, sessions that end early make the chunk play fewer
+/// than `chunk_rounds` rounds. [NFR-BET-001]
+///
 /// When `collector` is `Some`, per-hand and per-decision data is recorded
 /// for rounds matching the `sample_every` gate. [FR-IO-004] [NFR-IO-001]
 #[allow(clippy::too_many_arguments)]
 pub fn run_chunk(
     rules: &Rules,
     strategies: &[Box<dyn Strategy>],
+    betting: &Betting,
     master_seed: u64,
     chunk_idx: u64,
     chunk_rounds: u64,
@@ -89,6 +97,8 @@ pub fn run_chunk(
 
     // Clone strategies for this chunk (each chunk gets independent instances).
     let mut strats: Vec<Box<dyn Strategy>> = strategies.to_vec();
+
+    let mut betting = betting.clone();
 
     // Collect strategy IDs for the collector.
     let strategy_ids: Vec<String> = strats.iter().map(|s| s.id().to_string()).collect();
@@ -115,10 +125,12 @@ pub fn run_chunk(
     let mut book_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
     let mut basic_first_actions: Vec<Vec<Option<u8>>> = Vec::new();
 
-    for round_idx in 0..chunk_rounds {
-        // Check if we need to reshuffle.
-        if table.needs_shuffle() {
-            table.shuffle_and_burn(&mut shoe_rng, &mut ());
+    let mut rounds = 0;
+    while betting.scheduled_rounds() < chunk_rounds {
+        let round_idx = rounds;
+        rounds += 1;
+
+        if betting.shuffle_if_due(&mut table, &mut shoe_rng, &mut ()) {
             shoe_id += 1;
         }
 
@@ -162,7 +174,8 @@ pub fn run_chunk(
         }
 
         // Begin round.
-        let mut step = table.begin_round(&mut ());
+        betting.plan_round(&table, &mut strats, &seat_rngs);
+        let mut step = betting.begin_round(&mut table, &mut ());
 
         // Drive the state machine to completion.
         loop {
@@ -255,6 +268,8 @@ pub fn run_chunk(
                     step = table.apply(Decision::EvenMoney(take), &mut ());
                 }
                 Step::RoundComplete(result) => {
+                    let session_ended = betting.round_ended(&result);
+
                     // Record to collector before accumulating.
                     if collecting {
                         if let Some(ref mut coll) = collector {
@@ -267,8 +282,12 @@ pub fn run_chunk(
 
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
+                        if seat_result.hands.is_empty() {
+                            continue; // sat out
+                        }
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);
+                        acc.per_bet.push(seat_result.total_net, seat_result.bet);
                         shoe_net[seat_idx] += seat_result.total_net;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;
@@ -384,13 +403,17 @@ pub fn run_chunk(
                             }
                         }
                     }
+                    if session_ended {
+                        betting.record_session(&mut accumulators);
+                    }
                     break;
                 }
             }
         }
 
-        // [FR-STRAT-025]
-        if table.needs_shuffle() {
+        // With a bankroll only seats that were not ruined finish a shoe, so the
+        // finished ones would show a gain in a losing game. [FR-STRAT-025]
+        if table.needs_shuffle() && !betting.has_bankroll() {
             for (acc, net) in accumulators.iter_mut().zip(&mut shoe_net) {
                 acc.shoe_net.push(std::mem::take(net));
             }
@@ -398,6 +421,7 @@ pub fn run_chunk(
     }
 
     ChunkResult {
+        rounds,
         seat_accumulators: accumulators,
         excel_accumulators: None, // Accumulators are owned by the caller (runner)
     }

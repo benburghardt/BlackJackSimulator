@@ -110,9 +110,10 @@ calls into strategies directly.
 **Status:** active
 **Behavior:** Each hand settles according to SPEC.md §5.3: player blackjack
 pays `blackjack_payout × bet`, surrender loses half the original bet, player
-bust always loses, and equal totals push. Insurance is a separate 0.5-unit
-side bet paying 2:1, recorded separately and included in seat net. Even money
-pays +1 unit and ends the hand.
+bust always loses, and equal totals push. Insurance is a separate side bet of
+half the initial bet paying 2:1, recorded separately and included in seat net.
+Even money pays the initial bet and ends the hand. Every amount scales with the
+seat's bet (`FR-BET-008`).
 
 **Constraints:**
 - ENHC with `enhc_lose = original_bet_only`: a dealer blackjack costs the seat
@@ -136,7 +137,7 @@ pays +1 unit and ends the hand.
 
 **Status:** active
 **Behavior:** The engine emits typed `GameEvent` values to a `&mut dyn Observer`
-during play: `Shuffle`, `Burn`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
+during play: `Shuffle`, `Burn`, `BetPlaced`, `Deal`, `HoleCardRevealed`, `InsuranceOffered`,
 `InsuranceTaken`, `Peek`, `Decision`, `Split`, `DealerDraw`, `Settle`,
 `RoundEnd`. Phase 1 recorders (Parquet writers, aggregators) are implemented
 as observers.
@@ -144,6 +145,9 @@ as observers.
 **Constraints:**
 - No allocation in the hot path for event emission.
 - Events must contain enough information to replay any round visually (Phase 2).
+- `BetPlaced` comes before the round's first `Deal`, with an amount of 0 for a
+  seat sitting out. A bet of 1 unit has no event, so a table without betting
+  options emits what it did before bets existed.
 - Each decision emits exactly one decision event, and every settled hand,
   including one settled by even money, emits exactly one `Settle`.
 

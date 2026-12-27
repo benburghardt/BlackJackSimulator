@@ -18,6 +18,6 @@ pub use rules::Rules;
 pub use action::{Action, AllowedActions, Decision};
 pub use event::{GameEvent, Observer, Outcome, DealTarget};
 pub use view::{DecisionView, InsuranceView};
-pub use table::{Table, Step, RoundResult, SeatResult, HandResult};
+pub use table::{Stake, Table, Step, RoundResult, SeatResult, HandResult};
 pub use counts::HiLoCounter;
 pub use error::BjError;

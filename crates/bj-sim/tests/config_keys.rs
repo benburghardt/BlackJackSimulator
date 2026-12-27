@@ -55,6 +55,10 @@ fn misplaced_seat_option_says_where_it_belongs() {
         load_seat("strategy = 'noisy'\nbase = 'random'\nbase_params = { insurance = 'never' }"),
         &["insurance", "belongs on the seat"],
     );
+    assert_error(
+        load_seat("strategy = 'noisy'\nbase = 'random'\nbase_params = { bettor = 'spread' }"),
+        &["bettor", "belongs on the seat"],
+    );
 }
 
 // [FR-RUN-001]
@@ -67,7 +71,7 @@ fn seat_params_must_be_a_table() {
 #[test]
 fn every_strategy_accepts_its_own_options() {
     let given = |option: &str| match option {
-        "hit_soft_17" => "true",
+        "hit_soft_17" | "choose_bets" => "true",
         "p_insurance" | "error_rate" => "0.1",
         "round_cost" => "1.5",
         "objective" => "'shoe'",
@@ -81,7 +85,7 @@ fn every_strategy_accepts_its_own_options() {
         let options: String = options.iter().map(|o| format!("{o} = {}\n", given(o))).collect();
         load_seat(&format!("strategy = '{strategy}'\n{options}")).unwrap();
     }
-    load_seat("strategy = 'illustrious_18'\ninsurance = 'never'").unwrap();
+    load_seat("strategy = 'illustrious_18'\ninsurance = 'never'\nbettor = 'spread'").unwrap();
 }
 
 // [FR-RUN-009]
@@ -113,6 +117,8 @@ fn unknown_section_or_key_is_rejected_by_name() {
         (format!("{EXPERIMENT}{seats}[output]\nhand = 'csv'\n"), "hand"),
         (format!("{EXPERIMENT}chunks = 10\n{seats}"), "chunks"),
         (format!("{EXPERIMENT}{seats}[rules]\ndeck = 2\n"), "deck"),
+        (format!("{EXPERIMENT}{seats}[betting]\nmax_bets = 5\n"), "max_bets"),
+        (format!("{EXPERIMENT}{seats}[bankroll]\nunit = 200\n"), "unit"),
         (format!("{EXPERIMENT}{seats}[rules]\nseats = 3\n"), "seats"),
     ] {
         assert_error(load(&text), &[&format!("`{key}`")]);

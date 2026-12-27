@@ -103,7 +103,7 @@ Run `clippy` before considering any change complete.
 
 - Do not add dependencies without flagging it first.
 - Do not commit `.env` or anything containing secrets.
-- All money values in settlement are `f64` units of the base bet (1.0).
+- All money values are `f64` units, where 1 unit is the table minimum bet. Never assume a bet is 1.
 - `Table` must remain `Clone` — required by oracle strategies.
 - No heap allocation in the round hot path (`SmallVec`, not `Vec`, for per-hand data).
 

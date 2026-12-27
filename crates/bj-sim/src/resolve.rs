@@ -2,13 +2,13 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
-    ExploreStrategy, IllustriousStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    book_card, Bettor, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    ExploreStrategy, IllustriousStrategy, InsuranceSetting, KellyBettor, MartingaleBettor, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
-    Strategy, WithInsurance,
+    SpreadBettor, Strategy, WithInsurance,
 };
 
-use crate::config::{ExperimentConfig, SeatConfig};
+use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
 
 /// The built-in strategies with the options each reads. A `.toml` chart path is
@@ -21,13 +21,13 @@ pub const STRATEGIES: &[(&str, &[&str])] = &[
     ("noisy", &["base", "base_params", "error_rate"]),
     ("explore", &["base", "base_params", "scope"]),
     ("oracle_hole", &["mode"]),
-    ("oracle_shoe", &["objective", "round_cost"]),
+    ("oracle_shoe", &["choose_bets", "objective", "round_cost"]),
     ("illustrious_18", &[]),
     ("perfect_counter", &[]),
 ];
 
-/// Options of the seat itself, whatever its strategy. [FR-STRAT-017]
-const SEAT_OPTIONS: &[&str] = &["insurance"];
+/// Options of the seat itself, whatever its strategy. [FR-STRAT-017] [FR-BET-001]
+const SEAT_OPTIONS: &[&str] = &["bettor", "insurance"];
 
 /// Process-level cache for computed basic strategy charts, keyed by rules hash.
 /// Avoids recomputing the chart on every thread. [NFR-STRAT-002]
@@ -80,7 +80,150 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         ));
     }
     reject_unpredictable_seats(&strategies)?;
+    if config.betting.bankroll.is_some() && strategies.iter().any(|s| s.needs_predictable_table()) {
+        reject_unplannable_bankroll(config)?;
+    }
     Ok(strategies)
+}
+
+/// A whole-shoe oracle follows its own money through the shoe, if it plays alone
+/// and knows every later bet. See `money_plan`. [FR-BET-011]
+fn reject_unplannable_bankroll(config: &ExperimentConfig) -> Result<(), SimError> {
+    let bad = |why: &str| {
+        Err(SimError::Config(format!(
+            "oracle_shoe with objective \"shoe\" {why}; use objective \"round\" or remove [bankroll]"
+        )))
+    };
+    let [seat] = config.seats.as_slice() else {
+        return bad(
+            "can play with a [bankroll] only alone at the table: its plan does not follow the \
+             money of other seats",
+        );
+    };
+    if get_f64_param(&seat.params, "round_cost", 0.0)? != 0.0 {
+        return bad("cannot have a round_cost with a [bankroll]: its plan is for the most money");
+    }
+    if resolve_bettor(seat, &config.betting)?.fixed_units().is_none() {
+        return bad(
+            "can play with a [bankroll] only with a \"flat\" bettor or choose_bets = true: its \
+             plan must know every later bet",
+        );
+    }
+    Ok(())
+}
+
+/// The bettor of a seat, by name or as a table with its settings, such as
+/// `{ type = "flat", units = 5 }`. Without one the seat bets the table minimum.
+/// [FR-BET-001] [FR-BET-002] [FR-BET-003] [FR-BET-004] [FR-BET-005]
+pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<dyn Bettor>, SimError> {
+    let bad = |why: String| SimError::Strategy(format!("bettor: {why}"));
+    let empty = toml::Table::new();
+    let (kind, params) = match seat.params.get("bettor") {
+        None => ("flat", &empty),
+        Some(toml::Value::String(kind)) => (kind.as_str(), &empty),
+        Some(toml::Value::Table(t)) => match t.get("type") {
+            Some(toml::Value::String(kind)) => (kind.as_str(), t),
+            _ => return Err(bad("a table needs a 'type', such as { type = \"flat\", units = 5 }".into())),
+        },
+        Some(other) => return Err(bad(format!("must be a name or a table, got {other}"))),
+    };
+    let known = |names: &[&str]| match params.keys().find(|k| *k != "type" && !names.contains(&k.as_str())) {
+        Some(key) => Err(bad(format!("{kind} has no param '{key}'"))),
+        None => Ok(()),
+    };
+    let limits = betting.limits;
+    // The bet to start from: the table minimum unless `units` says otherwise.
+    let units = || match params.get("units") {
+        None => Ok(limits.min),
+        Some(toml::Value::Integer(n)) if (limits.min as i64..=limits.max as i64).contains(n) => Ok(*n as u32),
+        Some(other) => Err(bad(format!(
+            "units must be a whole number within the table limits, {} to {}, got {other}",
+            limits.min, limits.max
+        ))),
+    };
+    let number = |name: &str, default: f64| match params.get(name) {
+        None => Ok(default),
+        Some(v) => as_number(v).ok_or_else(|| bad(format!("{name} must be a number, got {v}"))),
+    };
+    match kind {
+        "flat" => {
+            known(&["units"])?;
+            Ok(Box::new(FlatBettor::new(units()?)))
+        }
+        "spread" => {
+            known(&["units", "steps"])?;
+            let steps = match params.get("steps") {
+                None => SpreadBettor::DEFAULT_STEPS.to_vec(),
+                Some(v) => spread_steps(v).ok_or_else(|| {
+                    bad(format!(
+                        "steps must be [true count, units] pairs with rising counts and whole units \
+                         of at least 1, such as [[2, 2], [3, 4]], got {v}"
+                    ))
+                })?,
+            };
+            let units = units()?;
+            // Compared as they are bet, moved into the table limits.
+            let mut bet = units.clamp(limits.min, limits.max);
+            for &(count, step) in &steps {
+                let next = step.clamp(limits.min, limits.max);
+                if next < bet {
+                    return Err(bad(format!(
+                        "a spread must not bet less as the count rises, but this one goes from {bet} to {next} \
+                         at a true count of {count}. units is the bet below the first step, and does not \
+                         scale the steps"
+                    )));
+                }
+                bet = next;
+            }
+            Ok(Box::new(SpreadBettor::new(units, steps)))
+        }
+        "kelly" => {
+            known(&["fraction", "base_edge", "edge_per_count"])?;
+            if betting.bankroll.is_none() {
+                return Err(bad("kelly bets a share of the bankroll, so it needs a [bankroll]".into()));
+            }
+            let default = KellyBettor::default();
+            let kelly = KellyBettor {
+                fraction: number("fraction", default.fraction)?,
+                base_edge: number("base_edge", default.base_edge)?,
+                edge_per_count: number("edge_per_count", default.edge_per_count)?,
+            };
+            if kelly.fraction <= 0.0 {
+                return Err(bad(format!("fraction must be above 0, got {}", kelly.fraction)));
+            }
+            if kelly.edge_per_count < 0.0 {
+                return Err(bad(format!("edge_per_count must not be negative, got {}", kelly.edge_per_count)));
+            }
+            Ok(Box::new(kelly))
+        }
+        "martingale" => {
+            known(&["units"])?;
+            Ok(Box::new(MartingaleBettor::new(units()?, limits.max)))
+        }
+        other => Err(bad(format!(
+            "unknown type {other:?}, expected \"flat\", \"spread\", \"kelly\" or \"martingale\""
+        ))),
+    }
+}
+
+fn as_number(value: &toml::Value) -> Option<f64> {
+    let number = value.as_float().or_else(|| value.as_integer().map(|n| n as f64))?;
+    number.is_finite().then_some(number)
+}
+
+fn spread_steps(value: &toml::Value) -> Option<Vec<(f32, u32)>> {
+    let steps = value
+        .as_array()?
+        .iter()
+        .map(|step| match step.as_array()?.as_slice() {
+            [count, units] => {
+                let units = u32::try_from(units.as_integer()?).ok().filter(|&n| n >= 1)?;
+                Some((as_number(count)? as f32, units))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    steps.windows(2).all(|w| w[0].0 < w[1].0).then_some(steps)
 }
 
 /// What to tell the user about the charts and indices the seats play from, each
@@ -263,7 +406,23 @@ fn resolve_unwrapped(
             Ok(Box::new(OracleHoleStrategy::with_insurance(rules, mode, insurance)))
         }
         "oracle_shoe" => {
-            Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
+            let objective = oracle_objective(&seat.params)?;
+            let oracle = OracleShoeStrategy::with_objective(objective);
+            // [FR-BET-011]
+            if !get_bool_param(&seat.params, "choose_bets", false)? {
+                return Ok(Box::new(oracle));
+            }
+            if objective == OracleObjective::Round {
+                return Err(SimError::Strategy(
+                    "oracle_shoe choose_bets needs objective = \"shoe\"".into(),
+                ));
+            }
+            if seat.params.contains_key("bettor") {
+                return Err(SimError::Strategy(
+                    "a seat sets both 'choose_bets' and 'bettor'; give only one".into(),
+                ));
+            }
+            Ok(Box::new(oracle.choosing_bets()))
         }
         // [FR-STRAT-024]
         "illustrious_18" => Ok(Box::new(IllustriousStrategy::new(computed_chart(rules), das))),

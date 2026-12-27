@@ -122,6 +122,7 @@ mod tests {
             is_split_hand: false,
             split_depth: 0,
             num_hands: 1,
+            extra_bets: f64::INFINITY,
             dealer_up: Card::new(dealer_up),
             allowed: AllowedActions::new(allowed_bits),
             cards_remaining: 312,

@@ -18,6 +18,7 @@ use bj_core::{
 };
 use bj_strategy::{SeatRng, Strategy};
 
+use crate::betting::Betting;
 use crate::chunk::wire_privileges;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
@@ -51,6 +52,7 @@ pub struct LiveTable {
     shoe_rng: Xoshiro256PlusPlus,
     seat_rngs: Vec<SeatRng>,
     strats: Vec<Box<dyn Strategy>>,
+    betting: Betting,
     /// The engine step awaiting a decision; `None` between rounds.
     step: Option<Step>,
     queue: VecDeque<GameEvent>,
@@ -78,6 +80,7 @@ impl LiveTable {
     /// round that chunk recorded. [FR-VIZ-001]
     pub fn at_chunk(config: &ExperimentConfig, chunk: u64) -> Result<Self, SimError> {
         let strats = resolve_seats(config)?;
+        let betting = Betting::from_config(config)?;
 
         let seed = derive_chunk_seed(derive_point_seed(config.seed, config.config_id), chunk);
         let seat_rngs = (0..strats.len())
@@ -95,6 +98,7 @@ impl LiveTable {
             shoe_rng,
             seat_rngs,
             strats,
+            betting,
             step: None,
             queue,
             round: 0,
@@ -110,6 +114,12 @@ impl LiveTable {
     /// Index of the round the next event belongs to.
     pub fn round(&self) -> u64 {
         self.round
+    }
+
+    /// Whether every event of a chunk of `rounds` rounds has been handed out. A
+    /// bankroll can make that fewer rounds than `rounds`. [FR-BET-006]
+    pub fn has_played(&self, rounds: u64) -> bool {
+        self.queue.is_empty() && self.step.is_none() && self.betting.scheduled_rounds() >= rounds
     }
 
     /// The result of the last round whose `RoundEnd` has been handed out.
@@ -136,10 +146,9 @@ impl LiveTable {
         let mut obs = QueueObserver(&mut self.queue);
         let next = match self.step.take() {
             None => {
-                if self.table.needs_shuffle() {
-                    self.table.shuffle_and_burn(&mut self.shoe_rng, &mut obs);
-                }
-                self.table.begin_round(&mut obs)
+                self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut obs);
+                self.betting.plan_round(&self.table, &mut self.strats, &self.seat_rngs);
+                self.betting.begin_round(&mut self.table, &mut obs)
             }
             Some(Step::NeedDecision { seat, mut view, .. }) => {
                 wire_privileges(&self.table, &mut self.strats, &self.seat_rngs, seat, &mut view.hole_card);
@@ -159,7 +168,10 @@ impl LiveTable {
             Some(Step::RoundComplete(_)) => unreachable!("a completed round is never kept as the step"),
         };
         match next {
-            Step::RoundComplete(result) => self.pending_result = Some(result),
+            Step::RoundComplete(result) => {
+                self.betting.round_ended(&result);
+                self.pending_result = Some(result);
+            }
             step => self.step = Some(step),
         }
     }
@@ -194,8 +206,10 @@ impl HandView {
 }
 
 /// One seat as a viewer draws it.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SeatView {
+    /// The initial bet; 0 when the seat sits the round out. [FR-BET-001]
+    pub bet: f64,
     pub hands: Vec<HandView>,
     /// `Some` once the seat was offered insurance.
     pub insured: Option<bool>,
@@ -205,6 +219,13 @@ pub struct SeatView {
     pub insurance_net: Option<f64>,
     /// Hands plus insurance; set at the round's end.
     pub total_net: Option<f64>,
+}
+
+impl Default for SeatView {
+    fn default() -> Self {
+        // A bet of one unit has no event.
+        SeatView { bet: 1.0, hands: Vec::new(), insured: None, even_money: None, insurance_net: None, total_net: None }
+    }
 }
 
 /// What a viewer draws, rebuilt from `GameEvent`s alone. [FR-VIZ-004]
@@ -235,6 +256,10 @@ pub struct TableView {
     enhc: bool,
     #[serde(skip)]
     started: bool,
+    /// Bets placed for the round about to be dealt, by seat. The view keeps
+    /// showing the finished round until the first card.
+    #[serde(skip)]
+    next_bets: Vec<(usize, f64)>,
     /// The hand a split decision was taken on, until its `Split` event.
     #[serde(skip)]
     pending_split: Option<(usize, usize)>,
@@ -261,6 +286,7 @@ impl TableView {
             total_cards,
             enhc: rules.hole_card == HoleCardRule::Enhc,
             started: false,
+            next_bets: Vec::new(),
             pending_split: None,
         }
     }
@@ -277,6 +303,7 @@ impl TableView {
             GameEvent::Burn { card_count } => {
                 self.cards_remaining = self.cards_remaining.saturating_sub(card_count as usize)
             }
+            GameEvent::BetPlaced { seat, amount } => self.next_bets.push((seat as usize, amount)),
             GameEvent::Deal { to, card } => {
                 self.cards_remaining = self.cards_remaining.saturating_sub(1);
                 // Under US peek the hole card is face down: out of the shoe, not yet counted.
@@ -341,6 +368,7 @@ impl TableView {
     fn check(&self, event: &GameEvent) -> Result<(), SimError> {
         let bad = |why: String| Err(SimError::Config(why));
         if let GameEvent::Deal { to: DealTarget::Seat(seat) | DealTarget::SeatHand { seat, .. }, .. }
+        | GameEvent::BetPlaced { seat, .. }
         | GameEvent::InsuranceOffered { seat }
         | GameEvent::InsuranceTaken { seat, .. }
         | GameEvent::EvenMoneyOffered { seat }
@@ -359,6 +387,14 @@ impl TableView {
         {
             if card.rank() as usize >= NUM_RANKS {
                 return bad(format!("{} is not a card rank", card.rank()));
+            }
+        }
+        if let GameEvent::BetPlaced { amount, .. } = *event {
+            if !(amount.is_finite() && amount >= 0.0) {
+                return bad(format!("{amount} is not a bet"));
+            }
+            if !self.round_over {
+                return bad("a bet placed during a round".into());
             }
         }
         if let GameEvent::Split { seat } = *event {
@@ -409,6 +445,9 @@ impl TableView {
         for seat in &mut self.seats {
             *seat = SeatView::default();
         }
+        for (seat, bet) in self.next_bets.drain(..) {
+            self.seats[seat].bet = bet;
+        }
     }
 
     fn finish_round(&mut self) {
@@ -420,7 +459,8 @@ impl TableView {
             first_two.is_blackjack()
         };
         for seat in &mut self.seats {
-            let insurance = (seat.insured == Some(true)).then(|| settle::settle_insurance(dealer_bj));
+            let insurance =
+                (seat.insured == Some(true)).then(|| settle::settle_insurance(seat.bet, dealer_bj));
             let hands: f64 = seat.hands.iter().filter_map(|h| h.net).sum();
             seat.insurance_net = insurance;
             seat.total_net = Some(hands + insurance.unwrap_or(0.0));
@@ -512,7 +552,9 @@ mod tests {
         // [FR-VIZ-001] The same rounds as chunk 0 of a run (what `replay` regenerates).
         let config = ExperimentConfig::from_toml(MIXED).unwrap();
         let strategies = resolve_seats(&config).unwrap();
-        let chunk = run_chunk(&config.rules, &strategies, config.seed, 0, 2000, None, 1, None, None);
+        let betting = Betting::from_config(&config).unwrap();
+        let chunk =
+            run_chunk(&config.rules, &strategies, &betting, config.seed, 0, 2000, None, 1, None, None);
 
         let mut nets = vec![crate::aggregator::WelfordAccumulator::new(); config.seats.len()];
         play(MIXED, 2000, |_, result| {

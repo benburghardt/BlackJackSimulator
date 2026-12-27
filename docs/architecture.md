@@ -39,6 +39,7 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  ExperimentConfig ◄── TOML parser            │
 │  sweep (TOML → one config per point)         │
 │  env (AgentEnv: caller-driven seat)          │
+│  betting (bettors, bankrolls, sessions)      │
 │  resolve (strategy string → Box<dyn Strat>)  │
 │  seed (SplitMix64 chunk derivation)          │
 │  chunk (single-thread driver loop)           │
@@ -59,6 +60,8 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  DealerMimic, Random, Noisy, Explore         │
 │  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
+│  Bettor trait ─► Flat, Spread, Kelly,        │
+│                  Martingale                  │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -109,7 +112,11 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 | `counter_ev` | Exact action EVs from the unseen composition, splits included | `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
+| `bettor` | `Bettor` trait, `BetView`, `BetLimits`, the flat, spread, Kelly and Martingale bettors | nothing | know how hands are played or cards still to come |
 | `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
+| `oracle_shoe` | `OracleShoeStrategy`: per-round search, and playing the plans below | `shoe_plan`, `money_plan`, `strategy` | know about bettors |
+| `shoe_plan` | The oracle's look-ahead, and its plan for unlimited funds, over shoe position | `strategy`, `bettor`, `bj-core::Table` | follow a bankroll |
+| `money_plan` | The oracle's plan for a bankroll, over position, rounds left and money (ADR-0011) | `shoe_plan` | plan for a table with other seats |
 | `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
 
 ### bj-sim modules
@@ -118,11 +125,12 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 |---|---|---|---|
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `error` | know about strategies or the runner |
-| `resolve` | Strategy resolver: string+params → `Box<dyn Strategy>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
+| `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
 | `seed` | `splitmix64()`, `derive_chunk_seed()` | nothing | know about game types |
-| `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI | nothing | know about game types |
+| `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
-| `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `seed`, `aggregator`, `collector` | know about rayon or config |
+| `betting` | `Betting`: every seat's bettor, bankroll and session at one table | `bj-core::Table`, `bj-strategy::bettor`, `config`, `resolve`, `aggregator` | play hands |
+| `chunk` | `run_chunk()` single-thread driver loop | `bj-core::Table`, `bj-strategy::Strategy`, `betting`, `seed`, `aggregator`, `collector` | know about rayon or config |
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
@@ -130,8 +138,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `bj-core::table` | know about Parquet or file I/O |
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
-| `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
-| `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
+| `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `rows` | know about Python |
+| `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `betting`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
 | `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
 | `event_log` | The `events.jsonl` format: writing, parsing, checking | `live`, `replay`, `config` | know where the file is stored |
 
@@ -160,14 +168,15 @@ commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
 play timer.
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md)
 
 ## Key flows
 
 ### Round lifecycle
 
 1. Caller checks `needs_shuffle()` and calls `shuffle_and_burn(rng, obs)` if needed
-2. `begin_round(obs)` resets state, deals initial cards (seat-dealer-seat-dealer),
+2. `begin_round_with(stakes, obs)` takes each seat's bet and funds
+   (`begin_round(obs)` is one unit from unlimited funds), resets state, deals initial cards (seat-dealer-seat-dealer),
    then advances to early surrender / insurance / peek as applicable
 3. Caller receives a `Step` variant and calls `apply(decision, obs)` in a loop
 4. The engine handles hit/stand/double/split/surrender, advances through seats
@@ -180,6 +189,38 @@ play). Under ENHC, the dealer's second card is not dealt until after all
 players act.
 
 Requirements: `FR-ENGINE-004`, `FR-ENGINE-005`, `FR-ENGINE-006`
+
+### Betting and sessions
+
+Every driver (`run_chunk`, `LiveTable`, `AgentEnv`) deals through `Betting`:
+
+1. `shuffle_if_due` shuffles when the cut card is out or a new session starts,
+   which also refills the bankrolls and tells the bettors
+2. `plan_round` shows a whole-shoe oracle the table and its money, and keeps the
+   bet if it chooses one. `AgentEnv` skips this: it takes no oracle
+3. `begin_round` asks every other seat's bettor for its bet, moves the bets into
+   the table limits and the bankroll, and deals. A ruined seat gets an empty
+   stake: no hands, no cards
+4. `round_ended` settles the bankrolls and reports whether the session is over
+
+The engine holds each seat's bet and what is left behind it during a round, so
+the table copies oracles look ahead with know what a seat can afford.
+
+**Non-obvious:** A chunk ends when `scheduled_rounds()` reaches its length, not
+after a number of deals. When every seat is ruined that count jumps to the end
+of the session, which keeps the number of sessions per chunk fixed
+([ADR-0008](decisions/0008-bankroll-as-independent-sessions.md)).
+
+**Non-obvious:** Bankrolls are rounded to a tenth of a unit after each round,
+the finest amount a 6:5 payout on whole units gives. Otherwise float error
+could ruin a seat with exactly the minimum bet left.
+
+**Non-obvious:** With a bankroll the session, not the round, is the sample
+behind every confidence interval, because one session's rounds share their
+money. Return per initial bet is a ratio of totals, with a delta-method
+interval; risk of ruin is a share, with a Wilson interval.
+
+Requirements: `FR-BET-001`..`FR-BET-009`, `FR-BET-011`, `NFR-BET-001`
 
 ### Split flow
 
