@@ -59,7 +59,8 @@ minimum, 1 unit by default.
 
 **Constraints:**
 - A bettor decides from the bankroll, the counts and past results. It never
-  sees a card that has not been shown; `FR-BET-011` is the one exception.
+  sees a card that has not been shown. `FR-BET-011` is the one exception, and
+  its bets come from the strategy, not from a bettor.
 - A bettor asking for more than the table maximum or its bankroll
   allows bets the most whole units it can.
 - An unknown bettor or setting is rejected at load. So is a flat bet outside
@@ -180,8 +181,7 @@ it does when a table rule forbids the action.
 - A chart strategy with a `Dh` cell hits when it cannot fund the double.
 
 **Notes:** Even money costs nothing extra, so it stays on offer. `oracle_shoe`
-with `objective = "shoe"` does not follow the money left and is rejected with a
-bankroll (`FR-STRAT-025`).
+with `objective = "shoe"` plans for this (`FR-BET-011`).
 
 **Depends on:** `FR-STRAT-002`
 
@@ -265,20 +265,44 @@ manifest records the value but keeps its amounts in units.
 
 ### FR-BET-011 — The oracle can choose its own bets
 
-**Status:** draft
-**Behavior:** As an option, off by default, an `oracle_shoe` seat with the
-`shoe` objective chooses its bets as well as its plays, within the table
-limits and its bankroll. Otherwise its seat's bettor sets the bets, and
-the plan treats every round's bet as equal.
+**Status:** active
+**Behavior:** With `choose_bets = true`, off by default, an `oracle_shoe` seat
+with the `shoe` objective chooses its bets as well as its plays, within the
+table limits and its bankroll. Otherwise its seat's bettor sets the bets.
+
+With a bankroll, the plan follows the seat's money, whether the oracle chooses
+the bets or a flat bettor sets them. It ends with the most money possible at the
+cut card, at the end of the session or when ruined, whichever comes first. It
+accounts for doubles, splits and insurance the seat cannot fund
+(`FR-BET-007`).
 
 **Constraints:**
 - Flat bets remain the standard for comparing playing skill.
+- The next shoe is unknown, so the plan does not value the money a session
+  carries into it, nor avoid a ruin that costs nothing in this shoe.
+- With a bankroll, `shoe` is rejected at load:
+  - at a table with other seats, whose money the plan does not follow;
+  - with a bettor other than `flat`, unless the oracle chooses the bets,
+    because the plan must know every later bet;
+  - with a `round_cost`.
+- `choose_bets` is rejected with `objective = "round"`, and together with a
+  `bettor`.
+- When the oracle chooses its bets, `round_cost` is in units per round, not per
+  unit bet.
 
 **Acceptance:**
+- Equals brute force over every bet and play on at least 1,000 random small
+  shoes with unlimited funds, and on at least 1,000 with varied limits,
+  bankrolls and session lengths.
 - On committed fixture shoes it makes the profit the owner's example program
-  finds with the same limits.
+  finds with the same limits and bankroll. The example has no sessions, and is
+  only comparable where its bankroll lasts to the cut card.
+- The total is never below that of the flat-bet oracle on the same shoe.
+- Results are identical for any thread count (`NFR-RUN-002`), and unchanged when
+  the option is off.
 
 **Depends on:** `FR-STRAT-025`
+**Decision:** [ADR-0011](../decisions/0011-oracle-plans-over-exact-money.md)
 
 ---
 

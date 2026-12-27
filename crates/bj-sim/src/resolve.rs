@@ -21,7 +21,7 @@ pub const STRATEGIES: &[(&str, &[&str])] = &[
     ("noisy", &["base", "base_params", "error_rate"]),
     ("explore", &["base", "base_params", "scope"]),
     ("oracle_hole", &["mode"]),
-    ("oracle_shoe", &["objective", "round_cost"]),
+    ("oracle_shoe", &["choose_bets", "objective", "round_cost"]),
     ("illustrious_18", &[]),
     ("perfect_counter", &[]),
 ];
@@ -80,15 +80,36 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         ));
     }
     reject_unpredictable_seats(&strategies)?;
-    // Such a plan is only right with unlimited funds; see `shoe_plan`. [FR-BET-007]
     if config.betting.bankroll.is_some() && strategies.iter().any(|s| s.needs_predictable_table()) {
-        return Err(SimError::Config(
-            "oracle_shoe with objective \"shoe\" cannot play with a [bankroll]: its plan does not \
-             follow the money it has left; use objective \"round\" or remove [bankroll]"
-                .into(),
-        ));
+        reject_unplannable_bankroll(config)?;
     }
     Ok(strategies)
+}
+
+/// A whole-shoe oracle follows its own money through the shoe, if it plays alone
+/// and knows every later bet. See `money_plan`. [FR-BET-011]
+fn reject_unplannable_bankroll(config: &ExperimentConfig) -> Result<(), SimError> {
+    let bad = |why: &str| {
+        Err(SimError::Config(format!(
+            "oracle_shoe with objective \"shoe\" {why}; use objective \"round\" or remove [bankroll]"
+        )))
+    };
+    let [seat] = config.seats.as_slice() else {
+        return bad(
+            "can play with a [bankroll] only alone at the table: its plan does not follow the \
+             money of other seats",
+        );
+    };
+    if get_f64_param(&seat.params, "round_cost", 0.0)? != 0.0 {
+        return bad("cannot have a round_cost with a [bankroll]: its plan is for the most money");
+    }
+    if resolve_bettor(seat, &config.betting)?.fixed_units().is_none() {
+        return bad(
+            "can play with a [bankroll] only with a \"flat\" bettor or choose_bets = true: its \
+             plan must know every later bet",
+        );
+    }
+    Ok(())
 }
 
 /// The bettor of a seat, by name or as a table with its settings, such as
@@ -368,7 +389,23 @@ fn resolve_unwrapped(
             Ok(Box::new(OracleHoleStrategy::with_insurance(rules, mode, insurance)))
         }
         "oracle_shoe" => {
-            Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))
+            let objective = oracle_objective(&seat.params)?;
+            let oracle = OracleShoeStrategy::with_objective(objective);
+            // [FR-BET-011]
+            if !get_bool_param(&seat.params, "choose_bets", false)? {
+                return Ok(Box::new(oracle));
+            }
+            if objective == OracleObjective::Round {
+                return Err(SimError::Strategy(
+                    "oracle_shoe choose_bets needs objective = \"shoe\"".into(),
+                ));
+            }
+            if seat.params.contains_key("bettor") {
+                return Err(SimError::Strategy(
+                    "a seat sets both 'choose_bets' and 'bettor'; give only one".into(),
+                ));
+            }
+            Ok(Box::new(oracle.choosing_bets()))
         }
         // [FR-STRAT-024]
         "illustrious_18" => Ok(Box::new(IllustriousStrategy::new(computed_chart(rules), das))),

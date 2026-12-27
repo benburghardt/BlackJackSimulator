@@ -439,12 +439,12 @@ training data.
   own seat counts: `noisy` or `explore` around a `shoe` oracle is rejected too.
   The limit of one oracle per table stays.
 - `round_cost` is 0 or more, and is rejected without `shoe`.
-- The plan counts every round's bet as equal, so its nets and `round_cost` are
-  per unit bet, and changing the bet mid-shoe does not spoil it.
-- `shoe` is rejected with a bankroll (`FR-BET-006`). The money left decides
-  which doubles and splits are possible later, a ruined neighbor changes the
-  deal, and a session can end before the cut; the plan knows none of these.
-  `round` looks ahead with the seats' real bets and funds and is allowed.
+- With unlimited funds and bets it does not choose itself, the plan counts every
+  round's bet as equal, so its nets and `round_cost` are per unit bet, and
+  changing the bet mid-shoe does not spoil it.
+- Choosing its own bets, and playing `shoe` from a bankroll, are `FR-BET-011`,
+  which also says which tables with a bankroll are rejected. `round` looks ahead
+  with the seats' real bets and funds and is allowed at any of them.
 - Under either objective, the look-ahead gives other seats the same view they
   get in play, hole card included for a seat allowed to see it.
 - The look-ahead asks the oracle's own seat about insurance and even money too,

@@ -147,6 +147,7 @@ impl LiveTable {
         let next = match self.step.take() {
             None => {
                 self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut obs);
+                self.betting.plan_round(&self.table, &mut self.strats, &self.seat_rngs);
                 self.betting.begin_round(&mut self.table, &mut obs)
             }
             Some(Step::NeedDecision { seat, mut view, .. }) => {
