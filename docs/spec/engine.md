@@ -203,6 +203,7 @@ with a normal full shuffle.
 **Acceptance:**
 - 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
   round completes.
+- After the next full shuffle, shoes are dealt to the configured cut card again.
 - After a refill, per-value remaining counts equal the full shoe minus the
   face-up cards on the table.
 
@@ -244,7 +245,10 @@ an ace is then offered insurance, like any other hand.
 
 **Status:** active
 **Behavior:** The round loop uses `SmallVec` and reusable buffers. No heap
-allocation occurs during a round. Verified with a counting allocator in a test.
+allocation occurs during a round, with one exception: refilling an exhausted
+shoe mid-round (`FR-ENGINE-009`) allocates. That needs few decks, many seats or
+deep penetration. Verified with a counting allocator in a test, on shoes that do
+not run out.
 
 ---
 

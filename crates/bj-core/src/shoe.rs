@@ -10,6 +10,9 @@ pub struct Shoe {
     position: usize,
     num_decks: u8,
     cut_position: usize,
+    /// The shoe was refilled from the discards, so it gets a full shuffle
+    /// before the next round wherever its cut card is. [FR-ENGINE-009]
+    refilled: bool,
     /// Per-value counts of the cards no player has seen, indexed by card value
     /// 1..=10. Includes burned cards and a face-down hole card, which have
     /// left the shoe.
@@ -26,6 +29,7 @@ impl Shoe {
             position: 0,
             num_decks,
             cut_position,
+            refilled: false,
             remaining: [0; NUM_VALUES],
         };
         shoe.fill();
@@ -43,6 +47,7 @@ impl Shoe {
             cut_position: order.len(), // no cut card — deal the whole thing
             cards: order,
             position: 0,
+            refilled: false,
             num_decks: 0,
             remaining,
         }
@@ -74,6 +79,7 @@ impl Shoe {
             }
         }
         self.position = 0;
+        self.refilled = false;
     }
 
     /// Fisher–Yates shuffle from the current position to the end.
@@ -138,8 +144,8 @@ impl Shoe {
     /// stays in the unseen counts.
     /// The shuffle is seeded from the exhausted shoe's card order, so it is
     /// deterministic without drawing from the caller's RNG; runs that never
-    /// exhaust the shoe are unaffected. The cut card is placed at the front,
-    /// so the next round starts with a full shuffle.
+    /// exhaust the shoe are unaffected. The next round starts with a full
+    /// shuffle, after which the shoe is dealt to its cut card again.
     ///
     /// If every card is on the table there are no discards; a fresh shoe of
     /// `num_decks` decks is opened instead.
@@ -185,14 +191,15 @@ impl Shoe {
             self.cards.swap(i, j);
         }
         self.position = 0;
-        self.cut_position = 0;
+        self.refilled = true;
         true
     }
 
-    /// Whether the cut card has been reached (finish current round, then reshuffle).
+    /// Whether the cut card has been reached, or the shoe was refilled mid-round
+    /// (finish current round, then reshuffle).
     #[inline]
     pub fn cut_card_reached(&self) -> bool {
-        self.position >= self.cut_position
+        self.refilled || self.position >= self.cut_position
     }
 
     /// Cards dealt so far (including burns).

@@ -1666,3 +1666,87 @@ fn early_surrender_offer_is_distinguishable_from_play() {
     assert_eq!(cards_at(&step), 3);
     assert!(!table.is_early_surrender_offer());
 }
+
+/// Play rounds of hitting and splitting everything, which empties small shoes,
+/// checking every reshuffle between rounds: it happens at the cut card or right
+/// after a round that ran the shoe dry, and never otherwise. Returns how many
+/// rounds ran dry and how many later shoes were dealt to the cut card.
+fn play_checking_cut_card(
+    table: &mut Table,
+    rng: &mut rand_xoshiro::Xoshiro256PlusPlus,
+    rounds: u32,
+) -> (u32, u32) {
+    let rules = table.rules().clone();
+    let cut = (rules.decks as f64 * 52.0 * rules.penetration) as usize;
+    let (mut ran_dry, mut full_shoes_after) = (0, 0);
+    let mut last_ran_dry = false;
+    for _ in 0..rounds {
+        let dealt = table.shoe().cards_dealt();
+        assert_eq!(
+            table.needs_shuffle(),
+            last_ran_dry || dealt >= cut,
+            "{} decks, {} seats: {dealt} dealt, cut card at {cut}, ran dry {last_ran_dry}",
+            rules.decks, rules.seats,
+        );
+        if table.needs_shuffle() {
+            full_shoes_after += (ran_dry > 0 && !last_ran_dry) as u32;
+            table.shuffle_and_burn(rng, &mut ());
+        }
+        let mut step = table.begin_round(&mut ());
+        last_ran_dry = loop {
+            step = match step {
+                Step::RoundComplete(result) => break result.shuffled,
+                Step::NeedDecision { view, .. } => {
+                    let split = view.allowed.is_allowed(Action::Split);
+                    table.apply(Decision::Play(if split { Action::Split } else { Action::Hit }), &mut ())
+                }
+                Step::NeedInsurance { .. } => table.apply(Decision::Insurance(false), &mut ()),
+                Step::NeedEvenMoney { .. } => table.apply(Decision::EvenMoney(false), &mut ()),
+            };
+        };
+        ran_dry += last_ran_dry as u32;
+    }
+    (ran_dry, full_shoes_after)
+}
+
+/// A shoe that ran dry mid-round leaves the penetration of later shoes alone.
+/// [FR-ENGINE-002] [FR-ENGINE-009]
+#[test]
+fn later_shoes_reach_the_cut_card_after_a_refill() {
+    use rand::SeedableRng;
+    for (decks, seats, penetration) in
+        [(1, 1, 0.9), (1, 3, 0.75), (1, 7, 0.5), (2, 7, 0.75), (6, 7, 0.95)]
+    {
+        let rules = Rules { decks, seats, penetration, ..Rules::default() };
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(7);
+        let mut table = Table::new(rules);
+        table.shuffle_and_burn(&mut rng, &mut ());
+        let (ran_dry, full_shoes) = play_checking_cut_card(&mut table, &mut rng, 5_000);
+        assert!(ran_dry > 0 && full_shoes > 0, "{decks} decks, {seats} seats: {ran_dry}, {full_shoes}");
+    }
+}
+
+/// A clone taken right after a refill keeps the refilled shoe's one-off early
+/// shuffle and the original cut card. [FR-ENGINE-009] [NFR-ENGINE-002]
+#[test]
+fn a_table_cloned_after_a_refill_keeps_its_cut_card() {
+    use rand::SeedableRng;
+    let rules = Rules { decks: 1, seats: 7, ..Rules::default() };
+    let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(3);
+    let mut table = Table::new(rules);
+    table.shuffle_and_burn(&mut rng, &mut ());
+    while play_checking_cut_card(&mut table, &mut rng, 1).0 == 0 {
+        if table.needs_shuffle() {
+            table.shuffle_and_burn(&mut rng, &mut ());
+        }
+    }
+    let mut clone = table.clone();
+    for t in [&mut table, &mut clone] {
+        assert!(t.needs_shuffle());
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(4);
+        t.shuffle_and_burn(&mut rng, &mut ());
+        assert!(!t.needs_shuffle());
+        let (_, full_shoes) = play_checking_cut_card(t, &mut rng, 1_000);
+        assert!(full_shoes > 0);
+    }
+}
