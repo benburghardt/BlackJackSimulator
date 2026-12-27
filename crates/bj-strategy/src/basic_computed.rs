@@ -5,7 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::rules::Rules;
 use bj_core::view::{DecisionView, InsuranceView};
 
-use crate::chart::ChartStrategy;
+use crate::chart::{ChartStrategy, CompiledChart};
 use crate::computed::compute_basic_chart;
 use crate::strategy::{Privileges, SeatRng, Strategy};
 
@@ -44,6 +44,11 @@ impl Strategy for BasicComputedStrategy {
 
     fn privileges(&self) -> Privileges {
         self.inner.privileges()
+    }
+
+    // [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        Some(self.inner.chart())
     }
 
     fn on_event(&mut self, event: &GameEvent) {

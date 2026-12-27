@@ -5,6 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
+use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// A seat's own answer to insurance, whatever its strategy would say.
@@ -64,6 +65,11 @@ impl Strategy for WithInsurance {
     // [FR-STRAT-025]
     fn needs_predictable_table(&self) -> bool {
         self.inner.needs_predictable_table()
+    }
+
+    // [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        self.inner.chart()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

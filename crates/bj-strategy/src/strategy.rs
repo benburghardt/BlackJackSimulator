@@ -7,6 +7,8 @@ use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
+use crate::chart::CompiledChart;
+
 /// Per-seat RNG, seeded from chunk seed + seat index.
 pub type SeatRng = Xoshiro256PlusPlus;
 
@@ -99,6 +101,12 @@ pub trait Strategy: Send + CloneStrategy {
     /// [FR-STRAT-025]
     fn needs_predictable_table(&self) -> bool {
         false
+    }
+
+    /// The chart it plays from, if it has one. It may depart from it. Wrappers
+    /// must forward this. [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        None
     }
 
     fn on_event(&mut self, _event: &GameEvent) {}

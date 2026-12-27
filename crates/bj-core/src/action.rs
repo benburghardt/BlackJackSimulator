@@ -32,8 +32,8 @@ pub enum Decision {
     EvenMoney(bool),
 }
 
-/// Bitmask of allowed actions for a hand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Bitmask of allowed actions for a hand. Serialized as the number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AllowedActions(u8);
 
 impl AllowedActions {

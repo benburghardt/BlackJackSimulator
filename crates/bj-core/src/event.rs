@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::action::Action;
+use crate::action::{Action, AllowedActions};
 use crate::card::Card;
 
 /// Where a card is dealt to.
@@ -37,7 +37,15 @@ pub enum GameEvent {
     EvenMoneyOffered { seat: u8 },
     EvenMoneyTaken { seat: u8, taken: bool },
     Peek { blackjack: bool },
-    PlayerDecision { seat: u8, hand_idx: u8, action: Action },
+    PlayerDecision {
+        seat: u8,
+        hand_idx: u8,
+        action: Action,
+        /// What the seat could choose from. Empty in event logs from before it
+        /// was recorded.
+        #[serde(default)]
+        allowed: AllowedActions,
+    },
     Split { seat: u8 },
     DealerDraw { card: Card },
     Settle { seat: u8, hand_idx: u8, outcome: Outcome, net: f64 },

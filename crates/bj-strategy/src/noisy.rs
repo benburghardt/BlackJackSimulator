@@ -5,6 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use rand::Rng;
 
+use crate::chart::CompiledChart;
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// Wraps a base strategy. With `error_rate` probability, picks a random
@@ -90,6 +91,11 @@ impl Strategy for NoisyStrategy {
     // [FR-STRAT-016]
     fn set_oracle_context(&mut self, ctx: OracleContext) {
         self.base.set_oracle_context(ctx);
+    }
+
+    // [FR-VIZ-008]
+    fn chart(&self) -> Option<&CompiledChart> {
+        self.base.chart()
     }
 
     fn on_event(&mut self, event: &GameEvent) {

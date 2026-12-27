@@ -20,7 +20,7 @@ mod shoe_plan;
 
 pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng, visible_hole_card};
 pub use cell::CellCode;
-pub use chart::{CompiledChart, ChartStrategy};
+pub use chart::{CellRef, ChartStrategy, ChartTable, CompiledChart};
 pub use loader::book_card;
 pub use dealer_mimic::DealerMimic;
 pub use random::RandomStrategy;
