@@ -283,6 +283,29 @@ fn fr_bet_009_risk_of_ruin_matches_the_exact_answer() {
     }
 }
 
+/// Doubling after losses wins nothing back: with a fresh shoe every round, the
+/// return per initial bet is that of flat bets. From one shoe it can be a few
+/// hundredths of a percent better, because losing rounds take more low cards
+/// out, so its larger bets meet slightly better counts. [FR-BET-005] [FR-BET-008]
+#[test]
+#[ignore = "statistical, run with --release"]
+fn fr_bet_005_martingale_returns_what_flat_bets_do() {
+    let returns = |bettor: &str| {
+        let seat = format!("strategy = \"basic_computed\"\nbettor = \"{bettor}\"");
+        let mut config = config("rounds = 1\nchunk_rounds = 100_000", "[rules]\nsurrender = \"late\"", &seat);
+        // Below what a config accepts: the cut card comes out in every round.
+        config.rules.penetration = 0.01;
+        let all = pooled(&chunks(&config, 4_000, false));
+        assert_eq!(all.shoe_net.count, all.total_rounds);
+        let r = all.return_per_initial_bet().unwrap();
+        (r.value, (r.ci_95_upper.unwrap() - r.value) / 1.96)
+    };
+    let (flat, martingale) = (returns("flat"), returns("martingale"));
+    let off = (martingale.0 - flat.0) / flat.1.hypot(martingale.1);
+    eprintln!("flat {flat:.6?}, martingale {martingale:.6?}: {off:.1} errors apart");
+    assert!(off.abs() < 4.0);
+}
+
 /// Of many small experiments, 95% should have an interval that holds the true
 /// value, which all of them together give closely enough. [FR-BET-009]
 #[test]

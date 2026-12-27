@@ -127,6 +127,13 @@ it bets the maximum until a win: 1, 2, 4, 8, 12, 12 at the default limits.
   insurance included.
 - Every session starts again from the base bet.
 
+**Acceptance:** With a fresh shoe every round, its return per initial bet is
+that of flat bets.
+
+**Notes:** Within a shoe it returns a few hundredths of a percent more per unit
+bet than flat bets, at a far higher risk. Losing rounds take more low cards out,
+so the raised bets meet slightly better counts.
+
 ---
 
 ### FR-BET-006 — A bankroll is played as many independent sessions

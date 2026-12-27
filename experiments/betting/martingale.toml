@@ -1,5 +1,5 @@
 # Doubling after a loss against flat bets, from two bankrolls. [FR-BET-005]
-# Both lose the same share of what they bet; only the bets and the risk differ.
+# Both lose about the same share of what they bet; the bets and the risk differ.
 
 [experiment]
 name = "martingale"
