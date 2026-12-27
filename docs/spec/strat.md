@@ -159,6 +159,10 @@ Computes optimal EV for each player action: stand, hit, double, surrender,
 split. Hit uses recursive optimal play (choose best of stand/hit at each
 draw). Double draws exactly one card at 2× stakes. Surrender = −0.5.
 
+Under US peek these EVs assume the peek found no dealer blackjack. Early
+surrender is chosen before the peek, so its −0.5 is weighed against EVs that
+include losing one bet to a dealer blackjack.
+
 Split approximation: EV(one post-split hand) × 2. See D-003.
 
 Composition is NOT updated on player draws (D-004). Player cache keys on

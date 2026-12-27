@@ -325,4 +325,29 @@ mod tests {
             step = table.apply(Decision::Play(Action::Hit), &mut ());
         }
     }
+
+    /// Asked before the peek with a blackjack in the hole, every other answer
+    /// loses the whole bet. [FR-STRAT-015]
+    #[test]
+    fn early_surrenders_every_hand_to_a_known_dealer_blackjack() {
+        let rules = Rules::default();
+        let mut oracle = OracleHoleStrategy::new(&rules, OracleHoleMode::Approx);
+        let mut rng = SeatRng::seed_from_u64(0);
+        let allowed = AllowedActions::HIT
+            | AllowedActions::STAND
+            | AllowedActions::DOUBLE
+            | AllowedActions::SPLIT
+            | AllowedActions::SURRENDER;
+        for (up, hole) in [(ACE, KING), (TEN, ACE)] {
+            for a in ACE..=TEN {
+                for b in a..=TEN {
+                    if a == ACE && b == TEN {
+                        continue; // a player blackjack is never asked
+                    }
+                    let view = make_view(&[a, b], up, Some(hole), allowed);
+                    assert_eq!(oracle.decide(&view, &mut rng), Action::Surrender, "{a} {b}");
+                }
+            }
+        }
+    }
 }
