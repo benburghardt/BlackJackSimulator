@@ -115,6 +115,13 @@ pub trait Strategy: Send + CloneStrategy {
         false
     }
 
+    /// Whether the seat insures as this strategy answers, so that an oracle can
+    /// plan the answer. A wrapper that answers for it must return false.
+    /// [FR-BET-011]
+    fn chooses_insurance(&self) -> bool {
+        true
+    }
+
     /// Called between rounds, before every deal, for strategies that need a
     /// predictable table. Returns the seat's bet if the strategy chooses it, and
     /// `None` to leave it to the seat's bettor. The context gives away the card

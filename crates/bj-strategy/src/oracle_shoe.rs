@@ -123,14 +123,14 @@ impl OracleShoeStrategy {
         round_cost: f64,
     ) -> Action {
         let round = self.round;
+        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a)).map(Decision::Play);
         if view.extra_bets.is_finite() {
             let round = round.expect("oracle_shoe: no plan_round() before a round with a bankroll");
-            return self.decide_for_money(ctx, view, round);
+            return play(self.decide_for_money(ctx, legal, round));
         }
         assert!(round.is_some() || !self.choose_bets, "oracle_shoe: no plan_round() before the deal");
         let bets = self.bets();
         let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
-        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
         let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
 
         let shoe = ctx.table.shoe();
@@ -144,25 +144,24 @@ impl OracleShoeStrategy {
             _ => Arc::new(ShoePlan::solve(shoe, lines.take_ends(), &mut ahead, bets, round_cost)),
         };
         let bet = round.filter(|_| self.choose_bets).map_or(1.0, |r| r.bet as f64);
-        let action = lines
-            .best_action(|l| l.net * bet + plan.best_from(l.end).expect("a plan for every line"))
+        let best = lines
+            .best_decision(|l| l.net * bet + plan.best_from(l.end).expect("a plan for every line"))
             .expect("a legal action");
         self.plan = Some(plan);
-        action
+        play(best)
     }
 
-    /// The same with a bankroll, from what the seat really has and has left to
-    /// play. [FR-BET-011]
+    /// The best of `options` with a bankroll, from what the seat really has and
+    /// has left to play. Ties go to the earlier option. [FR-BET-011]
     fn decide_for_money(
         &mut self,
         mut ctx: OracleContext,
-        view: &DecisionView,
+        options: impl Iterator<Item = Decision>,
         round: RoundPlan,
-    ) -> Action {
-        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
-        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
+    ) -> Decision {
+        let mut ahead = Lookahead::with_bankroll(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
         // The table holds the seat's funds, so these are lines it can pay for.
-        let mut lines = RoundLines::from(&ctx.table, legal, &mut ahead);
+        let mut lines = RoundLines::from(&ctx.table, options, &mut ahead);
 
         let (shoe, range) = (ctx.table.shoe(), self.range(&round.money));
         let mut plan = match self.money_plan.take() {
@@ -170,23 +169,34 @@ impl OracleShoeStrategy {
             _ => MoneyPlan::new(shoe, lines.take_ends(), &mut ahead, range),
         };
         let (money, left) = (tenths(round.money.bankroll), rounds_left(&round.money) - 1);
-        let action = lines
-            .best_action(|l| {
+        let best = lines
+            .best_decision(|l| {
                 plan.final_money(l.end, left, money + tenths(l.net * round.bet as f64)) as f64
             })
-            .expect("a legal action");
+            .expect("a decision to make");
         self.money_plan = Some(plan);
-        action
+        best
+    }
+
+    /// Answer insurance or even money. Taking it exactly when the dealer has a
+    /// blackjack wins the most, but with a bankroll that can end worse, as more
+    /// money sometimes does. [FR-BET-011]
+    fn answer_offer(&mut self, view: &InsuranceView, offer: fn(bool) -> Decision) -> bool {
+        let wins = dealer_has_blackjack(view);
+        let Some(round) = self.round.filter(|r| r.money.bankroll.is_finite()) else { return wins };
+        let ctx = self.context.take().expect("oracle_shoe: no context set before an offer");
+        self.decide_for_money(ctx, [offer(wins), offer(!wins)].into_iter(), round) == offer(true)
     }
 
     /// The bet that starts the best plan from here. [FR-BET-011]
     fn best_bet(&mut self, mut ctx: OracleContext, money: &RoundMoney, round_cost: f64) -> u32 {
-        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
         let position = ctx.table.shoe().cards_dealt();
         let shoe = ctx.table.shoe().clone();
         let starts = [(position, ctx.table)].into();
         if money.bankroll.is_finite() {
             let range = self.range(money);
+            let mut ahead =
+                Lookahead::with_bankroll(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
             let mut plan = match self.money_plan.take() {
                 Some(plan) if plan.is_for(&shoe, range) && plan.covers(position) => plan,
                 _ => MoneyPlan::new(&shoe, starts, &mut ahead, range),
@@ -195,6 +205,7 @@ impl OracleShoeStrategy {
             self.money_plan = Some(plan);
             return bet;
         }
+        let mut ahead = Lookahead::new(ctx.my_seat, &mut ctx.strategies, &mut ctx.seat_rngs);
         let bets = Bets::Chosen(money.limits);
         let plan = match self.plan.take() {
             Some(plan) if plan.is_for(&shoe, bets) && plan.best_bet(position).is_some() => plan,
@@ -275,6 +286,13 @@ fn best_net_for_oracle(
     }
 }
 
+fn play(decision: Decision) -> Action {
+    match decision {
+        Decision::Play(action) => action,
+        offer => unreachable!("{offer:?} is not a play"),
+    }
+}
+
 /// Whether the hole card in the view gives the dealer a blackjack.
 fn dealer_has_blackjack(view: &InsuranceView) -> bool {
     view.hole_card.is_some_and(|hole| {
@@ -315,11 +333,11 @@ impl Strategy for OracleShoeStrategy {
     }
 
     fn insurance(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
-        dealer_has_blackjack(view)
+        self.answer_offer(view, Decision::Insurance)
     }
 
     fn even_money(&mut self, view: &InsuranceView, _rng: &mut SeatRng) -> bool {
-        dealer_has_blackjack(view)
+        self.answer_offer(view, Decision::EvenMoney)
     }
 
     fn needs_predictable_table(&self) -> bool {

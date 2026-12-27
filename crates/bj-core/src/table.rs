@@ -228,6 +228,11 @@ impl Table {
         &self.seats[seat].hands
     }
 
+    /// Whether a seat has taken insurance this round. For oracle look-ahead.
+    pub fn is_insured(&self, seat: usize) -> bool {
+        self.seats[seat].insured
+    }
+
     /// Access the counter.
     pub fn counter(&self) -> &HiLoCounter {
         &self.counter

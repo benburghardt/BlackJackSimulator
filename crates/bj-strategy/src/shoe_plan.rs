@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use bj_core::action::{Action, Decision};
+use bj_core::action::Decision;
 use bj_core::{SeatResult, Shoe, Stake, Step, Table};
 
 use crate::bettor::BetLimits;
@@ -49,6 +49,8 @@ pub(crate) struct Lookahead<'a> {
     pub strategies: &'a mut [Box<dyn Strategy>],
     pub seat_rngs: &'a mut [SeatRng],
     seen: HashSet<StateKey>,
+    /// Try both answers to insurance and even money too. [FR-BET-011]
+    search_offers: bool,
 }
 
 impl<'a> Lookahead<'a> {
@@ -57,7 +59,23 @@ impl<'a> Lookahead<'a> {
         strategies: &'a mut [Box<dyn Strategy>],
         seat_rngs: &'a mut [SeatRng],
     ) -> Self {
-        Lookahead { seat, strategies, seat_rngs, seen: HashSet::new() }
+        Lookahead { seat, strategies, seat_rngs, seen: HashSet::new(), search_offers: false }
+    }
+
+    /// For a seat with a bankroll, whose best answer to insurance or even money
+    /// can be the one that loses: more money is not always better. [FR-BET-011]
+    pub fn with_bankroll(
+        seat: usize,
+        strategies: &'a mut [Box<dyn Strategy>],
+        seat_rngs: &'a mut [SeatRng],
+    ) -> Self {
+        Lookahead { search_offers: true, ..Self::new(seat, strategies, seat_rngs) }
+    }
+
+    /// Whether it tries both answers to insurance. A seat's own setting is not
+    /// the oracle's to change.
+    pub fn searches_insurance(&self) -> bool {
+        self.search_offers && self.strategies[self.seat].chooses_insurance()
     }
 
     /// Finish the round every distinct way and give `visit` the table and the
@@ -81,10 +99,17 @@ impl<'a> Lookahead<'a> {
                     view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
                     Decision::Play(self.strategies[seat].decide(&view, &mut self.seat_rngs[seat]))
                 }
-                // The planning seat is asked like any other, because a seat can
-                // override its oracle's answer. Nothing is lost by not searching:
-                // neither offer changes which cards are dealt, so what is best
-                // for the round is best for the shoe.
+                Step::NeedInsurance { seat, .. } if seat == self.seat && self.searches_insurance() => {
+                    return self.explore_each([true, false].map(Decision::Insurance), &table, visit);
+                }
+                Step::NeedEvenMoney { seat, .. } if seat == self.seat && self.search_offers => {
+                    return self.explore_each([true, false].map(Decision::EvenMoney), &table, visit);
+                }
+                // Otherwise the planning seat is asked like any other, because a
+                // seat can override its oracle's answer. With unlimited funds
+                // nothing is lost by not searching: neither offer changes which
+                // cards are dealt, so what is best for the round is best for the
+                // shoe.
                 Step::NeedInsurance { seat, mut view } => {
                     view.hole_card = visible_hole_card(&*self.strategies[seat], &table);
                     let rng = &mut self.seat_rngs[seat];
@@ -102,12 +127,20 @@ impl<'a> Lookahead<'a> {
         if !self.seen.insert(state_key(&table, self.seat, hand_idx)) {
             return;
         }
-        for &action in &TIE_BREAK_ORDER {
-            if view.allowed.is_allowed(action) {
-                let mut t = table.clone();
-                let next = t.apply(Decision::Play(action), &mut ());
-                self.explore(t, next, visit);
-            }
+        let legal = TIE_BREAK_ORDER.into_iter().filter(|&a| view.allowed.is_allowed(a));
+        self.explore_each(legal.map(Decision::Play), &table, visit);
+    }
+
+    fn explore_each(
+        &mut self,
+        decisions: impl IntoIterator<Item = Decision>,
+        table: &Table,
+        visit: &mut dyn FnMut(Table, &SeatResult),
+    ) {
+        for decision in decisions {
+            let mut t = table.clone();
+            let next = t.apply(decision, &mut ());
+            self.explore(t, next, visit);
         }
     }
 
@@ -142,8 +175,10 @@ fn state_key(table: &Table, seat: usize, hand_idx: usize) -> StateKey {
     }
     // Finished hands settle the same in any order.
     key[..hand_idx].sort_unstable();
-    key[MAX_HANDS] =
-        cards << 8 | (hand_idx as u32) << 1 | table.is_early_surrender_offer() as u32;
+    key[MAX_HANDS] = cards << 8
+        | (table.is_insured(seat) as u32) << 3
+        | (hand_idx as u32) << 1
+        | table.is_early_surrender_offer() as u32;
     key
 }
 
@@ -284,13 +319,13 @@ impl ShoePlan {
 
 /// One way to finish the round in progress.
 pub(crate) struct Line {
-    action: Action,
+    first: Decision,
     /// Per unit of the initial bet.
     pub net: f64,
     pub end: Landing,
 }
 
-/// Every way to finish the round in progress, by the action it starts with.
+/// Every way to finish the round in progress, by the decision it starts with.
 pub(crate) struct RoundLines {
     lines: Vec<Line>,
     /// The table after the round, for each place the round can end before the cut.
@@ -298,15 +333,15 @@ pub(crate) struct RoundLines {
 }
 
 impl RoundLines {
-    pub fn from(table: &Table, legal: impl Iterator<Item = Action>, ahead: &mut Lookahead) -> Self {
+    pub fn from(table: &Table, options: impl Iterator<Item = Decision>, ahead: &mut Lookahead) -> Self {
         let mut found = RoundLines { lines: Vec::new(), ends: BTreeMap::new() };
-        for action in legal {
+        for first in options {
             let mut t = table.clone();
-            let next = t.apply(Decision::Play(action), &mut ());
+            let next = t.apply(first, &mut ());
             ahead.explore(t, next, &mut |table, seat| {
                 let end = landing(&table);
                 let net = seat.total_net / seat.bet;
-                found.lines.push(Line { action, net, end });
+                found.lines.push(Line { first, net, end });
                 if let Some(p) = end {
                     found.ends.entry(p).or_insert(table);
                 }
@@ -325,17 +360,17 @@ impl RoundLines {
         std::mem::take(&mut self.ends)
     }
 
-    /// The action that starts the line with the highest `total`. Ties go to the
+    /// The decision that starts the line with the highest `total`. Ties go to the
     /// earlier line.
-    pub fn best_action(&self, mut total: impl FnMut(&Line) -> f64) -> Option<Action> {
-        let mut best: Option<(Action, f64)> = None;
+    pub fn best_decision(&self, mut total: impl FnMut(&Line) -> f64) -> Option<Decision> {
+        let mut best: Option<(Decision, f64)> = None;
         for line in &self.lines {
             let total = total(line);
             // The margin keeps rounding of 6:5 payouts from deciding a tie.
             if best.is_none_or(|(_, b)| total > b + 1e-9) {
-                best = Some((line.action, total));
+                best = Some((line.first, total));
             }
         }
-        best.map(|(action, _)| action)
+        best.map(|(first, _)| first)
     }
 }
