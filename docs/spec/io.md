@@ -147,7 +147,8 @@ Per-(situation, action) mean net for explore seats only. Not generated for non-e
 
 **Status:** active
 
-Return by integer true-count bucket per strategy.
+Return by integer true-count bucket per strategy. Buckets run from −10 to +10;
+the end buckets hold everything beyond them.
 
 **Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
 

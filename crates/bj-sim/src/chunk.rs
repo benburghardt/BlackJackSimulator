@@ -8,7 +8,7 @@ use bj_strategy::chart::CompiledChart;
 
 use crate::aggregator::SeatAccumulator;
 use crate::collector::RoundCollector;
-use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col};
+use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket};
 use crate::rows::compute_start_class;
 use crate::seed::{derive_chunk_seed, splitmix64};
 
@@ -257,7 +257,7 @@ pub fn run_chunk(
                     }
 
                     let dealer_up_value = result.dealer_cards[0].value();
-                    let tc_bucket = tc_at_start.round() as i16;
+                    let tc_bucket = tc_bucket(tc_at_start);
 
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
