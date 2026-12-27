@@ -63,8 +63,9 @@ pub struct ChartFile {
 }
 
 impl ChartFile {
-    /// One message per rule the chart is not for (when `rules` are known), and
-    /// one naming the rows filled in by default. [FR-STRAT-022] [FR-STRAT-023]
+    /// When `rules` are known, one message per rule the chart is not for and per
+    /// play they never allow it; and one naming the rows filled in by default.
+    /// [FR-STRAT-022] [FR-STRAT-023]
     pub fn warnings(&self, rules: Option<&Rules>) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(rules) = rules {
@@ -85,6 +86,9 @@ impl ChartFile {
                  a pair is played by its total)",
                 self.defaulted_rows.join(", ")
             ));
+        }
+        if let Some(rules) = rules {
+            out.extend(self.chart.unplayable_cells(rules));
         }
         out
     }

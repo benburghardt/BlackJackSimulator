@@ -1,7 +1,10 @@
 // [FR-STRAT-003]
 
-use bj_core::action::Action;
+use bj_core::action::{Action, AllowedActions};
+use bj_core::card::Card;
+use bj_core::rules::{HoleCardRule, Rules, SurrenderRule};
 use bj_core::view::DecisionView;
+use bj_core::Hand;
 
 use crate::cell::CellCode;
 use crate::strategy::{Privileges, SeatRng, Strategy};
@@ -83,6 +86,87 @@ impl CompiledChart {
         let idx = (total - 4) as usize;
         self.hard[idx][col]
     }
+
+    /// One message per play the chart asks for in cells where these rules never
+    /// allow it, naming the cells. They play their fallback. `Ph` without
+    /// double-after-split is not one of them: it says what to do then.
+    /// [FR-ENGINE-007]
+    pub fn unplayable_cells(&self, rules: &Rules) -> Vec<String> {
+        let hard = (4..=21).map(|total| (format!("hard {total}"), &self.hard[total as usize - 4], hard_hand(total)));
+        let soft = (12..=21).map(|total| {
+            (format!("soft {total}"), &self.soft[total as usize - 12], vec![1, total - 11])
+        });
+        let pairs = (1..=10).map(|value| {
+            let name = if value == 1 { "A".into() } else { value.to_string() };
+            (format!("pairs {name}"), &self.pairs[value as usize - 1], vec![value, value])
+        });
+        let rows: Vec<_> = hard.chain(soft).chain(pairs).collect();
+
+        let mut out = Vec::new();
+        for (action, verb) in
+            [(Action::Double, "double"), (Action::Split, "split"), (Action::Surrender, "surrender")]
+        {
+            let mut cells = Vec::new();
+            for (name, row, cards) in &rows {
+                let is_pair_row = name.starts_with("pairs");
+                let ups: Vec<&str> = (0..10)
+                    .filter(|&col| {
+                        // Any other code in a pair row is never looked up.
+                        (!is_pair_row || row[col].is_split())
+                            && first_choice(row[col]) == action
+                            && !(allowed_on_two_cards(cards, col, rules).is_allowed(action)
+                                && (action != Action::Split || is_pair_row))
+                    })
+                    .map(|col| ["2", "3", "4", "5", "6", "7", "8", "9", "T", "A"][col])
+                    .collect();
+                if !ups.is_empty() {
+                    cells.push(format!("{name} vs {}", ups.join(",")));
+                }
+            }
+            if !cells.is_empty() {
+                out.push(format!(
+                    "the rules never allow these cells to {verb}, so they play their fallback: {}",
+                    cells.join("; ")
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// The play a cell asks for when everything is allowed.
+fn first_choice(cell: CellCode) -> Action {
+    match cell {
+        CellCode::H => Action::Hit,
+        CellCode::S => Action::Stand,
+        CellCode::Dh | CellCode::Ds => Action::Double,
+        CellCode::P | CellCode::Ph => Action::Split,
+        CellCode::Rh | CellCode::Rs | CellCode::Rp => Action::Surrender,
+    }
+}
+
+/// Card values of a hard total, in two cards where that is possible.
+fn hard_hand(total: u8) -> Vec<u8> {
+    match total {
+        21 => vec![7, 7, 7],
+        _ => vec![total / 2, total - total / 2],
+    }
+}
+
+/// What the engine allows as the first play on a hand of these card values.
+fn allowed_on_two_cards(values: &[u8], col: usize, rules: &Rules) -> AllowedActions {
+    let mut hand = Hand::new();
+    for &value in values {
+        hand.push(Card::new(value - 1));
+    }
+    let surrender = match rules.surrender {
+        SurrenderRule::None => false,
+        // Offered only after a peek.
+        SurrenderRule::Late => rules.hole_card == HoleCardRule::UsPeek,
+        SurrenderRule::EarlyAll => true,
+        SurrenderRule::EarlyExceptAce => col != 9,
+    };
+    AllowedActions::compute(&hand, rules, surrender, 1)
 }
 
 /// Default chart: Stand on hard 17+ and soft 19+, Hit otherwise.
@@ -282,6 +366,49 @@ mod tests {
         ] {
             let view = make_view(&[rank, rank], up, allowed);
             assert_eq!(s.decide(&view, &mut rng), expected, "{rank}-{rank} vs {up}");
+        }
+    }
+
+    /// [FR-ENGINE-007]
+    #[test]
+    fn names_the_cells_the_rules_cannot_play() {
+        use bj_core::rules::DoubleOn;
+        let book = crate::loader::book_card();
+        assert!(book.unplayable_cells(&Rules::default()).is_empty());
+
+        let no_split = book.unplayable_cells(&Rules { max_split_hands: 1, ..Rules::default() });
+        assert_eq!(no_split.len(), 1);
+        assert!(no_split[0].contains("to split"), "{no_split:?}");
+        assert!(no_split[0].contains("pairs A vs 2,3,4,5,6,7,8,9,T,A; pairs 2 vs 4,5,6,7;"), "{no_split:?}");
+
+        let doubles = book.unplayable_cells(&Rules { double_on: DoubleOn::TenEleven, ..Rules::default() });
+        assert_eq!(doubles.len(), 1);
+        assert!(doubles[0].contains("to double") && doubles[0].contains("hard 9 vs 3,4,5,6;"), "{doubles:?}");
+        assert!(!doubles[0].contains("hard 10") && !doubles[0].contains("hard 11"), "{doubles:?}");
+    }
+
+    /// [FR-ENGINE-007]
+    #[test]
+    fn names_surrender_cells_by_when_surrender_is_offered() {
+        let mut chart = CompiledChart::default();
+        chart.hard[16 - 4] = [CellCode::Rh; 10];
+        chart.pairs[7] = [CellCode::Rp; 10];
+        let cells = |surrender, hole_card| {
+            chart.unplayable_cells(&Rules { surrender, hole_card, ..Rules::default() })
+        };
+        let every = "hard 16 vs 2,3,4,5,6,7,8,9,T,A; pairs 8 vs 2,3,4,5,6,7,8,9,T,A";
+        for (surrender, hole_card, named) in [
+            (SurrenderRule::None, HoleCardRule::UsPeek, Some(every)),
+            (SurrenderRule::Late, HoleCardRule::UsPeek, None),
+            (SurrenderRule::Late, HoleCardRule::Enhc, Some(every)),
+            (SurrenderRule::EarlyAll, HoleCardRule::Enhc, None),
+            (SurrenderRule::EarlyExceptAce, HoleCardRule::UsPeek, Some("hard 16 vs A; pairs 8 vs A")),
+        ] {
+            let warnings = cells(surrender, hole_card);
+            assert_eq!(warnings.len(), usize::from(named.is_some()), "{surrender:?} {warnings:?}");
+            if let Some(named) = named {
+                assert!(warnings[0].ends_with(&format!("fallback: {named}")), "{warnings:?}");
+            }
         }
     }
 
