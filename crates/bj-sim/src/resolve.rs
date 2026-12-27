@@ -2,13 +2,13 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, BetLimits, Bettor, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
-    ExploreStrategy, IllustriousStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
+    book_card, Bettor, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    ExploreStrategy, IllustriousStrategy, InsuranceSetting, KellyBettor, MartingaleBettor, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
-    Strategy, WithInsurance,
+    SpreadBettor, Strategy, WithInsurance,
 };
 
-use crate::config::{ExperimentConfig, SeatConfig};
+use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
 
 /// Process-level cache for computed basic strategy charts, keyed by rules hash.
@@ -73,9 +73,10 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
     Ok(strategies)
 }
 
-/// The bettor of a seat: `bettor = "flat"` or `{ type = "flat", units = 5 }`.
-/// Without one the seat bets the table minimum. [FR-BET-001] [FR-BET-002]
-pub fn resolve_bettor(seat: &SeatConfig, limits: BetLimits) -> Result<Box<dyn Bettor>, SimError> {
+/// The bettor of a seat, by name or as a table with its settings, such as
+/// `{ type = "flat", units = 5 }`. Without one the seat bets the table minimum.
+/// [FR-BET-001] [FR-BET-002] [FR-BET-003] [FR-BET-004] [FR-BET-005]
+pub fn resolve_bettor(seat: &SeatConfig, betting: &BettingConfig) -> Result<Box<dyn Bettor>, SimError> {
     let bad = |why: String| SimError::Strategy(format!("bettor: {why}"));
     let empty = toml::Table::new();
     let (kind, params) = match seat.params.get("bettor") {
@@ -91,23 +92,82 @@ pub fn resolve_bettor(seat: &SeatConfig, limits: BetLimits) -> Result<Box<dyn Be
         Some(key) => Err(bad(format!("{kind} has no param '{key}'"))),
         None => Ok(()),
     };
+    let limits = betting.limits;
+    // The bet to start from: the table minimum unless `units` says otherwise.
+    let units = || match params.get("units") {
+        None => Ok(limits.min),
+        Some(toml::Value::Integer(n)) if (limits.min as i64..=limits.max as i64).contains(n) => Ok(*n as u32),
+        Some(other) => Err(bad(format!(
+            "units must be a whole number within the table limits, {} to {}, got {other}",
+            limits.min, limits.max
+        ))),
+    };
+    let number = |name: &str, default: f64| match params.get(name) {
+        None => Ok(default),
+        Some(v) => as_number(v).ok_or_else(|| bad(format!("{name} must be a number, got {v}"))),
+    };
     match kind {
         "flat" => {
             known(&["units"])?;
-            let units = match params.get("units") {
-                None => limits.min,
-                Some(toml::Value::Integer(n)) if (limits.min as i64..=limits.max as i64).contains(n) => *n as u32,
-                Some(other) => {
-                    return Err(bad(format!(
-                        "units must be a whole number within the table limits, {} to {}, got {other}",
-                        limits.min, limits.max
-                    )))
-                }
-            };
-            Ok(Box::new(FlatBettor::new(units)))
+            Ok(Box::new(FlatBettor::new(units()?)))
         }
-        other => Err(bad(format!("unknown type {other:?}, expected \"flat\""))),
+        "spread" => {
+            known(&["units", "steps"])?;
+            let steps = match params.get("steps") {
+                None => SpreadBettor::DEFAULT_STEPS.to_vec(),
+                Some(v) => spread_steps(v).ok_or_else(|| {
+                    bad(format!(
+                        "steps must be [true count, units] pairs with rising counts and whole units \
+                         of at least 1, such as [[2, 2], [3, 4]], got {v}"
+                    ))
+                })?,
+            };
+            Ok(Box::new(SpreadBettor::new(units()?, steps)))
+        }
+        "kelly" => {
+            known(&["fraction", "base_edge", "edge_per_count"])?;
+            if betting.bankroll.is_none() {
+                return Err(bad("kelly bets a share of the bankroll, so it needs a [bankroll]".into()));
+            }
+            let default = KellyBettor::default();
+            let kelly = KellyBettor {
+                fraction: number("fraction", default.fraction)?,
+                base_edge: number("base_edge", default.base_edge)?,
+                edge_per_count: number("edge_per_count", default.edge_per_count)?,
+            };
+            if kelly.fraction <= 0.0 {
+                return Err(bad(format!("fraction must be above 0, got {}", kelly.fraction)));
+            }
+            Ok(Box::new(kelly))
+        }
+        "martingale" => {
+            known(&["units"])?;
+            Ok(Box::new(MartingaleBettor::new(units()?, limits.max)))
+        }
+        other => Err(bad(format!(
+            "unknown type {other:?}, expected \"flat\", \"spread\", \"kelly\" or \"martingale\""
+        ))),
     }
+}
+
+fn as_number(value: &toml::Value) -> Option<f64> {
+    let number = value.as_float().or_else(|| value.as_integer().map(|n| n as f64))?;
+    number.is_finite().then_some(number)
+}
+
+fn spread_steps(value: &toml::Value) -> Option<Vec<(f32, u32)>> {
+    let steps = value
+        .as_array()?
+        .iter()
+        .map(|step| match step.as_array()?.as_slice() {
+            [count, units] => {
+                let units = u32::try_from(units.as_integer()?).ok().filter(|&n| n >= 1)?;
+                Some((as_number(count)? as f32, units))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    steps.windows(2).all(|w| w[0].0 < w[1].0).then_some(steps)
 }
 
 /// What to tell the user about the charts and indices the seats play from, each

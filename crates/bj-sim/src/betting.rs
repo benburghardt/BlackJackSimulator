@@ -60,7 +60,7 @@ impl Betting {
     /// Resolve each seat's bettor. `config` must have been validated.
     pub fn new(config: BettingConfig, seats: &[SeatConfig]) -> Result<Self, SimError> {
         let bettors =
-            seats.iter().map(|s| resolve_bettor(s, config.limits)).collect::<Result<Vec<_>, _>>()?;
+            seats.iter().map(|s| resolve_bettor(s, &config)).collect::<Result<Vec<_>, _>>()?;
         Ok(Self::with_bettors(config, bettors))
     }
 
@@ -169,10 +169,10 @@ impl Betting {
     /// Add the session just ended to each seat's results. [FR-BET-009]
     pub(crate) fn record_session(&self, seats: &mut [SeatAccumulator]) {
         for (acc, s) in seats.iter_mut().zip(&self.sessions) {
-            acc.sessions.totals.push(s.net, s.bets);
+            acc.sessions.per_bet.push(s.net, s.bets);
+            acc.sessions.per_round.push(s.net, s.rounds as f64);
             acc.sessions.ruined += (s.bankroll < self.limits.min as f64) as u64;
             acc.sessions.drawdown.push(s.drawdown);
-            acc.sessions.rounds.push(s.rounds as f64);
         }
     }
 }

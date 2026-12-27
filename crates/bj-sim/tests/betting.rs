@@ -63,7 +63,7 @@ fn fr_bet_001_bets_stay_within_the_table_limits() {
     }
     let limits = "[betting]\nmin_bet = 2\nmax_bet = 20";
     let (result, _) = run(&load(short, limits, &[BOOK]).unwrap());
-    assert_eq!(result.seat_accumulators[0].round_totals.bets, 2000.0);
+    assert_eq!(result.seat_accumulators[0].per_bet.x, 2000.0);
 
     let bettor = |b: &str| format!("{BOOK}\nbettor = {b}");
     assert!(load(short, limits, &[&bettor("{ type = \"flat\", units = 20 }")]).is_ok());
@@ -216,15 +216,15 @@ fn fr_bet_006_sessions_follow_the_layout() {
         for (e, a) in expected.iter().zip(&result.seat_accumulators) {
             let close = |x: f64, y: f64| assert!((x - y).abs() < 1e-3, "{x} {y} {e:?}");
             let s = &a.sessions;
-            assert_eq!((s.totals.count, s.ruined, a.total_rounds), (e.sessions, e.ruined, e.rounds));
-            assert_eq!((s.totals.count, a.round_totals.count), (250, e.rounds));
+            assert_eq!((s.count(), s.ruined, a.total_rounds), (e.sessions, e.ruined, e.rounds));
+            assert_eq!((s.count(), a.per_bet.count), (250, e.rounds));
             assert_eq!(a.shoe_net.count, 0, "finished shoes are a biased sample");
-            close(s.totals.net, e.net);
-            close(a.round_totals.net, e.net);
-            close(s.totals.bets, e.bets);
-            close(a.round_totals.bets, e.bets);
+            close(s.per_bet.y, e.net);
+            close(a.per_bet.y, e.net);
+            close(s.per_bet.x, e.bets);
+            close(a.per_bet.x, e.bets);
             close(s.drawdown.mean * 250.0, e.drawdown);
-            close(s.rounds.mean * 250.0, e.rounds as f64);
+            close(s.per_round.x, e.rounds as f64);
             assert!(s.ruined > 20, "{}", s.ruined);
         }
         assert!(table_rounds < 25_000 && short_bets > 20);

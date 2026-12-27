@@ -3,6 +3,7 @@
     python -m unittest discover -s crates/bj-py/tests -v
 """
 
+import math
 import tempfile
 import unittest
 import zipfile
@@ -164,6 +165,40 @@ class EnvTests(unittest.TestCase):
             bjsim.Env(betting={"maximum": 5})
         with self.assertRaisesRegex(ValueError, "bettor"):
             bjsim.Env(seats=[{"strategy": "agent", "bettor": "lucky"}])
+
+    def test_betting_results(self):
+        """[FR-BET-009] [FR-BET-010]"""
+        text = """
+[experiment]
+name = "money"
+rounds = 2000
+seed = 4
+chunk_rounds = 1000
+%s
+[[seats]]
+strategy = "book_card"
+bettor = "martingale"
+[sweep]
+"bankroll.units" = [20, 400]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "money.toml"
+            path.write_text(text % "[bankroll]\nsession_rounds = 100\n[betting]\ndollars_per_unit = 25")
+            res = bjsim.run(path)
+            path.write_text(text.split("[sweep]")[0] % "")
+            free = bjsim.run(path).summary.iloc[0]
+        s = res.summary
+        self.assertEqual(list(s["bankroll.units"]), [20, 400])
+        self.assertEqual(list(s["sessions"]), [20, 20])
+        self.assertGreater(s["risk_of_ruin"][0], s["risk_of_ruin"][1])
+        for name in ("return_per_initial_bet", "risk_of_ruin", "mean_drawdown"):
+            self.assertTrue((s[f"{name}_ci_95_lower"] <= s[name]).all(), name)
+            self.assertTrue((s[f"{name}_ci_95_upper"] >= s[name]).all(), name)
+        self.assertEqual(s["mean_drawdown_dollars"][0], 25 * s["mean_drawdown"][0])
+        self.assertTrue((s["n0"].isna() == (s["mean_net"] <= 0)).all())
+        self.assertEqual(free["sessions"], 0)
+        self.assertTrue(math.isnan(free["risk_of_ruin"]) and math.isnan(free["mean_drawdown"]))
+        self.assertNotIn("mean_net_dollars", free)
 
     def test_config_errors(self):
         with self.assertRaises(ValueError):

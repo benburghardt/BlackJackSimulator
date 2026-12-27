@@ -67,7 +67,12 @@ class RunResult:
 
     @property
     def summary(self):
-        """Per (sweep point, seat) statistics as a pandas DataFrame."""
+        """Per (sweep point, seat) statistics as a pandas DataFrame.
+
+        Amounts are in units. With ``dollars_per_unit`` in the experiment, the
+        ``*_dollars`` columns repeat some in dollars. A ``ci_95_upper`` of NaN
+        beside a value means that the interval has no upper end.
+        """
         import pandas as pd
 
         rows = []
@@ -86,7 +91,27 @@ class RunResult:
                     ci_95_upper=seat["ci_95_upper"],
                     shoes=seat["total_shoes"],
                     mean_net_per_shoe=seat["mean_net_per_shoe"],
+                    mean_initial_bet=seat["mean_initial_bet"],
                 )
+                # [FR-BET-009] Missing where a result does not apply.
+                sessions = seat["sessions"] or {}
+                row["sessions"] = sessions.get("count", 0)
+                for name, estimate in (
+                    ("return_per_initial_bet", seat["return_per_initial_bet"]),
+                    ("n0", seat["n0"]),
+                    ("score", seat["score"]),
+                    ("risk_of_ruin", sessions.get("risk_of_ruin")),
+                    ("mean_drawdown", sessions.get("mean_drawdown")),
+                ):
+                    estimate = estimate or {}
+                    row[name] = _number(estimate.get("value"))
+                    row[f"{name}_ci_95_lower"] = _number(estimate.get("ci_95_lower"))
+                    row[f"{name}_ci_95_upper"] = _number(estimate.get("ci_95_upper"))
+                # [FR-BET-010]
+                dollars = point["manifest"]["experiment"].get("dollars_per_unit")
+                if dollars is not None:
+                    for name in ("mean_net", "mean_initial_bet", "mean_drawdown"):
+                        row[f"{name}_dollars"] = row[name] * dollars
                 rows.append(row)
         return pd.DataFrame(rows)
 
@@ -166,6 +191,11 @@ def _warn(messages: list[str]) -> None:
     """[FR-STRAT-022] [FR-STRAT-023]"""
     for message in messages:
         warnings.warn(message, stacklevel=3)
+
+
+def _number(value: Optional[float]) -> float:
+    """A missing result as NaN, so that the column stays numeric."""
+    return float("nan") if value is None else value
 
 
 def _path(p: Optional[str]) -> Optional[Path]:

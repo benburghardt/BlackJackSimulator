@@ -286,7 +286,7 @@ pub fn run_chunk(
                         }
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);
-                        acc.round_totals.push(seat_result.total_net, seat_result.bet);
+                        acc.per_bet.push(seat_result.total_net, seat_result.bet);
                         shoe_net[seat_idx] += seat_result.total_net;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;

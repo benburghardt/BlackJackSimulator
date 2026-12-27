@@ -48,6 +48,8 @@ pub struct Expansion {
 enum SweepKey {
     Rule(String),
     SeatParam { seat: usize, param: String },
+    /// A field of `[betting]` or `[bankroll]`.
+    Money { section: &'static str, field: String },
 }
 
 /// Expand an experiment file into its sweep points. [FR-RUN-009]
@@ -202,7 +204,7 @@ fn default_rule_fields() -> Result<Vec<String>, SimError> {
 fn parse_key(key: &str, num_seats: usize, rule_fields: &[String]) -> Result<SweepKey, SimError> {
     let bad = |why: &str| {
         SimError::Config(format!(
-            "sweep key {key:?}: {why} (expected rules.<field> or seats[<i>].params.<name>)"
+            "sweep key {key:?}: {why} (expected rules.<field>, betting.<field>, bankroll.<field> or seats[<i>].params.<name>)"
         ))
     };
 
@@ -214,6 +216,18 @@ fn parse_key(key: &str, num_seats: usize, rule_fields: &[String]) -> Result<Swee
             return Err(bad("unknown rules field"));
         }
         return Ok(SweepKey::Rule(field.to_string()));
+    }
+
+    for (section, fields) in [
+        ("betting", &["min_bet", "max_bet", "dollars_per_unit"][..]),
+        ("bankroll", &["units", "session_rounds"][..]),
+    ] {
+        if let Some(field) = key.strip_prefix(section).and_then(|k| k.strip_prefix('.')) {
+            if !fields.contains(&field) {
+                return Err(bad(&format!("unknown {section} field")));
+            }
+            return Ok(SweepKey::Money { section, field: field.to_string() });
+        }
     }
 
     if let Some(rest) = key.strip_prefix("seats[") {
@@ -235,15 +249,8 @@ fn parse_key(key: &str, num_seats: usize, rule_fields: &[String]) -> Result<Swee
 fn set_key(root: &mut toml::Value, key: &SweepKey, value: toml::Value) -> Result<(), SimError> {
     let table = root.as_table_mut().expect("root checked to be a table");
     match key {
-        SweepKey::Rule(field) => {
-            let rules = table
-                .entry("rules")
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-            let rules = rules
-                .as_table_mut()
-                .ok_or_else(|| SimError::Config("[rules] must be a table".into()))?;
-            rules.insert(field.clone(), value);
-        }
+        SweepKey::Rule(field) => set_field(table, "rules", field, value)?,
+        SweepKey::Money { section, field } => set_field(table, section, field, value)?,
         SweepKey::SeatParam { seat, param } => {
             let seat_tbl = table
                 .get_mut("seats")
@@ -263,6 +270,15 @@ fn set_key(root: &mut toml::Value, key: &SweepKey, value: toml::Value) -> Result
             }
         }
     }
+    Ok(())
+}
+
+fn set_field(root: &mut toml::Table, section: &str, field: &str, value: toml::Value) -> Result<(), SimError> {
+    root.entry(section)
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| SimError::Config(format!("[{section}] must be a table")))?
+        .insert(field.to_string(), value);
     Ok(())
 }
 
@@ -395,6 +411,26 @@ error_rate = 0.0
         ] {
             let text = with_sweep(key);
             assert!(expand_sweep(&text, &RunOverrides::default()).is_err(), "accepted {key}");
+        }
+    }
+
+    #[test]
+    fn bets_and_bankrolls_can_be_swept() {
+        let text = with_sweep(
+            r#""bankroll.units" = [100, 200]
+"betting.max_bet" = [4, 8]
+"seats[0].params.bettor" = ["flat", { type = "spread", units = 2 }]"#,
+        );
+        let e = expand_sweep(&text, &RunOverrides { rounds: Some(1_000), ..Default::default() }).unwrap();
+        assert_eq!(e.points.len(), 8);
+        let last = &e.points[7];
+        assert_eq!(last.config.betting.bankroll.unwrap().units, 200);
+        assert_eq!(last.config.betting.limits.max, 8);
+        assert_eq!(last.config.seats[0].params["bettor"]["units"].as_integer(), Some(2));
+        assert_eq!(ExperimentConfig::from_toml(&last.config_toml).unwrap().betting, last.config.betting);
+
+        for key in [r#""bankroll.unit" = [1]"#, r#""betting.bankroll" = [1]"#, r#""bankroll" = [1]"#] {
+            assert!(expand_sweep(&with_sweep(key), &RunOverrides::default()).is_err(), "accepted {key}");
         }
     }
 

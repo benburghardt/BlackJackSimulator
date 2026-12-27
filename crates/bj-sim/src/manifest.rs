@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::aggregator::Estimate;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::runner::ExperimentResult;
@@ -36,6 +37,10 @@ pub struct ManifestExperiment {
     #[serde(default)]
     pub config_id: u32,
     pub rounds: u64,
+    /// What one unit is worth, for display. Amounts here stay in units.
+    /// [FR-BET-010]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dollars_per_unit: Option<f64>,
     pub chunk_size: u64,
     pub threads: usize,
 }
@@ -68,6 +73,30 @@ pub struct ManifestSeat {
     pub ci_95_lower_per_shoe: f64,
     #[serde(default)]
     pub ci_95_upper_per_shoe: f64,
+    /// Units per round, before doubles, splits and insurance. [FR-BET-009]
+    #[serde(default)]
+    pub mean_initial_bet: f64,
+    /// Total net over total initial bets. Absent for a seat that never played,
+    /// like the results below when they do not apply. [FR-BET-009]
+    #[serde(default)]
+    pub return_per_initial_bet: Option<Estimate>,
+    #[serde(default)]
+    pub n0: Option<Estimate>,
+    #[serde(default)]
+    pub score: Option<Estimate>,
+    /// Absent without a bankroll. [FR-BET-009]
+    #[serde(default)]
+    pub sessions: Option<ManifestSessions>,
+}
+
+/// A seat's bankroll sessions, amounts in units. [FR-BET-009]
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ManifestSessions {
+    pub count: u64,
+    /// Less than the session length when seats go broke.
+    pub mean_rounds: f64,
+    pub risk_of_ruin: Estimate,
+    pub mean_drawdown: Estimate,
 }
 
 impl Manifest {
@@ -93,7 +122,7 @@ impl Manifest {
             .iter()
             .enumerate()
             .map(|(i, acc)| {
-                let ci_half = acc.net.ci_95_half();
+                let ci_half = acc.mean_net_ci_half();
                 let shoe_ci_half = acc.shoe_net.ci_95_half();
                 ManifestSeat {
                     index: i,
@@ -108,6 +137,18 @@ impl Manifest {
                     mean_net_per_shoe: acc.shoe_net.mean,
                     ci_95_lower_per_shoe: acc.shoe_net.mean - shoe_ci_half,
                     ci_95_upper_per_shoe: acc.shoe_net.mean + shoe_ci_half,
+                    mean_initial_bet: acc.mean_initial_bet(),
+                    return_per_initial_bet: acc.return_per_initial_bet(),
+                    n0: acc.n0(),
+                    score: acc.score(),
+                    sessions: acc.sessions.risk_of_ruin().zip(acc.sessions.mean_drawdown()).map(
+                        |(risk_of_ruin, mean_drawdown)| ManifestSessions {
+                            count: acc.sessions.count(),
+                            mean_rounds: acc.sessions.per_round.x / acc.sessions.count() as f64,
+                            risk_of_ruin,
+                            mean_drawdown,
+                        },
+                    ),
                 }
             })
             .collect();
@@ -118,6 +159,7 @@ impl Manifest {
                 seed: config.seed,
                 config_id: config.config_id,
                 rounds: config.rounds,
+                dollars_per_unit: config.betting.dollars_per_unit,
                 chunk_size: config.chunk_rounds,
                 threads: threads_used,
             },

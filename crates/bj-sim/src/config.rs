@@ -32,6 +32,8 @@ pub struct BettingConfig {
     /// `[bankroll]`; without it funds are unlimited and there are no sessions.
     /// [FR-BET-006]
     pub bankroll: Option<BankrollConfig>,
+    /// Shows amounts in dollars as well; no result depends on it. [FR-BET-010]
+    pub dollars_per_unit: Option<f64>,
 }
 
 /// What every seat starts a session with, and how long a session lasts. [FR-BET-006]
@@ -58,6 +60,7 @@ impl BettingConfig {
                 max: betting.max_bet.unwrap_or(default.max),
             },
             bankroll,
+            dollars_per_unit: betting.dollars_per_unit,
         };
         config.validate()?;
         Ok(config)
@@ -81,6 +84,9 @@ impl BettingConfig {
             return Err(SimError::Config(format!(
                 "betting: min_bet must be at least 1 and no more than max_bet, got {min} and {max}"
             )));
+        }
+        if let Some(d) = self.dollars_per_unit.filter(|d| !(d.is_finite() && *d > 0.0)) {
+            return Err(SimError::Config(format!("betting: dollars_per_unit must be above 0, got {d}")));
         }
         if let Some(b) = self.bankroll {
             if b.units < min {
@@ -212,6 +218,7 @@ struct RawSeat {
 struct RawBetting {
     min_bet: Option<u32>,
     max_bet: Option<u32>,
+    dollars_per_unit: Option<f64>,
 }
 
 #[derive(Deserialize)]

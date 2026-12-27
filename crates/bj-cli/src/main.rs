@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use bj_sim::aggregator::Estimate;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -175,10 +176,19 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
             "  Completed in {:.2}s ({:.0} seat-rounds/sec)",
             m.timing.wall_clock_secs, m.timing.throughput_seat_rounds_per_sec
         );
+        let dollars = |units: f64| match m.experiment.dollars_per_unit {
+            Some(d) => format!(" (${:.2})", units * d),
+            None => String::new(),
+        };
         for seat in &m.seats {
             eprintln!(
-                "  Seat {} ({}): mean_net={:.6}, 95% CI [{:.6}, {:.6}]",
-                seat.index, seat.strategy_id, seat.mean_net, seat.ci_95_lower, seat.ci_95_upper,
+                "  Seat {} ({}): mean_net={:.6}{}, 95% CI [{:.6}, {:.6}]",
+                seat.index,
+                seat.strategy_id,
+                seat.mean_net,
+                dollars(seat.mean_net),
+                seat.ci_95_lower,
+                seat.ci_95_upper,
             );
             if seat.total_shoes > 0 {
                 eprintln!(
@@ -189,6 +199,7 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
                     seat.ci_95_upper_per_shoe,
                 );
             }
+            print_betting(seat, dollars);
         }
     }
     if let Some(p) = &outcome.summary_path {
@@ -199,6 +210,29 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
     }
 
     Ok(())
+}
+
+/// What a seat's bets came to. [FR-BET-009] [FR-BET-010]
+fn print_betting(seat: &bj_sim::manifest::ManifestSeat, dollars: impl Fn(f64) -> String) {
+    let interval = |e: &Estimate, show: &dyn Fn(f64) -> String| {
+        let end = |v: Option<f64>| v.map_or("none".into(), show);
+        format!("{}, 95% CI [{}, {}]", show(e.value), end(e.ci_95_lower), end(e.ci_95_upper))
+    };
+    let percent = |v: f64| format!("{:.3}%", v * 100.0);
+    if let Some(r) = &seat.return_per_initial_bet {
+        let bet = seat.mean_initial_bet;
+        eprintln!("    per initial bet (mean {bet:.3}{}): {}", dollars(bet), interval(r, &percent));
+    }
+    if let Some((n0, score)) = seat.n0.as_ref().zip(seat.score.as_ref()) {
+        eprintln!("    N0: {} rounds", interval(n0, &|v| format!("{v:.0}")));
+        eprintln!("    SCORE: {}", interval(score, &|v| format!("{v:.2}")));
+    }
+    if let Some(s) = &seat.sessions {
+        eprintln!("    {} sessions of {:.0} rounds on average", s.count, s.mean_rounds);
+        eprintln!("    risk of ruin: {}", interval(&s.risk_of_ruin, &percent));
+        let units = |v: f64| format!("{v:.2}{}", dollars(v));
+        eprintln!("    mean drawdown: {}", interval(&s.mean_drawdown, &units));
+    }
 }
 
 /// [FR-RUN-015]

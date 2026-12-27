@@ -46,3 +46,37 @@ fn bench_prints_rounds_per_second() {
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(text.starts_with("dealer_mimic: ") && text.contains(" rounds/sec"), "{text}");
 }
+
+/// The dollar value adds dollars to what is shown and changes nothing else.
+/// [FR-BET-009] [FR-BET-010]
+#[test]
+fn run_reports_betting_results_and_dollars() {
+    let run = |name: &str, betting: &str| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let text = format!(
+            "[experiment]\nname = \"m\"\nrounds = 5000\nseed = 1\nchunk_rounds = 1000\n{betting}\n\
+             [bankroll]\nunits = 30\nsession_rounds = 100\n[[seats]]\nstrategy = \"book_card\"\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let out = bjsim(&["run", path.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let manifest = bj_sim::Manifest::from_json(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        (stderr(&out), manifest)
+    };
+    let (units, plain) = run("units.toml", "");
+    let (dollars, priced) = run("dollars.toml", "[betting]\ndollars_per_unit = 25");
+    for text in [&units, &dollars] {
+        assert!(text.contains("per initial bet (mean 1.000") && text.contains("50 sessions of"), "{text}");
+        assert!(text.contains("risk of ruin: ") && text.contains("mean drawdown: "), "{text}");
+    }
+    assert!(!units.contains('$'), "{units}");
+    let drawdown = plain.seats[0].sessions.as_ref().unwrap().mean_drawdown.value;
+    assert!(dollars.contains(&format!("mean drawdown: {drawdown:.2} (${:.2})", 25.0 * drawdown)), "{dollars}");
+    assert_eq!(priced.experiment.dollars_per_unit, Some(25.0));
+    let seats = |m: &bj_sim::Manifest| serde_json::to_string(&m.seats).unwrap();
+    assert_eq!(seats(&plain), seats(&priced));
+
+    let bad = Path::new(env!("CARGO_TARGET_TMPDIR")).join("free.toml");
+    std::fs::write(&bad, "[experiment]\nname = \"m\"\nrounds = 10\nseed = 1\n[betting]\ndollars_per_unit = 0\n[[seats]]\nstrategy = \"book_card\"\n").unwrap();
+    assert!(stderr(&bjsim(&["validate", bad.to_str().unwrap()])).contains("dollars_per_unit"));
+}

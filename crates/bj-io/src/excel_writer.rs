@@ -158,7 +158,7 @@ fn write_overview_sheet(
         sheet.write_number_with_format(row, 7, return_per_wagered, &d6)?;
 
         sheet.write_number_with_format(row, 8, acc.net.std_dev(), &d6)?;
-        let ci_half = acc.net.ci_95_half();
+        let ci_half = acc.mean_net_ci_half();
         sheet.write_number_with_format(row, 9, acc.net.mean - ci_half, &d6)?;
         sheet.write_number_with_format(row, 10, acc.net.mean + ci_half, &d6)?;
 
@@ -568,7 +568,7 @@ fn write_sweep_sheet(
                 };
             }
             let c = first_metric;
-            let ci = acc.net.ci_95_half();
+            let ci = acc.mean_net_ci_half();
             // The return and its CI are per initial bet. The CI takes the mean bet
             // as given, which is exact for flat bets only. [FR-BET-008]
             let bet = acc.mean_initial_bet();
