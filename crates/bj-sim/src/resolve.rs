@@ -195,7 +195,7 @@ fn resolve_unwrapped(
                     )));
                 }
             };
-            Ok(Box::new(OracleHoleStrategy::new(rules, mode)))
+            Ok(Box::new(OracleHoleStrategy::with_insurance(rules, mode, insurance)))
         }
         "oracle_shoe" => {
             Ok(Box::new(OracleShoeStrategy::with_objective(oracle_objective(&seat.params)?)))

@@ -226,6 +226,10 @@ highest. Two modes:
 
 Insurance/even-money: accepts exactly when the hole card reveals dealer BJ.
 
+Asked about early surrender, it weighs giving up half a bet against what follows
+a refusal: a dealer blackjack then costs the bet, less what insurance pays if the
+seat will take it (`FR-STRAT-017`).
+
 When the hole card is `None` (ENHC rules — no hole card dealt yet), falls back
 to probabilistic `dealer_dist` with peek conditioning, like basic strategy.
 
@@ -283,7 +287,8 @@ declines insurance except the oracles, `random` (`FR-STRAT-019`) and the
 count-based strategies below.
 
 Strategies that weigh declining early surrender against what follows count the
-insurance the setting will take (`FR-STRAT-025`, `FR-STRAT-026`).
+insurance the setting will take (`FR-STRAT-015`, `FR-STRAT-025`,
+`FR-STRAT-026`).
 
 It does not govern even money, and giving a seat both `insurance` and
 `p_insurance` is an error at load.
