@@ -5,6 +5,7 @@ use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 use bj_core::Table;
+use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 /// Per-seat RNG, seeded from chunk seed + seat index.
@@ -68,6 +69,11 @@ pub struct OracleContext {
     pub my_seat: usize,
 }
 
+/// For strategies that take an RNG and never draw from it.
+fn unused_rng() -> SeatRng {
+    SeatRng::seed_from_u64(0)
+}
+
 /// A playing strategy. Implementations must be `Send + Clone`.
 pub trait Strategy: Send + CloneStrategy {
     fn id(&self) -> &str;
@@ -80,6 +86,27 @@ pub trait Strategy: Send + CloneStrategy {
 
     fn even_money(&mut self, _view: &InsuranceView, _rng: &mut SeatRng) -> bool {
         false
+    }
+
+    /// The chance that `decide` picks this action in this state. A recorded
+    /// decision carries it, so that a model can correct for how often each action
+    /// was tried. [FR-IO-020]
+    ///
+    /// The default asks again, which is right for a strategy that never draws from
+    /// its RNG; one that does must override it, and a wrapper must ask its base.
+    /// A strategy with `SHOE_ORDER` needs its context set first, as for `decide`.
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        f64::from(self.decide(view, &mut unused_rng()) == action)
+    }
+
+    /// The chance that `insurance` takes it. See `action_probability`.
+    fn insurance_probability(&mut self, view: &InsuranceView) -> f64 {
+        f64::from(self.insurance(view, &mut unused_rng()))
+    }
+
+    /// The chance that `even_money` takes it. See `action_probability`.
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        f64::from(self.even_money(view, &mut unused_rng()))
     }
 
     fn privileges(&self) -> Privileges {

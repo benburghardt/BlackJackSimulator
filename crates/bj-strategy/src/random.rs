@@ -55,6 +55,19 @@ impl Strategy for RandomStrategy {
         rng.gen_bool(self.p_insurance)
     }
 
+    // [FR-IO-020]
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        uniform_probability(view.allowed, action)
+    }
+
+    fn insurance_probability(&mut self, _view: &InsuranceView) -> f64 {
+        self.p_insurance
+    }
+
+    fn even_money_probability(&mut self, _view: &InsuranceView) -> f64 {
+        self.p_insurance
+    }
+
     fn privileges(&self) -> Privileges {
         Privileges::NONE
     }
@@ -62,6 +75,15 @@ impl Strategy for RandomStrategy {
     // [FR-STRAT-025]
     fn is_predictable(&self) -> bool {
         false
+    }
+}
+
+/// The chance that `pick_random_legal` picks this action. [FR-IO-020]
+pub fn uniform_probability(allowed: AllowedActions, action: Action) -> f64 {
+    if allowed.is_allowed(action) {
+        1.0 / allowed.bits().count_ones() as f64
+    } else {
+        0.0
     }
 }
 

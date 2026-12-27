@@ -28,6 +28,11 @@ impl NoisyStrategy {
     pub fn new(base: Box<dyn Strategy>, error_rate: f64) -> Self {
         Self { base, error_rate }
     }
+
+    /// The chance of a yes, given the base's.
+    fn flipped(&self, base: f64) -> f64 {
+        (1.0 - self.error_rate) * base + self.error_rate * (1.0 - base)
+    }
 }
 
 impl Strategy for NoisyStrategy {
@@ -71,6 +76,27 @@ impl Strategy for NoisyStrategy {
         } else {
             self.base.even_money(view, rng)
         }
+    }
+
+    // [FR-IO-020]
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        let others = view.allowed.bits().count_ones() as f64 - 1.0;
+        if others < 1.0 || !view.allowed.is_allowed(action) {
+            return f64::from(view.allowed.is_allowed(action));
+        }
+        // An error replaces any other base action by this one, one time in `others`.
+        let base = self.base.action_probability(view, action);
+        (1.0 - self.error_rate) * base + self.error_rate * (1.0 - base) / others
+    }
+
+    fn insurance_probability(&mut self, view: &InsuranceView) -> f64 {
+        let base = self.base.insurance_probability(view);
+        self.flipped(base)
+    }
+
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        let base = self.base.even_money_probability(view);
+        self.flipped(base)
     }
 
     fn privileges(&self) -> Privileges {
