@@ -218,6 +218,7 @@ fn fr_bet_006_sessions_follow_the_layout() {
             let s = &a.sessions;
             assert_eq!((s.totals.count, s.ruined, a.total_rounds), (e.sessions, e.ruined, e.rounds));
             assert_eq!((s.totals.count, a.round_totals.count), (250, e.rounds));
+            assert_eq!(a.shoe_net.count, 0, "finished shoes are a biased sample");
             close(s.totals.net, e.net);
             close(a.round_totals.net, e.net);
             close(s.totals.bets, e.bets);

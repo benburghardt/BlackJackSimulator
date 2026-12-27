@@ -94,10 +94,8 @@ impl Betting {
         self.scheduled
     }
 
-    /// Whether the last round ended a session. The next one starts at the next
-    /// `shuffle_if_due`.
-    pub fn session_over(&self) -> bool {
-        self.session_over
+    pub fn has_bankroll(&self) -> bool {
+        self.bankroll.is_some()
     }
 
     /// Shuffle if the cut card is out or a session starts. The first session

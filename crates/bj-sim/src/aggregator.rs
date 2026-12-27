@@ -142,7 +142,7 @@ impl SessionAccumulator {
 pub struct SeatAccumulator {
     pub net: WelfordAccumulator,
     /// Total net of each shoe played to its cut card. A chunk's last shoe is
-    /// left out when the chunk, or a bankroll session, stops short of the cut.
+    /// left out when the chunk stops short of the cut. Empty with a bankroll.
     /// [FR-STRAT-025]
     pub shoe_net: WelfordAccumulator,
     /// One sample per round played. [FR-BET-009]

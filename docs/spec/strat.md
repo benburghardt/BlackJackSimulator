@@ -396,7 +396,8 @@ training data.
   including the shipped value-of-information experiments (`FR-RUN-014`).
 - `shoe` is the ceiling per shoe, not strictly per round, so results report
   both net per round and net per shoe. A shoe cut short by the end of a chunk
-  is left out of the per-shoe figure.
+  is left out of the per-shoe figure, and with a bankroll there is none
+  (`FR-BET-006`).
 - A round that ends at or past the cut ends the plan: the next shoe is unknown.
   So does one that runs out of cards and reshuffles (`FR-ENGINE-009`), though
   the oracle foresees the refilled cards for the rest of that round.

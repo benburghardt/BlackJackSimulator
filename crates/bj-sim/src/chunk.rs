@@ -112,9 +112,7 @@ pub fn run_chunk(
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
 
     let mut shoe_id: u32 = 0;
-    // This shoe so far, per seat.
-    let mut shoe_net = vec![0.0; num_seats];
-    let mut shoe_rounds = vec![0u32; num_seats];
+    let mut shoe_net = vec![0.0; num_seats]; // this shoe so far, per seat
 
     // Per-hand decision counters: [seat][hand_idx] -> count.
     // Reset per round.
@@ -290,7 +288,6 @@ pub fn run_chunk(
                         acc.net.push(seat_result.total_net);
                         acc.round_totals.push(seat_result.total_net, seat_result.bet);
                         shoe_net[seat_idx] += seat_result.total_net;
-                        shoe_rounds[seat_idx] += 1;
                         acc.total_rounds += 1;
                         acc.total_hands += seat_result.hands.len() as u64;
                         acc.total_wagered += seat_result
@@ -413,18 +410,12 @@ pub fn run_chunk(
             }
         }
 
-        // [FR-STRAT-025]
-        if table.needs_shuffle() {
-            for ((acc, net), rounds) in accumulators.iter_mut().zip(&mut shoe_net).zip(&mut shoe_rounds) {
-                if std::mem::take(rounds) > 0 {
-                    acc.shoe_net.push(*net);
-                }
-                *net = 0.0;
+        // With a bankroll only seats that were not ruined finish a shoe, so the
+        // finished ones would show a gain in a losing game. [FR-STRAT-025]
+        if table.needs_shuffle() && !betting.has_bankroll() {
+            for (acc, net) in accumulators.iter_mut().zip(&mut shoe_net) {
+                acc.shoe_net.push(std::mem::take(net));
             }
-        } else if betting.session_over() {
-            // The next session's shuffle takes this shoe away unfinished.
-            shoe_net.fill(0.0);
-            shoe_rounds.fill(0);
         }
     }
 

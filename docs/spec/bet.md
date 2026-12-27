@@ -139,8 +139,9 @@ bankroll configured, funds are unlimited and there are no sessions.
   seats go broke.
 - An experiment without a bankroll gives the same results as before M13.
 
-**Notes:** Net per shoe (`FR-STRAT-025`) leaves out a shoe that the end of a
-session cuts short.
+**Notes:** With a bankroll there is no net per shoe (`FR-STRAT-025`). Only seats
+that were not ruined finish a shoe, so finished shoes would show a gain even in
+a losing game.
 
 **Depends on:** `FR-RUN-003`, `FR-RUN-004`
 **Decision:** [ADR-0008](../decisions/0008-bankroll-as-independent-sessions.md)
