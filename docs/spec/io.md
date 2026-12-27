@@ -31,8 +31,8 @@ actions, outcome, net, and count state at round start.
 
 **Status:** active
 
-`bj-io` writes one row per decision point matching SPEC §9.2 schema: 24 columns
-including hand state, allowed actions, chosen action, book reference action,
+`bj-io` writes one row per decision point matching SPEC §9.2 schema: 25 columns,
+starting with `config_id` (the sweep point), including hand state, allowed actions, chosen action, book reference action,
 remaining shoe composition, and final net labels.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.

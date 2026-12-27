@@ -77,7 +77,7 @@ impl RoundCollector {
         }
     }
 
-    /// Tag every hand row with the sweep point it belongs to. [FR-RUN-011]
+    /// Tag every row with the sweep point it belongs to. [FR-RUN-011]
     pub fn with_config_id(mut self, config_id: u32) -> Self {
         self.config_id = config_id;
         self
@@ -358,6 +358,7 @@ impl RoundCollector {
                 .unwrap_or((0.0, 0.0));
 
             self.decision_rows.push(DecisionRow {
+                config_id: self.config_id,
                 chunk_id: pd.chunk_id,
                 round_in_chunk: pd.round_in_chunk,
                 seat: pd.seat,

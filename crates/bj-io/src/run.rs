@@ -342,6 +342,36 @@ excel_summary = true
         assert_eq!(idx["points"].as_array().unwrap().len(), 4);
     }
 
+    // [FR-RUN-011] [FR-IO-002] Merged points stay distinguishable in both tables.
+    #[test]
+    fn sweep_rows_carry_their_config_id() {
+        use arrow::array::{Array, UInt32Array};
+        let tmp = tempfile::tempdir().unwrap();
+        let text = sweep_text(tmp.path())
+            .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"")
+            .replace("excel_summary = true", "");
+        let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        for p in &out.points {
+            for table in ["hands", "decisions"] {
+                let part = p.output_dir.as_ref().unwrap().join(table).join("part-000001");
+                let file = std::fs::File::open(part.with_extension("parquet")).unwrap();
+                let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                for batch in reader {
+                    let batch = batch.unwrap();
+                    let ids = batch.column_by_name("config_id").expect(table);
+                    let ids = ids.as_any().downcast_ref::<UInt32Array>().unwrap();
+                    assert!(ids.len() > 0 && ids.values().iter().all(|&id| id == p.point.config_id));
+                }
+                let mut csv = csv::Reader::from_path(part.with_extension("csv")).unwrap();
+                assert_eq!(&csv.headers().unwrap()[0], "config_id");
+                assert!(csv.records().all(|r| r.unwrap()[0] == p.point.config_id.to_string()));
+            }
+        }
+    }
+
     // [FR-IO-016] Each sweep point logs its own table, and asking for events alone writes output.
     #[test]
     fn events_override_writes_a_playable_log_per_point() {

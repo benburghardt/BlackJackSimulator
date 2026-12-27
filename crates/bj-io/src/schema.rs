@@ -49,6 +49,7 @@ pub fn hands_schema() -> Schema {
 /// Arrow schema for the decisions table (SPEC §9.2). [FR-IO-002]
 pub fn decisions_schema() -> Schema {
     Schema::new(vec![
+        Field::new("config_id", DataType::UInt32, false),
         Field::new("chunk_id", DataType::UInt32, false),
         Field::new("round_in_chunk", DataType::UInt32, false),
         Field::new("seat", DataType::UInt8, false),
@@ -96,6 +97,6 @@ mod tests {
     #[test]
     fn decisions_schema_field_count() {
         let s = decisions_schema();
-        assert_eq!(s.fields().len(), 24);
+        assert_eq!(s.fields().len(), 25);
     }
 }

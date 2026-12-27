@@ -87,7 +87,7 @@ pub fn write_decisions_csv(path: &Path, rows: &[DecisionRow]) -> Result<(), IoEr
     let mut wtr = csv::Writer::from_path(path)?;
 
     wtr.write_record([
-        "chunk_id", "round_in_chunk", "seat", "hand_idx", "decision_idx",
+        "config_id", "chunk_id", "round_in_chunk", "seat", "hand_idx", "decision_idx",
         "strategy_id", "p_total", "p_soft", "p_pair", "p_num_cards",
         "p_cards", "dealer_up", "is_split_hand", "split_depth",
         "allowed_mask", "action", "book_action", "basic_action",
@@ -97,6 +97,7 @@ pub fn write_decisions_csv(path: &Path, rows: &[DecisionRow]) -> Result<(), IoEr
 
     for r in rows {
         wtr.write_record(&[
+            r.config_id.to_string(),
             r.chunk_id.to_string(),
             r.round_in_chunk.to_string(),
             r.seat.to_string(),

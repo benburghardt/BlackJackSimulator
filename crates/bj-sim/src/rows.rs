@@ -48,6 +48,8 @@ pub struct HandRow {
 /// One row per decision point. SPEC §9.2
 #[derive(Debug, Clone)]
 pub struct DecisionRow {
+    /// Sweep point this row belongs to; 0 for a run without a sweep.
+    pub config_id: u32,
     pub chunk_id: u32,
     pub round_in_chunk: u32,
     pub seat: u8,
