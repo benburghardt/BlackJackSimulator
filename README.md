@@ -51,6 +51,7 @@ crates/
   bj-viz/        Visualizer desktop app (Tauri 2; frontend in ui/)
 strategies/      Chart files (TOML)
 experiments/     Experiment config files (TOML)
+notebooks/       Example notebook, and the script that finds basic strategy
 docs/            Documentation set
   spec/          Requirements by domain
   decisions/     Architecture decision records

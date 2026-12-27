@@ -86,7 +86,7 @@ cd crates/bj-viz && cargo tauri dev
 
 # Python bindings (from the repo root; .venv is git-ignored)
 python -m venv .venv && .venv/Scripts/python -m pip install maturin pandas
-.venv/Scripts/python -m pip install -e crates/bj-py
+.venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym,notebook]"    # extras are optional; tests that need a missing one are skipped
 .venv/Scripts/python -m unittest discover -s crates/bj-py/tests
 ```
 
