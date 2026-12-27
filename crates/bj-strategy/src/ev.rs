@@ -492,65 +492,59 @@ pub struct ActionEvs {
     pub surrender: Option<f64>,
 }
 
-/// Compute the best action and its EV for a non-pair hand.
-pub fn best_action(
+impl ActionEvs {
+    /// Add `weight` times another hand's EVs, for averaging over the hands that
+    /// share a chart cell. Start from `ActionEvs::ZERO`.
+    pub fn add_weighted(&mut self, other: &ActionEvs, weight: f64) {
+        let add = |a: Option<f64>, b: Option<f64>| Some(a.unwrap_or(0.0) + weight * b?);
+        self.stand += weight * other.stand;
+        self.hit += weight * other.hit;
+        self.double = add(self.double, other.double);
+        self.surrender = add(self.surrender, other.surrender);
+    }
+
+    pub const ZERO: ActionEvs = ActionEvs { stand: 0.0, hit: 0.0, double: None, surrender: None };
+
+    /// Cell code of the best action, with the better of hit and stand to fall
+    /// back on.
+    pub fn best_code(&self) -> CellCode {
+        let hit_over_stand = self.hit >= self.stand;
+        let mut best_ev = self.stand;
+        let mut code = CellCode::S;
+
+        if self.hit > best_ev {
+            best_ev = self.hit;
+            code = CellCode::H;
+        }
+        if let Some(dbl) = self.double.filter(|&dbl| dbl > best_ev) {
+            best_ev = dbl;
+            code = if hit_over_stand { CellCode::Dh } else { CellCode::Ds };
+        }
+        if self.surrender.is_some_and(|surr| surr > best_ev) {
+            code = if hit_over_stand { CellCode::Rh } else { CellCode::Rs };
+        }
+        code
+    }
+}
+
+/// EVs of every action but splitting on a two-card hand.
+pub fn action_evs(
     player: PlayerState,
     comp: &Composition,
     up_value: u8,
     dd: &DealerDist,
     rules: &Rules,
     player_cache: &mut PlayerCache,
-) -> (CellCode, ActionEvs) {
-    let best_total = player.best_total();
-    let stand_ev = ev_stand(best_total, dd);
-    let hit_ev = ev_hit(player, comp, dd, rules, player_cache);
-
-    let can_double = player.num_cards == 2
-        && double_allowed_for_total(player.hard_total, player.is_soft, rules);
-    let double_ev = if can_double {
-        Some(ev_double(player, comp, dd, rules))
-    } else {
-        None
-    };
-
-    let surrender_ev = if player.num_cards == 2 {
-        surrender_value(comp, up_value, rules)
-    } else {
-        None
-    };
-
-    let evs = ActionEvs {
-        stand: stand_ev,
-        hit: hit_ev,
-        double: double_ev,
-        surrender: surrender_ev,
-    };
-
-    // Find the best action.
-    let mut best_ev = stand_ev;
-    let mut code = CellCode::S;
-
-    if hit_ev > best_ev {
-        best_ev = hit_ev;
-        code = CellCode::H;
+) -> ActionEvs {
+    let two_cards = player.num_cards == 2;
+    let can_double =
+        two_cards && double_allowed_for_total(player.hard_total, player.is_soft, rules);
+    ActionEvs {
+        stand: ev_stand(player.best_total(), dd),
+        hit: ev_hit(player, comp, dd, rules, player_cache),
+        double: can_double.then(|| ev_double(player, comp, dd, rules)),
+        surrender: if two_cards { surrender_value(comp, up_value, rules) } else { None },
     }
-
-    if let Some(dbl) = double_ev {
-        if dbl > best_ev {
-            best_ev = dbl;
-            // Dh if hit > stand fallback, Ds if stand > hit fallback
-            code = if hit_ev >= stand_ev { CellCode::Dh } else { CellCode::Ds };
-        }
-    }
-
-    if let Some(surr) = surrender_ev {
-        if surr > best_ev {
-            // Rh if hit is next best non-surrender, Rs if stand is
-            code = if hit_ev >= stand_ev { CellCode::Rh } else { CellCode::Rs };
-        }
-    }
-
-    (code, evs)
 }
 
 /// EV of splitting a pair.
@@ -633,8 +627,7 @@ pub fn pair_cell_code(
         num_cards: 2,
     };
 
-    let (non_split_code, non_split_evs) =
-        best_action(player, comp, up_value, dd, rules, player_cache);
+    let non_split_evs = action_evs(player, comp, up_value, dd, rules, player_cache);
 
     let split_ev = ev_split(pair_value, comp, up_value, dd, rules, player_cache);
 
@@ -678,7 +671,7 @@ pub fn pair_cell_code(
     }
 
     // 3. Otherwise use non-split code
-    non_split_code
+    non_split_evs.best_code()
 }
 
 #[cfg(test)]
