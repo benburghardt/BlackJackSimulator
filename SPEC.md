@@ -561,9 +561,12 @@ The original design constraints on Phase 1, with what has since been approved.
 
 ---
 
-## 16. Assumptions to confirm (Ben)
+## 16. Confirmed assumptions
+
+Confirmed by the owner on 2026-12-26.
+
 1. The card's "8-3" row means hard 5–8.
 2. Insurance is a separate 0.5-unit side bet, included in the seat's round net and reported separately.
 3. "Return" in headline metrics means net per **initial** bet (the standard house-edge definition). Return per unit actually wagered is also reported.
-4. Counting system: Hi-Lo only. Running count and true count are recorded. (Confirmed by the owner, 2026-12-26.)
-5. Suits are not modeled in Phase 1.
+4. Counting system: Hi-Lo only. Running count and true count are recorded.
+5. Suits are not modeled.
