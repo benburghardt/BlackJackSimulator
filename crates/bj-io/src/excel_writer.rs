@@ -31,13 +31,13 @@ pub fn write_summary(
     write_betting_sheet(&mut workbook, manifest, seat_accumulators)?;
     write_compare_sheet(&mut workbook, seat_accumulators, excel_accumulators, &manifest.seats)?;
 
-    // One EV_by_situation sheet per seat. [FR-IO-011]
+    // One EV_seat<i>_<strategy> sheet per seat. [FR-IO-011]
     for (i, ea) in excel_accumulators.iter().enumerate() {
         let strategy_id = &manifest.seats[i].strategy_id;
         write_ev_by_situation_sheet(&mut workbook, ea, strategy_id, i)?;
     }
 
-    // Action_EV only for explore seats. [FR-IO-012]
+    // ActionEV_s<i>_<strategy> only for explore seats. [FR-IO-012]
     for (i, ea) in excel_accumulators.iter().enumerate() {
         if ea.action_ev.is_some() {
             let strategy_id = &manifest.seats[i].strategy_id;
@@ -329,7 +329,7 @@ fn excludes_zero(e: Estimate) -> bool {
     e.ci_95_lower.is_some_and(|l| l > 0.0) || e.ci_95_upper.is_some_and(|u| u < 0.0)
 }
 
-/// EV_by_situation sheet: grid of mean net by (start_class × dealer_up). [FR-IO-011]
+/// EV_seat<i>_<strategy> sheet: grid of mean net by (start_class × dealer_up). [FR-IO-011]
 fn write_ev_by_situation_sheet(
     workbook: &mut Workbook,
     ea: &ExcelAccumulator,
@@ -410,7 +410,7 @@ fn write_ev_by_situation_sheet(
     Ok(())
 }
 
-/// Action_EV sheet for explore seats: EV per initial bet of each action in each
+/// ActionEV_s<i>_<strategy> sheet for explore seats: EV per initial bet of each action in each
 /// situation. [FR-IO-012]
 fn write_action_ev_sheet(
     workbook: &mut Workbook,

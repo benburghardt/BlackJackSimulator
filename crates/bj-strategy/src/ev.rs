@@ -362,7 +362,7 @@ pub fn ev_hit(
         if new_best > 21 {
             ev -= p; // bust
         } else {
-            // Player chooses optimally: max of stand, hit (and double if first two cards)
+            // The better of standing and hitting: after a hit, no other play is legal.
             let stand_ev = ev_stand(new_best, dd);
             let hit_ev = ev_hit_cached(new_state, comp, dd, rules, player_cache);
             ev += p * stand_ev.max(hit_ev);
@@ -385,7 +385,7 @@ fn ev_hit_cached(
         return ev_stand(21, dd); // already at 21, standing is forced
     }
 
-    let up_value = 0u8; // placeholder — not used in cache key for basic mode
+    let up_value = 0u8; // unused: a cache serves one composition and up-card
     let key = (player, up_value);
     if let Some(&cached) = cache.get(&key) {
         return cached;

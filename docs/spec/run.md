@@ -105,9 +105,9 @@ round/hand/wagered totals.
 
 **Status:** active
 
-`run_experiment()` splits rounds into chunks, dispatches via
-`rayon::par_iter().map_init().reduce()`. Each chunk resolves strategies
-per-thread to avoid Sync requirements. Merge via accumulator reduction.
+A run is split into chunks that threads take in order until none are left.
+Their results are merged strictly in chunk order, whichever thread finishes
+first, so the totals agree to the last digit (`NFR-RUN-002`).
 
 **Acceptance:** Determinism test passes (1 thread vs 4 threads identical).
 

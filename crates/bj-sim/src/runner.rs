@@ -79,8 +79,8 @@ pub fn run_experiment(
     let wants_excel = config.output.excel_summary;
     let sample_every = config.output.sample_every;
 
-    // Resolve strategies once to validate and get IDs, then resolve per-chunk
-    // since Box<dyn Strategy> is Send+Clone but not Sync.
+    // Resolved here to validate and get IDs, and again in each thread, since
+    // Box<dyn Strategy> is Send+Clone but not Sync.
     let strategy_ids: Vec<String> =
         resolve_seats(config)?.iter().map(|s| s.id().to_string()).collect();
     Betting::from_config(config)?;

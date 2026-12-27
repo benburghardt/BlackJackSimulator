@@ -39,7 +39,6 @@ static COMPUTED_CHART_CACHE: std::sync::LazyLock<
 fn rules_hash(rules: &Rules) -> u64 {
     use std::hash::{Hash, Hasher};
     use std::collections::hash_map::DefaultHasher;
-    // Hash the serialized form for simplicity.
     let mut h = DefaultHasher::new();
     // Hash each field that affects the computed chart.
     rules.decks.hash(&mut h);

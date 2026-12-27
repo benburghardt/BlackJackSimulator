@@ -45,7 +45,7 @@ docs/            Documentation set
 Requirements are tagged in the code. To locate any behavior:
 
 ```bash
-grep -rn "\[FR-ENGINE-003\]" crates/ tests/
+grep -rn "\[FR-ENGINE-003\]" crates/
 ```
 
 ## Conventions

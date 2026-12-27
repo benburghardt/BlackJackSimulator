@@ -408,7 +408,7 @@ pub fn run_chunk(
                                     ea[seat_idx].situation_net[class_idx][d_col]
                                         .push(situation_net);
 
-                                    // Action_EV for explore seats. [FR-IO-012]
+                                    // The action EVs of explore seats. [FR-IO-012]
                                     if let Some(ref mut aev) = ea[seat_idx].action_ev {
                                         if declined[seat_idx] {
                                             aev[class_idx][d_col][DECLINED].push(situation_net);

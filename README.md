@@ -22,8 +22,8 @@ and reports confidence intervals so noise isn't mistaken for signal.
 ### Build
 
 ```bash
-git clone <repo-url>
-cd bjsim
+git clone https://github.com/benburghardt/BlackJackSimulator.git
+cd BlackJackSimulator
 cargo build --release
 ```
 

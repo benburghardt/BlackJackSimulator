@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn hard_total_simple() {
-        let h = hand(&[TEN, SIX]); // 10 + 7 (wait, SIX=5 → value 6)
+        let h = hand(&[TEN, SIX]); // 10 + 6
         assert_eq!(h.hard_total(), 16);
         assert_eq!(h.best_total(), 16);
         assert!(!h.is_soft());
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn soft_hand() {
-        let h = hand(&[ACE, SIX]); // 1 + 7 = 7, soft 17
+        let h = hand(&[ACE, SIX]); // 1 + 6 = 7, soft 17
         assert_eq!(h.hard_total(), 7);
         assert_eq!(h.best_total(), 17);
         assert!(h.is_soft());
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn soft_bust_becomes_hard() {
-        // A + 6 + 8 = hard 15 (ace can't be 11: 11+7+9=27)
+        // A + 6 + 8 = hard 15 (ace can't be 11: 11+6+8=25)
         let h = hand(&[ACE, SIX, EIGHT]);
         assert_eq!(h.hard_total(), 15);
         assert_eq!(h.best_total(), 15);

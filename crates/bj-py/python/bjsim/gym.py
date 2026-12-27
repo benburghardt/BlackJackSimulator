@@ -6,7 +6,8 @@
     action = env.action_space.sample(info["action_mask"])
     obs, reward, terminated, truncated, info = env.step(action)
 
-Needs the ``gym`` extra: ``pip install bjsim[gym]``.
+Needs the ``gym`` extra: ``pip install -e "crates/bj-py[gym]"``, from the
+repository root.
 """
 
 from __future__ import annotations
