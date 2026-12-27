@@ -442,7 +442,8 @@ decks, late surrender, double after split, 75% penetration and one seat (about
 
 At flat bets that is too small to see in ordinary run lengths (SPEC §1.3), so
 the ignored release tests compare the two strategies' EVs decision by decision.
-They also measure speed: roughly 2,000–3,000 rounds per second on one thread.
+They also measure speed: about 3,500 rounds per second on one thread at best,
+and 1,000–2,500 while other builds shared the machine.
 
 The published split columns come from another approximation. Where splitting is
 the right play they agree within 0.001.
