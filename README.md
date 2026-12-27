@@ -121,6 +121,24 @@ obs = env.reset()
 obs, reward, done, info = env.step("H")
 ```
 
+`bjsim.gym` offers the same seat as a Gymnasium environment, with insurance and a
+mask of the legal actions. It needs the `gym` extra.
+
+```python
+import gymnasium, bjsim.gym
+env = gymnasium.make("bjsim/Blackjack-v0", rules={"decks": 6})
+obs, info = env.reset(seed=1)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample(info["action_mask"]))
+```
+
+`notebooks/explore_a_run.ipynb` looks at a run's history and then finds basic
+strategy from the outcomes of random play. It needs the `notebook` extra:
+
+```bash
+.venv/Scripts/python -m pip install -e "crates/bj-py[notebook]"
+.venv/Scripts/jupyter lab notebooks/explore_a_run.ipynb
+```
+
 ### Replay a specific round
 
 For a sweep, point `--run` at the point's directory (`my_sweep/point-003`).

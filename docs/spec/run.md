@@ -309,14 +309,18 @@ the time, so the two differ under those rules.
 
 ### FR-RUN-018 — An example Python notebook loads and explores a run's output
 
-**Status:** draft
+**Status:** active
 
-The notebook runs from a fresh install of the package with its optional
-extras: `pyarrow` to read Parquet, Jupyter to run it and `matplotlib` to draw.
+`notebooks/explore_a_run.ipynb` shows a run's results by strategy and by true
+count, and the bankroll through its sessions. It runs from a fresh install of the
+package with its optional extras (`notebook`): `pyarrow` to read Parquet, Jupyter
+to run it and `matplotlib` to draw. It is committed without output.
 
 It carries the first proof (`FR-IO-020`) by averaging outcomes per
 situation, without a trained model. It works back from the last play of a
 hand to the first, so that an early play is judged by the best later plays.
+The method is in `notebooks/discover_basic_strategy.py`, which also runs the
+proof at full size.
 
 **Depends on:** `FR-IO-019`, `FR-IO-020`
 

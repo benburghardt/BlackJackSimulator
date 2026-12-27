@@ -114,7 +114,7 @@
 | `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | active |
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
 | `FR-RUN-017` | Python offers a Gymnasium environment for playing decisions | active |
-| `FR-RUN-018` | An example Python notebook loads and explores a run's output | draft |
+| `FR-RUN-018` | An example Python notebook loads and explores a run's output | active |
 | `FR-RUN-019` | The manifest names the git commit of the simulator | active |
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
 | `FR-IO-018` | Overview reports agreement with basic_computed | active |

@@ -90,7 +90,7 @@ bjsim/
 │   ├── book_card.toml         # transcription of the provided card (Section 6.3)
 │   └── ...
 ├── experiments/               # example experiment configs
-└── python/                    # example notebooks, analysis helpers
+└── notebooks/                 # example notebook, analysis scripts
 ```
 
 ---
@@ -525,7 +525,7 @@ obs = env.reset()                # advances to the next NeedDecision for the "ag
 obs, reward, done, info = env.step(action)
 ```
 
-Phase 1 only needs to show that `Env` works using the state machine from Section 5.1. Gymnasium compatibility comes in M14 (`FR-RUN-017`).
+Phase 1 only needs to show that `Env` works using the state machine from Section 5.1. `bjsim.gym` puts the same seat behind the Gymnasium API (`FR-RUN-017`).
 
 ---
 

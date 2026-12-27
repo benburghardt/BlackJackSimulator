@@ -23,6 +23,7 @@ crates/
   bj-viz/        Phase 2 visualizer: Tauri shell (src/) + vanilla TS frontend (ui/); table logic is bj-sim::live and bj-sim::replay
 strategies/      Chart files (TOML); book_card.toml is the reference card
 experiments/     Experiment config files (TOML)
+notebooks/       Example notebook, and the script that finds basic strategy from recorded outcomes
 docs/            Documentation set
   spec/          Requirements by domain
   decisions/     Architecture decision records

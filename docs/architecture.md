@@ -159,7 +159,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 `src/lib.rs` converts values and releases the GIL. The public API (`run`,
 `RunResult`, `Env`) and the pandas dependency live in `python/bjsim/__init__.py`.
 Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
-crate is needed.
+crate is needed. `python/bjsim/gym.py` turns the features of `AgentEnv` into
+Gymnasium observations; nothing else imports `gymnasium`.
 
 ### bj-viz
 
