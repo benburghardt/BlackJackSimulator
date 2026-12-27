@@ -8,6 +8,8 @@ use bj_core::Table;
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
+use crate::bettor::BetLimits;
+
 /// Per-seat RNG, seeded from chunk seed + seat index.
 pub type SeatRng = Xoshiro256PlusPlus;
 
@@ -74,6 +76,19 @@ fn unused_rng() -> SeatRng {
     SeatRng::seed_from_u64(0)
 }
 
+/// The money side of the round about to be dealt, for a strategy that plans
+/// rounds ahead. [FR-BET-011]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoundMoney {
+    pub limits: BetLimits,
+    /// What the seat has, in units; infinite without a bankroll.
+    pub bankroll: f64,
+    /// What the seat's bettor asks for, before the bankroll limits it.
+    pub bettor_units: u32,
+    /// Rounds left in the session, this one included; `u64::MAX` without one.
+    pub rounds_left: u64,
+}
+
 /// A playing strategy. Implementations must be `Send + Clone`.
 pub trait Strategy: Send + CloneStrategy {
     fn id(&self) -> &str;
@@ -126,6 +141,15 @@ pub trait Strategy: Send + CloneStrategy {
     /// [FR-STRAT-025]
     fn needs_predictable_table(&self) -> bool {
         false
+    }
+
+    /// Called between rounds, before every deal, for strategies that need a
+    /// predictable table. Returns the seat's bet if the strategy chooses it, and
+    /// `None` to leave it to the seat's bettor. The context gives away the card
+    /// order, which a `Bettor` never sees. Wrappers must forward this.
+    /// [FR-BET-011]
+    fn plan_round(&mut self, _ctx: OracleContext, _money: &RoundMoney) -> Option<u32> {
+        None
     }
 
     fn on_event(&mut self, _event: &GameEvent) {}

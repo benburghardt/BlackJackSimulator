@@ -195,6 +195,7 @@ pub fn run_chunk(
         }
 
         // Begin round.
+        betting.plan_round(&table, &mut strats, &seat_rngs);
         let mut step = betting.begin_round(&mut table, &mut ());
         if collecting {
             if let Some(ref mut coll) = collector {

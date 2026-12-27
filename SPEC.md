@@ -1,14 +1,14 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M12 built; M13–M15 approved (Section 13)
+**Status:** M1–M13 built; M14–M15 approved (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Phase 1, the Phase 2 visualizer, the M11 corrections and the M12 strategies (M1–M12) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Phase 1, the Phase 2 visualizer, the M11 corrections, the M12 strategies and M13's betting (M1–M13) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
 - Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
@@ -24,7 +24,7 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 |---|---|---|
 | **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | Built (M1–M8); corrections and missing options in M11–M12 |
 | 2 | Visual display (Tauri desktop app) that plays and replays rounds | Built (M9–M10); completed in M15 |
-| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Approved (M13) |
+| 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Built (M13); workbook sheets and table columns in M14 |
 | 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment approved (M14); training and running models: future |
 
 ### 1.1 Phase 1 goals
@@ -301,7 +301,7 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 | `random` | Uniform over legal actions. Insurance with probability `p_insurance`. | `p_insurance` (default 0.5) |
 | `explore` | At a seat's **first** decision on its original two cards, takes a uniformly random legal action, then follows `base`, on split hands too. Scope `all` randomizes every play. Produces unbiased per-situation, per-action EV estimates, so basic strategy can be checked empirically. | `base`, `base_params`, `scope` = `first_decision` (default) \| `all` |
 | `oracle_hole` | Sees the dealer's hole card. Picks the action with the highest EV given the dealer's full two-card hand (Section 7). Takes insurance exactly when the dealer has blackjack (with US peek this affects only the insurance decision). | `mode` = `approx` \| `exact` |
-| `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`). | `objective` = `round` (default) \| `shoe`, `round_cost` (default 0, `shoe` only) |
+| `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`). | `objective` = `round` (default) \| `shoe`, `round_cost` (default 0, `shoe` only), `choose_bets` (default false, `shoe` only, `FR-BET-011`) |
 | `illustrious_18` | Basic strategy for the active rules, except for the 18 Hi-Lo deviations of Schlesinger's Illustrious 18, insurance among them (`FR-STRAT-024`). | |
 | `perfect_counter` | Knows the exact composition of the unseen cards, but no future card and not the hole card. Picks the action with the highest EV, and insures exactly when more than a third of the unseen cards are tens (`FR-STRAT-026`). | |
 

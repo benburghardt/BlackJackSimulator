@@ -133,7 +133,7 @@
 | `FR-BET-008` | Settlement scales with the hand's bet | active |
 | `FR-BET-009` | Results report risk of ruin, drawdown and return per initial bet | active |
 | `FR-BET-010` | Money can be shown in dollars per unit | active |
-| `FR-BET-011` | The oracle can choose its own bets | draft |
+| `FR-BET-011` | The oracle can choose its own bets | active |
 | `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | active |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | draft |
 | `FR-VIZ-009` | Viewer shows bets and bankrolls | draft |

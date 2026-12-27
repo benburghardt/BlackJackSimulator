@@ -57,6 +57,32 @@ fn validate_rejects_keys_that_nothing_reads() {
     assert!(error.contains("sweep point 0") && error.contains("error_rate"), "{error}");
 }
 
+/// Whether an oracle's bets can be planned is checked for every sweep point.
+/// [FR-RUN-015] [FR-RUN-009] [FR-BET-011]
+#[test]
+fn validate_checks_an_oracles_bets_at_every_sweep_point() {
+    let validate = |name: &str, seat: &str, sweep: &str| {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let text = format!(
+            "[experiment]\nname = 'o'\nrounds = 500\nseed = 1\nchunk_rounds = 500\n[bankroll]\n\
+             [[seats]]\nstrategy = 'oracle_shoe'\nobjective = 'shoe'\n{seat}\n[sweep]\n{sweep}\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let out = bjsim(&["validate", path.to_str().unwrap()]);
+        (out.status.success(), stderr(&out))
+    };
+    let sweep = "'seats[0].params.choose_bets' = [false, true]\n'betting.max_bet' = [4, 12]\n'bankroll.units' = [5, 200]";
+    let (valid, error) = validate("oracle.toml", "", sweep);
+    assert!(valid, "{error}");
+    for (name, seat, sweep, why) in [
+        ("oracle_kelly.toml", "", "'seats[0].params.bettor' = ['flat', 'kelly']", "every later bet"),
+        ("oracle_both.toml", "bettor = 'flat'", "'seats[0].params.choose_bets' = [false, true]", "only one"),
+    ] {
+        let (valid, error) = validate(name, seat, sweep);
+        assert!(!valid && error.contains(why) && error.contains("point 1"), "{error}");
+    }
+}
+
 // [FR-RUN-016]
 #[test]
 fn bench_prints_rounds_per_second() {

@@ -228,7 +228,8 @@ episodes always terminate.
 information (§14.5) is four files in `experiments/value_of_information/`,
 because seat strategies are not sweepable. `experiments/betting/` compares the
 bettors of `bet.md`: three files for the count spread, one per playing strategy,
-one for half Kelly and one for Martingale.
+one for half Kelly, one for Martingale and one for the oracle that chooses its
+bets (`FR-BET-011`).
 
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.

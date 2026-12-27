@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1–M12 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections and the M12 strategies. M13–M15 are approved and partly built; see [SPEC.md](SPEC.md) §13.
+**Status:** M1–M13 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections, the M12 strategies, and M13's bets and bankrolls. M14–M15 are approved and partly built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -93,8 +93,8 @@ ls my_sweep/              # point-000/ … point-005/, sweep.json, summary.xlsx
 
 ### Bets and bankrolls
 
-`experiments/betting/` compares flat bets with a count spread, half Kelly and
-Martingale, and reports return per initial bet, N0, SCORE and risk of ruin. The
+`experiments/betting/` compares flat bets with a count spread, half Kelly,
+Martingale and an oracle that chooses its bets, and reports return per initial bet, N0, SCORE and risk of ruin. The
 settings are in [bet.md](docs/spec/bet.md).
 
 ```bash
@@ -180,7 +180,6 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 
 ## Not built yet
 
-- Bets chosen by the oracle, the last of M13 ([bet.md](docs/spec/bet.md))
 - A Gymnasium environment and an example notebook, the rest of M14 ([run.md](docs/spec/run.md))
 
 ## Non-goals

@@ -465,12 +465,29 @@ fn folds_keep_shoes_and_sessions_whole() {
 
 #[test]
 fn tables_with_a_seat_that_sees_hidden_cards_are_marked() {
-    // [FR-IO-020]
-    for (other, sees) in [("oracle_hole", true), ("perfect_counter", false)] {
-        let c = config(50, "", "", &["strategy = \"random\"", &format!("strategy = \"{other}\"")]);
+    // [FR-IO-020] [FR-BET-011]
+    for (other, sees) in [
+        ("\"oracle_hole\"", true),
+        ("\"noisy\"\nerror_rate = 0.1\nbase = \"oracle_hole\"", true),
+        ("\"oracle_shoe\"", true),
+        ("\"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true", true),
+        ("\"perfect_counter\"", false),
+    ] {
+        let c = config(50, "", "", &["strategy = \"book_card\"", &format!("strategy = {other}")]);
         let rows = collect(&c, collector(&c));
-        assert!(rows.decision_rows.iter().all(|d| d.table_sees_hidden == sees));
+        assert!(rows.decision_rows.iter().all(|d| d.table_sees_hidden == sees), "{other}");
     }
+
+    // Its bets tell of the cards to come, which is why its rows need the mark.
+    let c = config(400, "", "", &["strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true"]);
+    let rows = collect(&c, collector(&c));
+    let won = |big: bool| {
+        let nets = rows.hand_rows.iter().filter(|h| (h.initial_bet > 1.0) == big).map(|h| h.net / h.initial_bet);
+        let (n, sum) = nets.fold((0.0, 0.0), |(n, s), x| (n + 1.0, s + x));
+        assert!(n > 30.0);
+        sum / n
+    };
+    assert!(won(true) > won(false) + 0.5);
 }
 
 /// Declined offers appear whether or not the dealer turned out to have blackjack,

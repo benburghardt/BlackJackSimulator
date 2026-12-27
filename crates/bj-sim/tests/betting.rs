@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use bj_core::{Action, Decision, GameEvent, Step, Table};
+use bj_core::{Action, Decision, GameEvent, Stake, Step, Table};
 use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::resolve::resolve_seats;
 use bj_sim::seed::{derive_chunk_seed, splitmix64};
@@ -256,7 +256,15 @@ fn nfr_bet_001_results_do_not_depend_on_threads() {
 #[test]
 fn nfr_bet_001_replay_reproduces_every_round() {
     let seats = [BOOK_FLAT_5, "strategy = \"oracle_shoe\"", "strategy = \"oracle_hole\"\nbettor = \"flat\""];
-    let config = load("rounds = 550\nchunk_rounds = 200", TIGHT, &seats).unwrap();
+    replay_reproduces(load("rounds = 550\nchunk_rounds = 200", TIGHT, &seats).unwrap());
+    // Bets planned with the plays, with and without a bankroll. [FR-BET-011]
+    let rounds = "rounds = 100\nchunk_rounds = 50";
+    replay_reproduces(load(rounds, TIGHT, &[BETTING_ORACLE]).unwrap());
+    replay_reproduces(load(rounds, TIGHT, &[SHOE_ORACLE_FLAT_5]).unwrap());
+    replay_reproduces(load(rounds, "", &[BETTING_ORACLE, BOOK_FLAT_5]).unwrap());
+}
+
+fn replay_reproduces(config: ExperimentConfig) {
     let (_, chunks) = run(&config);
     let run_replay = RunReplay::new(config).unwrap();
     for (&chunk, rows) in chunks.iter().rev() {
@@ -383,19 +391,209 @@ fn agent_environment_bets_like_a_run() {
     assert!(played > 500, "{played}");
 }
 
-/// A plan for the whole shoe does not follow the bankroll, so it is refused;
-/// planning one round does, and is not. [FR-BET-007] [FR-STRAT-025]
+const SHOE_ORACLE: &str = "strategy = \"oracle_shoe\"\nobjective = \"shoe\"";
+const SHOE_ORACLE_FLAT_5: &str =
+    "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nbettor = { type = \"flat\", units = 5 }";
+const BETTING_ORACLE: &str = "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true";
+
+/// A plan for the whole shoe follows only its own money, so with a bankroll the
+/// oracle must play alone; and it sets its own bets only as part of such a plan.
+/// [FR-BET-011] [FR-BET-007] [FR-STRAT-025]
 #[test]
-fn whole_shoe_oracle_rejects_a_bankroll() {
-    let oracle = |objective: &str| format!("strategy = \"oracle_shoe\"\nobjective = \"{objective}\"");
+fn whole_shoe_oracle_loads_only_where_its_plan_holds() {
     let rounds = "rounds = 1000\nchunk_rounds = 500";
-    let err = load(rounds, "[bankroll]", &[&oracle("shoe")]).unwrap_err();
-    assert!(err.contains("[bankroll]"), "{err}");
-    assert!(load(rounds, "[bankroll]", &[&oracle("round")]).is_ok());
-    assert!(load(rounds, "", &[&format!("{}\nbettor = \"flat\"", oracle("shoe"))]).is_ok());
+    let round = "strategy = \"oracle_shoe\"\nobjective = \"round\"";
+    let with = |seat: &str, param: &str| format!("{seat}\n{param}");
+    for (tables, seats) in [
+        ("[bankroll]", vec![SHOE_ORACLE]),
+        ("[bankroll]", vec![SHOE_ORACLE_FLAT_5]),
+        ("[bankroll]", vec![BETTING_ORACLE]),
+        ("[bankroll]", vec![&with(BETTING_ORACLE, "insurance = \"never\"")]),
+        ("[bankroll]", vec![round, BOOK]),
+        ("", vec![SHOE_ORACLE_FLAT_5, BOOK]),
+        ("", vec![BETTING_ORACLE, BOOK]),
+        ("", vec![&with(BETTING_ORACLE, "round_cost = 1.5")]),
+        ("", vec![&with(round, "choose_bets = false")]),
+        ("", vec![&with(SHOE_ORACLE, "bettor = \"spread\""), BOOK]),
+        ("", vec![&with(SHOE_ORACLE, "bettor = \"martingale\"")]),
+        ("", vec![BETTING_ORACLE, "strategy = \"book_card\"\nbettor = \"spread\""]),
+        ("[bankroll]", vec![&with(round, "bettor = \"kelly\"")]),
+    ] {
+        load(rounds, tables, &seats).unwrap_or_else(|e| panic!("{tables} {seats:?}: {e}"));
+    }
+    for (tables, seats, why) in [
+        ("[bankroll]", vec![SHOE_ORACLE, BOOK], "only alone"),
+        ("[bankroll]", vec![BOOK, BETTING_ORACLE], "only alone"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "round_cost = 1.5")], "round_cost"),
+        ("", vec![&with(round, "choose_bets = true")], "needs objective"),
+        ("", vec!["strategy = \"oracle_shoe\"\nchoose_bets = true"], "needs objective"),
+        ("", vec![&with(BETTING_ORACLE, "bettor = \"flat\"")], "only one"),
+        ("", vec![&with(SHOE_ORACLE, "choose_bets = 1")], "choose_bets"),
+        ("", vec![BETTING_ORACLE, "strategy = \"random\""], "cannot be predicted"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"spread\"")], "every later bet"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"kelly\"")], "every later bet"),
+        ("[bankroll]", vec![&with(SHOE_ORACLE, "bettor = \"martingale\"")], "every later bet"),
+        // Where nothing would read it, the option is unknown. [FR-RUN-002]
+        ("", vec![&with(BOOK, "choose_bets = true")], "unknown option 'choose_bets' for book_card"),
+        ("", vec!["strategy = \"oracle_hole\"\nchoose_bets = true"], "unknown option 'choose_bets'"),
+        ("", vec!["strategy = \"noisy\"\nbase = \"oracle_shoe\"\nchoose_bets = true"], "belongs in 'base_params'"),
+        (
+            "",
+            vec!["strategy = \"noisy\"\nbase = \"oracle_shoe\"\nbase_params = { objective = \"shoe\", choose_bets = true }"],
+            "cannot be predicted",
+        ),
+    ] {
+        let err = load(rounds, tables, &seats).unwrap_err();
+        assert!(err.contains(why), "expected {why:?} in {err}");
+    }
 }
 
-const EVERY_STRATEGY: [&str; 13] = [
+/// With unlimited funds a whole-shoe oracle counts every round alike, so a
+/// bettor that changes its bets changes only what each round is worth: the plays
+/// and the nets per unit are those of flat bets. [FR-STRAT-025] [FR-BET-003]
+/// [FR-BET-005] [FR-BET-011]
+#[test]
+fn shoe_oracle_plays_alike_whatever_its_bettor_bets() {
+    let hands = |bettor: &str| {
+        let seat = format!("{SHOE_ORACLE}\nbettor = \"{bettor}\"");
+        let config = load("rounds = 1500\nchunk_rounds = 500", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
+        let (_, chunks) = run(&config.unwrap());
+        let mut bets = std::collections::BTreeSet::new();
+        let hands: Vec<_> = chunks
+            .values()
+            .flatten()
+            .filter(|r| r.seat == 0)
+            .scan(1.0, |initial, r| {
+                if r.hand_idx == 0 {
+                    *initial = r.bet / if r.doubled { 2.0 } else { 1.0 };
+                    bets.insert(*initial as u32);
+                }
+                let per_unit = (r.net / *initial, r.insurance_net / *initial, r.bet / *initial);
+                Some((r.round_in_chunk, r.hand_idx, per_unit))
+            })
+            .collect();
+        (hands, bets.len())
+    };
+    let (flat, one) = hands("flat");
+    assert_eq!(one, 1);
+    for bettor in ["spread", "martingale"] {
+        let (varied, bets) = hands(bettor);
+        assert!(bets >= 4, "{bettor} made only {bets} different bets");
+        assert_eq!(varied, flat, "{bettor}");
+    }
+}
+
+/// Every bet and decision of a lone seat, to the end of its session or shoe.
+fn best_total(table: &Table, money: f64, left: u64, bets: (u32, u32)) -> f64 {
+    if left == 0 || money < 1.0 || table.needs_shuffle() {
+        return 0.0;
+    }
+    let most = bets.1.min(money as u32);
+    let mut best = f64::NEG_INFINITY;
+    for bet in bets.0.min(most)..=most {
+        let mut t = table.clone();
+        let step = t.begin_round_with(&[Stake { bet: bet as f64, bankroll: money }], &mut ());
+        let mut open = vec![(t, step)];
+        while let Some((t, step)) = open.pop() {
+            let options: Vec<Decision> = match step {
+                Step::RoundComplete(result) => {
+                    let net = result.seats[0].total_net;
+                    let money = ((money + net) * 10.0).round() / 10.0;
+                    best = best.max(net + best_total(&t, money, left - 1, bets));
+                    continue;
+                }
+                Step::NeedDecision { view, .. } => {
+                    Action::ALL.into_iter().filter(|&a| view.allowed.is_allowed(a)).map(Decision::Play).collect()
+                }
+                Step::NeedInsurance { .. } => vec![Decision::Insurance(true), Decision::Insurance(false)],
+                Step::NeedEvenMoney { .. } => vec![Decision::EvenMoney(true), Decision::EvenMoney(false)],
+            };
+            for d in options {
+                let mut t = t.clone();
+                let next = t.apply(d, &mut ());
+                open.push((t, next));
+            }
+        }
+    }
+    best
+}
+
+/// In a run, sessions that end before the cut card are played for the most that
+/// session could give: the plan is told the real money, bets and rounds left.
+/// [FR-BET-011] [FR-BET-006]
+#[test]
+fn oracle_makes_the_most_of_every_short_session() {
+    const MONEY: u32 = 7;
+    let tables = format!(
+        "[rules]\nsurrender = \"late\"\nblackjack_payout = 1.2\n[betting]\nmax_bet = 4\n\
+         [bankroll]\nunits = {MONEY}\nsession_rounds = 2"
+    );
+    let flat_3 = SHOE_ORACLE_FLAT_5.replace('5', "3");
+    for (seat, bets) in [(BETTING_ORACLE, (1, 4)), (flat_3.as_str(), (3, 3))] {
+        let config = load("rounds = 200\nchunk_rounds = 200", &tables, &[seat]).unwrap();
+        let (_, chunks) = run(&config);
+        let mut nets = vec![0.0; 100];
+        let mut session = 0;
+        let mut money = MONEY as f64;
+        let mut rounds: BTreeMap<u32, f64> = BTreeMap::new();
+        for r in &chunks[&0] {
+            *rounds.entry(r.round_in_chunk).or_default() += r.net as f64 + r.insurance_net as f64;
+        }
+        let mut played = 0;
+        for net in rounds.values() {
+            nets[session] += net;
+            money += net;
+            played += 1;
+            if played == 2 || money < 0.95 {
+                (session, money, played) = (session + 1, MONEY as f64, 0);
+            }
+        }
+        assert_eq!(session, 100);
+
+        let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(derive_chunk_seed(config.seed, 0));
+        let mut table = Table::new(config.rules.clone());
+        for (session, net) in nets.iter().enumerate() {
+            table.shuffle_and_burn(&mut shoe_rng, &mut ());
+            let best = best_total(&table, MONEY as f64, 2, bets);
+            assert!((net - best).abs() < 1e-3, "{seat}, session {session}: {net}, best {best}");
+        }
+    }
+}
+
+/// [FR-BET-011] [NFR-BET-001] [NFR-RUN-002]
+#[test]
+fn planned_bets_do_not_depend_on_threads() {
+    let tight = "[bankroll]\nunits = 6\nsession_rounds = 50";
+    for (tables, seats) in [
+        ("", vec![BETTING_ORACLE, BOOK_FLAT_5]),
+        (tight, vec![BETTING_ORACLE]),
+        (tight, vec![SHOE_ORACLE_FLAT_5]),
+    ] {
+        let results = |threads| {
+            let experiment = format!("rounds = 600\nchunk_rounds = 50\nthreads = {threads}");
+            let (result, rows) = run(&load(&experiment, tables, &seats).unwrap());
+            (fingerprint(&result.seat_accumulators), format!("{rows:?}"))
+        };
+        let one = results(1);
+        for threads in [4, 16] {
+            assert!(results(threads) == one, "{tables} {seats:?}: {threads} threads differ");
+        }
+    }
+}
+
+/// With the option off, naming it changes nothing. [FR-BET-011]
+#[test]
+fn choosing_bets_is_off_by_default() {
+    let results = |seat: &str| {
+        let config = load("rounds = 300\nchunk_rounds = 300", "", &[seat, BOOK]).unwrap();
+        fingerprint(&run_experiment(&config, None).unwrap().seat_accumulators)
+    };
+    let off = results(SHOE_ORACLE);
+    assert_eq!(off, results(&format!("{SHOE_ORACLE}\nchoose_bets = false")));
+    assert_ne!(off, results(BETTING_ORACLE));
+}
+
+const EVERY_STRATEGY: [&str; 14] = [
     BOOK,
     "strategy = \"basic_computed\"",
     "strategy = \"dealer_mimic\"",
@@ -406,6 +604,7 @@ const EVERY_STRATEGY: [&str; 13] = [
     "strategy = \"oracle_hole\"",
     "strategy = \"oracle_hole\"\nmode = \"exact\"",
     "strategy = \"oracle_shoe\"",
+    SHOE_ORACLE,
     "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nround_cost = 1.5",
     "strategy = \"perfect_counter\"",
     "strategy = \"perfect_counter\"\ninsurance = \"always\"",
@@ -504,7 +703,7 @@ fn unlimited_one_unit_bets_change_nothing() {
 /// a play the table does not allow. [FR-BET-007]
 #[test]
 fn fr_bet_007_every_strategy_plays_within_its_bankroll() {
-    for seat in EVERY_STRATEGY.iter().filter(|s| !s.contains("objective = \"shoe\"")) {
+    for seat in EVERY_STRATEGY.iter().filter(|s| !s.contains("round_cost")) {
         let seat = format!("{seat}\nbettor = {{ type = \"flat\", units = 4 }}");
         let tables = "[rules]\nsurrender = \"late\"\n[bankroll]\nunits = 6\nsession_rounds = 20";
         let config = load("rounds = 600\nchunk_rounds = 200", tables, &[&seat]).unwrap();
