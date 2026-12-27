@@ -71,7 +71,7 @@ fn seat_params_must_be_a_table() {
 #[test]
 fn every_strategy_accepts_its_own_options() {
     let given = |option: &str| match option {
-        "hit_soft_17" => "true",
+        "hit_soft_17" | "choose_bets" => "true",
         "p_insurance" | "error_rate" => "0.1",
         "round_cost" => "1.5",
         "objective" => "'shoe'",
