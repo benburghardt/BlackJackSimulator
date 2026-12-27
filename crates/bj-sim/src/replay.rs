@@ -12,6 +12,7 @@ use bj_core::rules::HoleCardRule;
 use bj_core::{GameEvent, RoundResult, Rules};
 use bj_strategy::CompiledChart;
 
+use crate::balance::{BalanceChart, BalanceHistory};
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::event_log::RecordedLog;
@@ -172,6 +173,20 @@ impl Source {
         }
     }
 
+    fn dollars_per_unit(&self) -> Option<f64> {
+        match self {
+            Source::Run(run) => run.config.betting.dollars_per_unit,
+            Source::Log { log, .. } => log.dollars_per_unit,
+        }
+    }
+
+    fn bankrolls_known(&self) -> bool {
+        match self {
+            Source::Run(_) => true,
+            Source::Log { log, .. } => log.bankrolls_known,
+        }
+    }
+
     /// The chart each seat plays from; `None` for a log that does not say.
     fn charts(&self) -> Option<Vec<Option<CompiledChart>>> {
         match self {
@@ -245,6 +260,8 @@ pub struct Player {
     checkpoints: Vec<Checkpoint>,
     /// The last events applied, oldest first.
     log: VecDeque<LiveEvent>,
+    /// Balances after each round of the current chunk that is over.
+    balances: BalanceHistory,
     seats: Vec<SeatInfo>,
     /// The view of an empty table.
     empty_view: TableView,
@@ -291,6 +308,7 @@ impl Player {
         };
 
         let charts = source.charts();
+        let num_seats = names.len();
         let mut files = match &source {
             Source::Run(run) => run.config.seats.iter().map(chart_file).collect::<Result<Vec<_>, _>>()?,
             Source::Log { .. } => vec![None; names.len()],
@@ -317,6 +335,7 @@ impl Player {
             played: 0,
             checkpoints: Vec::new(),
             log: VecDeque::new(),
+            balances: BalanceHistory::new(num_seats),
             seats: seats.collect(),
             empty_view,
         };
@@ -338,6 +357,24 @@ impl Player {
     /// a jump to another chunk none from before that chunk. [FR-VIZ-013]
     pub fn log(&self) -> Vec<LiveEvent> {
         self.log.iter().cloned().collect()
+    }
+
+    /// Set when amounts are to be shown in dollars as well. [FR-BET-010]
+    pub fn dollars_per_unit(&self) -> Option<f64> {
+        self.source.dollars_per_unit()
+    }
+
+    /// False for an old event log, which does not say whether there was a
+    /// bankroll. Its balances are what each seat won. [FR-VIZ-009]
+    pub fn bankrolls_known(&self) -> bool {
+        self.source.bankrolls_known()
+    }
+
+    /// A seat's balance over the rounds of this chunk, or of its latest session,
+    /// for a drawing `width` columns wide. `None` if there is no such seat.
+    /// [FR-VIZ-010]
+    pub fn balance_chart(&self, seat: usize, latest_session: bool, width: u32) -> Option<BalanceChart> {
+        (seat < self.seats.len()).then(|| self.balances.chart(seat, latest_session, width))
     }
 
     pub fn frame(&self) -> Frame {
@@ -399,22 +436,29 @@ impl Player {
         }
         // The chunk may still turn out to be shorter; then nothing moves.
         let position = Checkpoint {
-            round: 0,
+            round: self.balances.rounds(),
             played: self.played,
             source: self.source.clone(),
             view: self.view.clone(),
             log: self.log.clone(),
         };
         let (from_chunk, from_checkpoints) = (self.chunk, self.checkpoints.clone());
+        // Leaving the chunk empties the history; within it, `restore` cuts it back.
+        let mut from_balances = None;
         if chunk == self.chunk {
             self.restore(|c| c.round <= round);
         } else {
+            let empty = BalanceHistory::new(self.seats.len());
+            from_balances = Some(std::mem::replace(&mut self.balances, empty));
             self.enter_chunk(self.source.at_chunk(chunk)?, chunk, VecDeque::new());
         }
         let mut events = Vec::new();
         while self.view.round_over || self.view.round != round {
             if self.source.chunk_done(chunk) {
                 let played = self.view.round + 1;
+                if let Some(balances) = from_balances {
+                    self.balances = balances;
+                }
                 self.checkpoints = vec![position];
                 self.restore(|_| true);
                 (self.chunk, self.checkpoints) = (from_chunk, from_checkpoints);
@@ -441,6 +485,9 @@ impl Player {
         }
         self.view.apply(&e.event)?;
         self.played += 1;
+        if matches!(e.event, GameEvent::RoundEnd) {
+            self.balances.push(&self.view);
+        }
         if self.log.len() == LOG_EVENTS {
             self.log.pop_front();
         }
@@ -465,6 +512,7 @@ impl Player {
     fn enter_chunk(&mut self, source: Source, chunk: u64, log: VecDeque<LiveEvent>) {
         self.chunk = chunk;
         self.checkpoints = vec![Checkpoint { round: 0, played: 0, source, view: self.empty_view.clone(), log }];
+        self.balances.truncate(0);
         self.restore(|_| true);
     }
 
@@ -476,6 +524,7 @@ impl Player {
         self.view = c.view;
         self.played = c.played;
         self.log = c.log;
+        self.balances.truncate(c.round);
     }
 }
 
@@ -488,6 +537,7 @@ mod tests {
     use crate::event_log::write_event_log;
     use crate::resolve::resolve_seats;
     use crate::seed::derive_point_seed;
+    use bj_core::{Action, AllowedActions};
 
     /// 650 rounds in chunks of 250, 250 and 150.
     const RUN: &str = r#"
@@ -810,6 +860,161 @@ mod tests {
             assert!(err.to_string().contains(&missing[0].display().to_string()), "{err}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two chunks of up to 200 rounds, in sessions of up to 50. The seats bet
+    /// 2, 4 and rising after losses, and are ruined at different times; when all
+    /// are, the session ends early.
+    const BANKROLL_RUN: &str = r#"
+        [experiment]
+        name = "bankrolls"
+        rounds = 400
+        seed = 5
+        chunk_rounds = 200
+
+        [rules]
+        decks = 2
+        surrender = "late"
+
+        [betting]
+        max_bet = 8
+        dollars_per_unit = 25
+
+        [bankroll]
+        units = 15
+        session_rounds = 50
+
+        [[seats]]
+        strategy = "random"
+        p_insurance = 0.5
+        bettor = { type = "flat", units = 2 }
+
+        [[seats]]
+        strategy = "book_card"
+        bettor = { type = "flat", units = 4 }
+
+        [[seats]]
+        strategy = "book_card"
+        bettor = "martingale"
+    "#;
+
+    fn bankroll_files() -> [(&'static str, String); 2] {
+        let config = ExperimentConfig::from_toml(BANKROLL_RUN).unwrap();
+        let result = crate::run_experiment(&config, None).unwrap();
+        let now = chrono::Utc::now();
+        let mut log = Vec::new();
+        write_event_log(&config, 400, &mut log).unwrap();
+        [
+            ("events.jsonl", String::from_utf8(log).unwrap()),
+            ("manifest.json", Manifest::build(&config, &result, now, now, 1, BANKROLL_RUN.into()).to_json()),
+        ]
+    }
+
+    #[test]
+    fn bankrolls_shown_are_the_ones_the_run_kept() {
+        // [FR-VIZ-009] [FR-BET-006] [FR-BET-007] In a run and in its event log.
+        let mut run = RunReplay::new(ExperimentConfig::from_toml(BANKROLL_RUN).unwrap()).unwrap();
+        let mut players = bankroll_files().map(|(name, text)| Player::open(name, &text).unwrap());
+        let (mut sat_out, mut short, mut starts, mut insured) = (0, 0, 0, 0);
+        while let Some(e) = run.next_event().unwrap() {
+            for p in &mut players {
+                assert_eq!((p.dollars_per_unit(), p.bankrolls_known()), (Some(25.0), true));
+                let played = &p.step(1).unwrap()[0].event;
+                assert_eq!(serde_json::to_string(played).unwrap(), serde_json::to_string(&e.event).unwrap());
+                for seat in &p.view.seats {
+                    // Nothing on the table is more than the seat has.
+                    let bets: f64 = seat.hands.iter().map(|h| h.bet).sum();
+                    let staked = bets + seat.insurance_bet.unwrap_or(0.0);
+                    assert!(seat.total_net.is_some() || staked <= seat.balance, "{staked} of {}", seat.balance);
+                }
+                if let GameEvent::RoundEnd = e.event {
+                    let shown: Vec<_> = p.view.seats.iter().map(|s| s.balance).collect();
+                    assert_eq!(shown, run.table.bankrolls());
+                    for (seat, result) in p.view.seats.iter().zip(&run.last_result().unwrap().seats) {
+                        assert_eq!((seat.bet, seat.ruined), (result.bet, seat.balance < 1.0));
+                        assert_eq!(seat.hands.is_empty(), result.bet == 0.0);
+                        sat_out += seat.hands.is_empty() as u32;
+                        insured += seat.insurance_bet.is_some() as u32;
+                    }
+                }
+            }
+            match e.event {
+                GameEvent::SessionStart { .. } => starts += 1,
+                GameEvent::PlayerDecision { seat, hand_idx, allowed, action } if action != Action::Double => {
+                    let seat = &players[0].view.seats[seat as usize];
+                    let hand = &seat.hands[hand_idx as usize];
+                    let bets: f64 = seat.hands.iter().map(|h| h.bet).sum();
+                    let left = seat.balance - bets - seat.insurance_bet.unwrap_or(0.0);
+                    if left < hand.bet && hand.actions.len() == 1 && hand.cards.len() == 2 {
+                        assert!(!allowed.contains(AllowedActions::DOUBLE), "{left} left of {}", seat.balance);
+                        short += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(starts, 8);
+        assert!(sat_out > 0 && short > 0 && insured > 0, "{sat_out} {short} {insured}");
+    }
+
+    #[test]
+    fn balance_charts_are_the_same_however_a_round_is_reached() {
+        // [FR-VIZ-010] [FR-VIZ-006]
+        let charts = |p: &Player| -> Vec<_> {
+            (0..3).flat_map(|s| [p.balance_chart(s, false, 600), p.balance_chart(s, true, 600)]).collect()
+        };
+        for (name, text) in bankroll_files() {
+            let mut stepper = Player::open(name, &text).unwrap();
+            let mut at = Vec::new();
+            while !stepper.frame().at_end {
+                stepper.step(1).unwrap();
+                at.push(((stepper.chunk, stepper.view.round), charts(&stepper)));
+            }
+            let last = stepper.balance_chart(0, false, 600).unwrap();
+            assert_eq!((last.bankroll, last.stretches.len()), (Some(15.0), 4));
+            assert!(at.iter().any(|(_, c)| c[0].as_ref().unwrap().stretches.iter().any(|s| s.ruined)));
+            assert_eq!(stepper.balance_chart(3, false, 600), None);
+
+            for i in (0..at.len()).rev() {
+                assert_eq!(charts(&stepper), at[i].1, "back to event {i}");
+                stepper.back().unwrap();
+            }
+
+            let mut jumper = Player::open(name, &text).unwrap();
+            for to in [(0, 105), (0, 7), (1, 60), (1, 10), (0, 0)] {
+                jumper.goto(to.0, to.1).unwrap();
+                let expected = at.iter().find(|(address, _)| *address == to).unwrap();
+                assert_eq!(charts(&jumper), expected.1, "{to:?}");
+                // A round past the chunk's end leaves everything where it was.
+                for chunk in [0, 1] {
+                    assert!(jumper.goto(chunk, 199).is_err());
+                    assert_eq!(charts(&jumper), expected.1, "{to:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_bankroll_the_balance_is_what_was_won() {
+        // [FR-VIZ-009] [FR-VIZ-010] It starts from zero in every chunk.
+        let mut p = Player::open("events.jsonl", &log_text(300)).unwrap();
+        let mut won = [0.0; 2];
+        while !p.frame().at_end {
+            let e = p.step(1).unwrap().remove(0);
+            if e.round == 0 && matches!(e.event, GameEvent::RoundEnd) {
+                won = [0.0; 2];
+            }
+            if let GameEvent::RoundEnd = e.event {
+                for (won, seat) in won.iter_mut().zip(&p.view.seats) {
+                    *won += seat.total_net.unwrap();
+                    assert_eq!((seat.balance, seat.ruined), (*won, false));
+                }
+            }
+        }
+        assert!(p.view.session.is_none());
+        let chart = p.balance_chart(1, true, 600).unwrap();
+        assert_eq!((chart.bankroll, chart.from, chart.to, chart.stretches.len()), (None, 0, 50, 1));
+        assert_eq!(chart.stretches[0].points.last(), Some(&(50, won[1])));
     }
 
     #[test]

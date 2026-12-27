@@ -15,18 +15,27 @@ use crate::replay::RunReplay;
 
 /// Raised when a change to the header or to `GameEvent` breaks old logs, or
 /// makes logs that older readers cannot play.
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
-/// Version 2 added `BetPlaced`. Without betting options every bet is one unit,
-/// which has no event, so the log is still version 1. [FR-BET-001]
+/// Version 2 added `BetPlaced`, and version 3 `SessionStart`, which only a
+/// bankroll brings. Without betting options every bet is one unit, which has no
+/// event, so the log is still version 1. [FR-BET-001] [FR-VIZ-009]
 fn version_for(config: &ExperimentConfig) -> u32 {
+    if config.betting.bankroll.is_some() {
+        return FORMAT_VERSION;
+    }
     let one_unit = config.betting.limits.min == 1
-        && config.betting.bankroll.is_none()
         && config.seats.iter().all(|s| {
             let chooses = s.params.get("choose_bets").and_then(|v| v.as_bool());
             !s.params.contains_key("bettor") && chooses != Some(true)
         });
-    if one_unit { 1 } else { FORMAT_VERSION }
+    if one_unit { 1 } else { 2 }
+}
+
+/// How the log's amounts are to be shown. [FR-VIZ-009]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct LoggedMoney {
+    pub dollars_per_unit: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,6 +51,9 @@ struct Header {
     /// [FR-VIZ-008]
     #[serde(default)]
     charts: Option<Vec<Option<CompiledChart>>>,
+    /// Missing in older logs.
+    #[serde(default)]
+    money: Option<LoggedMoney>,
 }
 
 /// Write the first `rounds` rounds of a run of `config`, or all of them if it
@@ -60,6 +72,7 @@ pub fn write_event_log(
         seats: config.seats.iter().map(|s| s.strategy.clone()).collect(),
         rules: config.rules.clone(),
         charts: Some(replay.charts()),
+        money: Some(LoggedMoney { dollars_per_unit: config.betting.dollars_per_unit }),
     };
     write_line(out, &header)?;
 
@@ -85,6 +98,10 @@ pub struct RecordedLog {
     pub rules: Rules,
     /// The chart each seat plays from; `None` in a log that does not say.
     pub charts: Option<Vec<Option<CompiledChart>>>,
+    pub dollars_per_unit: Option<f64>,
+    /// Whether the log would say if the seats had a bankroll. Version 2 logs
+    /// from before `SessionStart` do not. [FR-VIZ-009]
+    pub bankrolls_known: bool,
     /// In order: chunks from 0, and rounds from 0 within each chunk.
     pub events: Vec<LiveEvent>,
 }
@@ -108,6 +125,10 @@ impl RecordedLog {
         header.rules.validate()?;
         if header.charts.as_ref().is_some_and(|c| c.len() != header.seats.len()) {
             return Err(bad(1, "there must be one entry in charts for each seat".into()));
+        }
+
+        if let Some(d) = header.money.and_then(|m| m.dollars_per_unit).filter(|d| !(d.is_finite() && *d > 0.0)) {
+            return Err(bad(1, format!("dollars_per_unit must be above 0, got {d}")));
         }
 
         let new_view = || TableView::new(header.seats.len(), &header.rules);
@@ -135,7 +156,14 @@ impl RecordedLog {
         if !matches!(events.last(), Some(e) if matches!(e.event, GameEvent::RoundEnd)) {
             return Err(SimError::Config("the event log stops before the end of a round".into()));
         }
-        Ok(RecordedLog { seats: header.seats, rules: header.rules, charts: header.charts, events })
+        Ok(RecordedLog {
+            seats: header.seats,
+            rules: header.rules,
+            charts: header.charts,
+            dollars_per_unit: header.money.unwrap_or_default().dollars_per_unit,
+            bankrolls_known: header.bjsim_events != 2 || header.money.is_some(),
+            events,
+        })
     }
 }
 
@@ -206,6 +234,32 @@ mod tests {
     }
 
     #[test]
+    fn bankrolls_make_a_log_version_3() {
+        // [FR-VIZ-009] And older logs still open, saying what they do not hold.
+        let log = |betting: &str| {
+            let text = format!(
+                "[experiment]\nname = 'v'\nrounds = 20\nseed = 1\nchunk_rounds = 20\n{betting}\n\
+                 [[seats]]\nstrategy = 'book_card'\nbettor = {{ type = 'flat', units = 2 }}\n"
+            );
+            let mut out = Vec::new();
+            write_event_log(&ExperimentConfig::from_toml(&text).unwrap(), 20, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let with = log("[betting]\ndollars_per_unit = 25\n[bankroll]\nunits = 50\nsession_rounds = 10");
+        assert!(with.starts_with("{\"bjsim_events\":3,"));
+        assert_eq!(with.matches("SessionStart").count(), 2);
+        let parsed = RecordedLog::parse(&with).unwrap();
+        assert_eq!((parsed.dollars_per_unit, parsed.bankrolls_known), (Some(25.0), true));
+
+        let without = log("");
+        assert!(without.starts_with("{\"bjsim_events\":2,") && !without.contains("SessionStart"));
+        assert!(RecordedLog::parse(&without).unwrap().bankrolls_known);
+        let old = without.replacen(",\"money\":{\"dollars_per_unit\":null}", "", 1);
+        assert_ne!(old, without);
+        assert!(!RecordedLog::parse(&old).unwrap().bankrolls_known);
+    }
+
+    #[test]
     fn damaged_logs_are_reported() {
         // [FR-VIZ-007] As errors, never panics.
         let good = written(2);
@@ -227,6 +281,8 @@ mod tests {
         let one_chart = good.replacen("\"charts\":[null,", "\"charts\":[", 1);
         assert_ne!(one_chart, good);
         assert!(err(&one_chart).contains("charts"));
+        assert!(with_event(r#"{"SessionStart":{"bankroll":0.5,"min_bet":1}}"#).contains("session"));
+        assert!(err(&good.replacen("\"dollars_per_unit\":null", "\"dollars_per_unit\":-1", 1)).contains("dollars_per_unit"));
         assert!(with_event(r#"{"DealerDraw":{"card":40}}"#).contains("card"));
         assert!(with_event(r#"{"Split":{"seat":0}}"#).contains("split"));
     }

@@ -30,6 +30,10 @@ pub enum Outcome {
 pub enum GameEvent {
     Shuffle,
     Burn { card_count: u8 },
+    /// Every seat starts a session with this bankroll, in units, and is ruined
+    /// with less than the minimum bet. Comes from whoever keeps the bankrolls,
+    /// before the bets of the session's first round. [FR-BET-006] [FR-VIZ-009]
+    SessionStart { bankroll: f64, min_bet: f64 },
     /// A seat's initial bet, before the deal. Only bets other than one unit are
     /// reported; 0 means the seat sits the round out. [FR-BET-001]
     BetPlaced { seat: u8, amount: f64 },

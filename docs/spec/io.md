@@ -256,8 +256,12 @@ small N: a round takes a few kilobytes.
   (null without one, `FR-VIZ-008`); every other line is one event with its chunk
   and round.
 - Logs written before charts were added still open.
-- Version 2 can hold `BetPlaced`. A run without betting options still writes
-  version 1, which older viewers read.
+- Version 2 can hold `BetPlaced`, and version 3, written for a run with a
+  bankroll, `SessionStart`. A run without betting options still writes version
+  1, which older viewers read.
+- The first line also holds the dollar value of a unit, if there is one. A
+  version 2 log without that field is from before `SessionStart`, and does not
+  say whether there was a bankroll.
 - Asking for events alone is enough to create the output directory.
 - The simulation loop does no extra work for it.
 
@@ -265,7 +269,7 @@ small N: a round takes a few kilobytes.
 order.
 
 **Depends on:** `FR-ENGINE-006`, `FR-IO-005`
-**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md)
+**Decision:** [ADR-0007](../decisions/0007-replay-by-regeneration.md), [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)
 
 ### FR-IO-017 — basic_action records what basic_computed would do
 
