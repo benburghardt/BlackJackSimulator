@@ -139,8 +139,9 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `rows` | know about Python |
+| `balance` | What each seat had after every round of a chunk, and the line drawn of it | `live` | hold the view's state |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `betting`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |
-| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
+| `replay` | `RunReplay` (a run's rounds regenerated in order) and `Player` (forwards, backwards and jumps over a live table, a run or a log) | `live`, `balance`, `event_log`, `manifest`, `config` | know about Tauri; drive `Table` itself |
 | `event_log` | The `events.jsonl` format: writing, parsing, checking | `live`, `replay`, `config` | know where the file is stored |
 
 ### bj-io modules
@@ -164,16 +165,17 @@ crate is needed.
 ### bj-viz
 
 `src/main.rs` holds one `Player` (from `bj_sim::replay`) behind the Tauri
-commands `open`, `step`, `back` and `goto`. The frontend in `ui/` (vanilla
+commands `open`, `step`, `back`, `goto` and `balance_chart`. The frontend in `ui/` (vanilla
 TypeScript + Vite) renders the frame each command returns and owns only the
 play timer. The strategy chart and the event list are panels in the right-hand
-column, which has room for more; what a seat has or bets belongs in its box.
+column, and the bankroll chart lies under the table. It is fetched when a round
+has ended, not with every frame.
 
 The webview hands over a file's name and text, never its location. That is why
 relative chart paths are searched for, from the app's folder upwards, or in a
 folder the user gives (`FR-VIZ-012`).
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)
 
 ## Key flows
 
@@ -309,7 +311,13 @@ The cell of each play is then worked out from the cards and the allowed actions
 in the `PlayerDecision` event
 ([ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md)).
 
-Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-008`, `FR-VIZ-011`..`FR-VIZ-013`, `FR-IO-016`
+**Non-obvious:** Bankrolls are not read from `Betting`. A `SessionStart` event
+gives the starting amount, and the view adds up each round's nets from there
+([ADR-0015](decisions/0015-bankrolls-from-session-start-events.md)). The
+history behind the bankroll chart is in `Player`, not in the view or its
+checkpoints, and is cut back when the position moves back.
+
+Requirements: `FR-VIZ-001`, `FR-VIZ-002`, `FR-VIZ-004`..`FR-VIZ-013`, `FR-IO-016`
 
 ## Data model
 

@@ -2,7 +2,7 @@
 
 **Domain code:** `VIZ`
 **Owns:** The Phase 2 desktop visualizer: playing live tables, finished runs and event logs, and drawing them.
-**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md) · [ADR-0007](../decisions/0007-replay-by-regeneration.md) · [ADR-0012](../decisions/0012-chart-cells-from-events-and-seat-charts.md)
+**Related:** [SPEC.md](../../SPEC.md) §5.1, §5.4, §15 · [architecture.md](../architecture.md) · [ADR-0005](../decisions/0005-tauri-visualizer-placement.md) · [ADR-0006](../decisions/0006-visualizer-view-rebuilt-from-events.md) · [ADR-0007](../decisions/0007-replay-by-regeneration.md) · [ADR-0012](../decisions/0012-chart-cells-from-events-and-seat-charts.md) · [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)
 
 ## Context
 
@@ -10,8 +10,8 @@ The visualizer is a Tauri desktop app that links the engine directly and
 drives `Table` through the same state machine the simulator uses
 (`FR-ENGINE-004`), so what it shows is what the simulator computes. M9 covers
 live stepping; M10 adds replaying finished runs and event logs, and moving
-backwards or straight to a round. M15 adds the strategy chart, and later bets
-and bankroll.
+backwards or straight to a round. M15 adds the strategy chart, bets and
+bankrolls.
 
 ## Vocabulary
 
@@ -200,25 +200,59 @@ stays on a seat the user picks.
 
 ### FR-VIZ-009 — Viewer shows bets and bankrolls
 
-**Status:** draft
-**Behavior:** Each hand shows its bet, and each seat its bankroll.
+**Status:** active
+**Behavior:** Each hand shows its bet, and each seat its bankroll. A doubled
+hand shows twice its bet, a split hand its own, and an insured seat its
+insurance bet. With a bankroll, the session and its round are shown too.
 
 **Constraints:**
 - Drawn from the event stream like the rest of the view (`FR-VIZ-004`), so
   bets and bankrolls must be in the events. An event log that carries them
   needs a new format version ([ADR-0007](../decisions/0007-replay-by-regeneration.md)).
 - Amounts can also be shown in dollars (`FR-BET-010`).
+- A bankroll changes when a round ends, so during a round it includes the bets
+  on the table.
+- A seat with less than the minimum bet left is marked as ruined, and sits out
+  until the next session (`FR-BET-006`).
+- With unlimited funds, a seat shows what it has won since the chunk began.
+  Each chunk is a separate table. A log that does not say whether there was a
+  bankroll (`FR-IO-016`) shows the same, and says so.
 
-**Depends on:** `FR-BET-001`, `FR-BET-006`
+**Acceptance:**
+- After every round, a seat's bankroll equals the one the run kept, in a run
+  and in its event log.
+- Each hand's bet equals the engine's.
+
+**Depends on:** `FR-BET-001`, `FR-BET-006`, `FR-IO-016`
+**Decision:** [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)
 
 ---
 
 ### FR-VIZ-010 — Viewer charts the bankroll over time
 
-**Status:** draft
-**Behavior:** A chart shows a seat's bankroll over the rounds played.
+**Status:** active
+**Behavior:** A chart shows a seat's bankroll over the rounds played. The user
+picks the seat, and with a bankroll either the whole chunk or its latest
+session.
+
+**Constraints:**
+- It covers the chunk being played, up to the last round that is over.
+- Each session is a line of its own, starting at the full bankroll. A ruined
+  seat's line ends there, and the rounds it sits out are marked. Both can be
+  read without color.
+- With unlimited funds it shows what the seat has won since the chunk began, as
+  one line.
+- A line longer than the drawing is wide is thinned, keeping its highest and
+  lowest points.
+- When there are too many sessions to tell apart, their boundaries are left out
+  and the number of sessions is still given.
+
+**Acceptance:**
+- Moving back or jumping shows the same chart as stepping forward to the same
+  position.
 
 **Depends on:** `FR-VIZ-009`
+**Decision:** [ADR-0015](../decisions/0015-bankrolls-from-session-start-events.md)
 
 ---
 

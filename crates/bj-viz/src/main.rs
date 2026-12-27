@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use bj_sim::{Frame, LiveEvent, Player, SeatInfo, SimError};
+use bj_sim::{BalanceChart, Frame, LiveEvent, Player, SeatInfo, SimError};
 use serde::Serialize;
 use tauri::State;
 
@@ -36,6 +36,10 @@ struct Opened {
     seats: Vec<SeatInfo>,
     /// The log must not name the hole card when it is dealt.
     hole_card_face_down: bool,
+    /// [FR-BET-010]
+    dollars_per_unit: Option<f64>,
+    /// False for an old event log with bets, which leaves out any bankroll.
+    bankrolls_known: bool,
     frame: Frame,
 }
 
@@ -95,6 +99,8 @@ fn open(
     let opened = Opened {
         seats: player.seats().to_vec(),
         hole_card_face_down: player.hole_card_face_down(),
+        dollars_per_unit: player.dollars_per_unit(),
+        bankrolls_known: player.bankrolls_known(),
         frame: player.frame(),
     };
     let mut guard = state.0.lock().map_err(|e| OpenError {
@@ -132,10 +138,22 @@ fn goto(chunk: u64, round: u64, state: State<'_, AppState>) -> Result<Moved, Str
     })
 }
 
+/// A seat's bankroll over the rounds played, for a drawing `width` columns wide.
+/// [FR-VIZ-010]
+#[tauri::command(async)]
+fn balance_chart(
+    seat: usize,
+    latest_session: bool,
+    width: u32,
+    state: State<'_, AppState>,
+) -> Result<Option<BalanceChart>, String> {
+    state.with_player(|p| Ok(p.balance_chart(seat, latest_session, width)))
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open, step, back, goto])
+        .invoke_handler(tauri::generate_handler![open, step, back, goto, balance_chart])
         .run(tauri::generate_context!())
         .expect("error while running the visualizer");
 }

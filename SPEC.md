@@ -8,7 +8,7 @@
 
 ## 0. How to use this document (for Claude Code)
 
-- Phase 1, the Phase 2 visualizer, the M11 corrections, the M12 strategies and M13's betting (M1–M13) are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
+- Phase 1, the Phase 2 visualizer, the M11 corrections, the M12 strategies, M13's betting (M1–M13) and M15's visualizer additions are built. The owner approved M11–M15 on 2026-12-26: they finish Phases 1 and 2, build Phase 3, and prepare data for Phase 4. Build nothing beyond them without the owner's approval.
 - Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.

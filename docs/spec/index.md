@@ -136,8 +136,8 @@
 | `FR-BET-011` | The oracle can choose its own bets | active |
 | `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | active |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | active |
-| `FR-VIZ-009` | Viewer shows bets and bankrolls | draft |
-| `FR-VIZ-010` | Viewer charts the bankroll over time | draft |
+| `FR-VIZ-009` | Viewer shows bets and bankrolls | active |
+| `FR-VIZ-010` | Viewer charts the bankroll over time | active |
 | `FR-VIZ-011` | Viewer shows the insurance result | active |
 | `FR-VIZ-012` | Experiments naming charts by relative path open in the viewer | active |
 | `FR-VIZ-013` | Event log keeps earlier events after stepping back | active |
@@ -155,4 +155,4 @@
 | `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
-| `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`008`, `FR-VIZ-011`..`013` |
+| `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

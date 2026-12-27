@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1–M13 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections, the M12 strategies, and M13's bets and bankrolls. M14–M15 are approved and not yet built; see [SPEC.md](SPEC.md) §13.
+**Status:** M1–M13 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the M11 corrections, the M12 strategies, M13's bets and bankrolls, and M15's additions to the visualizer. M14 is approved and not yet built; see [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 ## Quickstart
@@ -136,7 +136,8 @@ Plays a table one event at a time, forwards or backwards, or jumps to a round
 by chunk and round number. It opens an experiment (`.toml`), a finished run
 (its `manifest.json`) or an event log (`events.jsonl`). Beside the table it
 shows the strategy chart of the seat that is playing, with the cell used and any
-departure from it marked.
+departure from it marked, each hand's bet, and each seat's bankroll with a chart of
+it over the rounds played.
 
 ```bash
 npm --prefix crates/bj-viz/ui install    # once

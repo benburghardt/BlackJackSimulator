@@ -45,13 +45,28 @@
       </form>
     </div>
     <main>
-      <section class="table">
+      <section class="left">
+        <div class="table">
         <div class="status">
           <div class="round" id="round"></div>
+          <div class="session" id="session"></div>
           <div class="shoe" id="shoe"></div>
         </div>
         <div class="dealer" id="dealer"></div>
         <div class="seats" id="seats"></div>
+        </div>
+        <section class="bankroll">
+          <div class="panel-head">
+            <h2 id="balance-title">Bankroll</h2>
+            <select id="balance-seat" aria-label="Seat whose bankroll is shown" disabled></select>
+            <select id="balance-scope" aria-label="Rounds shown" hidden>
+              <option value="chunk">Whole chunk</option>
+              <option value="session">Latest session</option>
+            </select>
+            <span id="balance-note" class="balance-note"></span>
+          </div>
+          <svg id="balance" class="balance-plot" role="img"></svg>
+        </section>
       </section>
       <aside class="panels">
         <section class="panel chart">

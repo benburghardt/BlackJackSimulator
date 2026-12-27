@@ -1,8 +1,10 @@
 // Draws the `TableView` that `bj_sim::live` rebuilds from game events.
 // All table state comes from Rust; this file only renders it and drives the
 // step/play/jump controls. [FR-VIZ-003] [FR-VIZ-004] [FR-VIZ-005] [FR-VIZ-008]
+// [FR-VIZ-009]
 
 import { invoke } from "@tauri-apps/api/core";
+import { drawBalance, plotWidth, type BalanceChart } from "./bankroll";
 
 // ---- Shapes serialized by bj-sim (serde's default enum encoding) ----
 
@@ -19,6 +21,7 @@ type GameEvent =
   | "Shuffle"
   | "RoundEnd"
   | { Burn: { card_count: number } }
+  | { SessionStart: { bankroll: number; min_bet: number } }
   | { BetPlaced: { seat: number; amount: number } }
   | { Deal: { to: DealTarget; card: Card } }
   | { HoleCardRevealed: { card: Card } }
@@ -39,15 +42,17 @@ interface ChartPlay { cell: CellRef; action: Action; departs: boolean; pair_by_t
 interface HandView {
   cards: Card[]; total: number; soft: boolean; actions: Action[];
   chart_plays: (ChartPlay | null)[]; // one for each of `actions`
-  outcome: Outcome | null; net: number | null;
+  bet: number; outcome: Outcome | null; net: number | null;
 }
 interface SeatView {
+  bet: number; balance: number; ruined: boolean; insurance_bet: number | null;
   hands: HandView[]; insured: boolean | null; even_money: boolean | null;
   insurance_net: number | null; total_net: number | null; last_hand: number | null;
 }
+interface SessionView { number: number; round: number; bankroll: number; min_bet: number }
 interface TableView {
   round: number; dealer: Card[]; dealer_total: number; dealer_soft: boolean; hole_hidden: boolean;
-  seats: SeatView[]; last_seat: number | null; round_over: boolean; shuffles: number;
+  seats: SeatView[]; session: SessionView | null; last_seat: number | null; round_over: boolean; shuffles: number;
   running_count: number; true_count: number; cards_remaining: number;
 }
 interface Frame { chunk: number; view: TableView; at_start: boolean; at_end: boolean }
@@ -55,7 +60,8 @@ type CellCode = "H" | "S" | "Dh" | "Ds" | "P" | "Ph" | "Rh" | "Rs" | "Rp";
 interface Chart { id: string; name: string; hard: CellCode[][]; soft: CellCode[][]; pairs: CellCode[][] }
 type SeatChart = { Chart: Chart } | "NoChart" | "NotRecorded";
 interface SeatInfo { strategy: string; chart: SeatChart; chart_file: string | null }
-interface Opened { seats: SeatInfo[]; hole_card_face_down: boolean; frame: Frame }
+interface Opened { seats: SeatInfo[]; hole_card_face_down: boolean; dollars_per_unit: number | null;
+  bankrolls_known: boolean; frame: Frame }
 interface OpenError { message: string; needs_chart_folder: boolean }
 interface Stepped { events: LiveEvent[]; frame: Frame }
 interface Moved { log: LiveEvent[]; frame: Frame }
@@ -65,6 +71,19 @@ interface Moved { log: LiveEvent[]; frame: Frame }
 const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K"];
 const rank = (c: Card) => RANKS[c] ?? "?";
 const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
+let dollarsPerUnit: number | null = null;
+// Sums of floats: cents of a unit are as fine as anything shown.
+const units = (n: number) => (Number(n.toFixed(2)) + 0).toLocaleString("en-US");
+/** An amount in dollars, in brackets, if the experiment gives a value. [FR-BET-010] */
+function dollars(n: number, sign = false): string {
+  if (dollarsPerUnit === null) return "";
+  const value = Number((n * dollarsPerUnit).toFixed(2));
+  const digits = Number.isInteger(value) ? 0 : 2;
+  const text = Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return ` (${value < 0 ? "-" : sign && value > 0 ? "+" : ""}$${text})`;
+}
+const money = (n: number) => units(n) + dollars(n);
+const signedMoney = (n: number) => (units(n) === "0" ? "0" : (n > 0 ? "+" : "") + units(n)) + dollars(n, true);
 const OUTCOME_TEXT: Record<Outcome, string> = {
   Win: "Win", Loss: "Loss", Push: "Push", BlackjackWin: "Blackjack",
   Surrender: "Surrender", Bust: "Bust", DealerBlackjackLoss: "Dealer BJ",
@@ -81,9 +100,10 @@ function describe(e: GameEvent): string {
   if (e === "Shuffle") return "Shuffle";
   if (e === "RoundEnd") return "Round ends";
   if ("Burn" in e) return `Burn ${e.Burn.card_count}`;
+  if ("SessionStart" in e) return `Session starts: ${units(e.SessionStart.bankroll)} units each`;
   if ("BetPlaced" in e) {
     const b = e.BetPlaced;
-    return b.amount > 0 ? `Seat ${b.seat + 1} bets ${b.amount}` : `Seat ${b.seat + 1} sits out`;
+    return b.amount > 0 ? `Seat ${b.seat + 1} bets ${money(b.amount)}` : `Seat ${b.seat + 1} sits out`;
   }
   if ("Deal" in e) {
     // The log must not give away a face-down card; the reveal has its own line.
@@ -105,7 +125,7 @@ function describe(e: GameEvent): string {
   if ("Split" in e) return `Seat ${e.Split.seat + 1} splits`;
   if ("DealerDraw" in e) return `Dealer draws ${rank(e.DealerDraw.card)}`;
   const s = e.Settle;
-  return `Seat ${s.seat + 1} hand ${s.hand_idx + 1}: ${OUTCOME_TEXT[s.outcome]} ${signed(s.net)}`;
+  return `Seat ${s.seat + 1} hand ${s.hand_idx + 1}: ${OUTCOME_TEXT[s.outcome]} ${signedMoney(s.net)}`;
 }
 
 // ---- Rendering ----
@@ -139,6 +159,9 @@ function render(f: Frame) {
   $("round").textContent =
     `Chunk ${f.chunk} · Round ${v.round}${v.round_over ? " (over)" : ""} · shuffles ${v.shuffles}` +
     (f.at_end ? " · end of recording" : "");
+  $("session").textContent = v.session
+    ? `Session ${v.session.number} · round ${v.session.round} · started with ${money(v.session.bankroll)}`
+    : "";
   $("shoe").textContent =
     `Running count ${signed(v.running_count)} · True count ${signed(Number(v.true_count.toFixed(1)))}` +
     ` · ${v.cards_remaining} cards left`;
@@ -156,29 +179,40 @@ function render(f: Frame) {
   seats.replaceChildren();
   v.seats.forEach((seat, s) => {
     const playedLast = v.last_seat === s && seat.last_hand !== null;
-    const box = el("div", playedLast ? "seat current" : "seat", "");
+    const box = el("div", `seat${playedLast ? " current" : ""}${seat.bet === 0 ? " out" : ""}`, "");
     box.append(el("div", "label", `${playedLast ? "▸ " : ""}Seat ${s + 1}`));
     const strategy = el("div", "strategy", seatInfo[s]?.strategy ?? "");
     strategy.title = strategy.textContent ?? "";
     box.append(strategy);
+    box.append(balanceEl(v, seat));
+    if (seat.bet === 0) box.append(el("div", "side", "Sits this round out"));
     seat.hands.forEach((hand, i) => {
       const h = el("div", playedLast && seat.last_hand === i ? "hand current" : "hand", "");
       const cards = el("div", "cards", "");
       hand.cards.forEach((c) => cards.append(cardEl(c)));
       h.append(cards, el("div", "total", totalText(hand.total, hand.soft, hand.cards.length)));
+      h.append(el("div", "bets", `Bet ${money(hand.bet)}`));
       if (hand.actions.length) h.append(actionsEl(hand));
       if (hand.outcome !== null && hand.net !== null) {
         const cls = hand.net > 0 ? "outcome win" : hand.net < 0 ? "outcome loss" : "outcome";
-        h.append(el("div", cls, `${OUTCOME_TEXT[hand.outcome]} ${signed(hand.net)}`));
+        h.append(el("div", cls, `${OUTCOME_TEXT[hand.outcome]} ${signedMoney(hand.net)}`));
       }
       box.append(h);
     });
     if (seat.insured !== null) box.append(insuranceEl(seat));
     if (seat.even_money !== null) box.append(el("div", "side", seat.even_money ? "Even money" : "No even money"));
-    if (seat.total_net !== null) box.append(el("div", "net", `Round net ${signed(seat.total_net)}`));
+    if (seat.total_net !== null && seat.bet > 0) box.append(el("div", "net", `Round net ${signedMoney(seat.total_net)}`));
     seats.append(box);
   });
   renderChart();
+}
+
+/** What a seat has, or has won when funds are unlimited. [FR-VIZ-009] */
+function balanceEl(v: TableView, seat: SeatView): HTMLElement {
+  if (!v.session) return el("div", "bankroll-line", `Net so far ${signedMoney(seat.balance)}`);
+  const line = el("div", "bankroll-line", `Bankroll ${money(seat.balance)}`);
+  if (seat.ruined) line.append(el("div", "ruined", "✕ Ruined"));
+  return line;
 }
 
 /** The plays on a hand, saying where one departs from the chart. */
@@ -196,10 +230,10 @@ function actionsEl(hand: HandView): HTMLElement {
 function insuranceEl(seat: SeatView): HTMLElement {
   if (!seat.insured) return el("div", "side", "No insurance");
   const net = seat.insurance_net;
-  if (net === null) return el("div", "side", "Insured");
+  if (net === null) return el("div", "side", `Insured for ${money(seat.insurance_bet ?? 0)}`);
   return net > 0
-    ? el("div", "outcome win", `Insurance won ${signed(net)}`)
-    : el("div", "outcome loss", `Insurance lost ${signed(net)}`);
+    ? el("div", "outcome win", `Insurance won ${signedMoney(net)}`)
+    : el("div", "outcome loss", `Insurance lost ${signedMoney(net)}`);
 }
 
 // ---- Strategy chart [FR-VIZ-008] ----
@@ -324,6 +358,55 @@ function renderChart() {
   if (play.departs) line.classList.add("departs");
 }
 
+// ---- Bankroll chart [FR-VIZ-010] ----
+
+let bankrollsKnown = true;
+/** The position and choices the chart was last drawn for. */
+let drawnBalance = "";
+
+/** Fetch and draw the chart, if a round ended or was undone since the last one. */
+async function renderBalance() {
+  if (!frame) return;
+  const svg = document.querySelector<SVGSVGElement>("#balance")!;
+  const v = frame.view;
+  const seat = Number($<HTMLSelectElement>("balance-seat").value);
+  const scope = $<HTMLSelectElement>("balance-scope");
+  scope.hidden = v.session === null;
+  const latestSession = v.session !== null && scope.value === "session";
+  const key = [frame.chunk, v.round, v.round_over, v.session !== null, seat, latestSession, svg.clientWidth].join();
+  if (key === drawnBalance) return;
+  const chart = await invoke<BalanceChart | null>("balance_chart", { seat, latestSession, width: plotWidth(svg.clientWidth) });
+  if (!chart) return;
+  drawnBalance = key;
+
+  $("balance-title").textContent = v.session ? "Bankroll" : "Units won";
+  const rounds = (n: number) => `${n.toLocaleString("en-US")} round${n === 1 ? "" : "s"}`;
+  const ruins = chart.stretches.filter((s) => s.ruined).length;
+  const sessions = chart.stretches.length;
+  const summary = !v.session
+    ? `${bankrollsKnown ? "Unlimited funds" : "This older log does not say if there was a bankroll"} · ${rounds(chart.to)} of this chunk`
+    : latestSession
+      ? `${rounds(chart.to - chart.from)}${ruins ? " · ✕ ruined" : ""}`
+      : `${sessions} session${sessions === 1 ? "" : "s"}, ${ruins} ended in ruin · ${rounds(chart.to)}`;
+  $("balance-note").textContent = summary;
+  const now = v.seats[seat].balance;
+  svg.setAttribute("aria-label", `Seat ${seat + 1}: ${summary}. Now ${money(now)}.`);
+  const first = v.session ? v.session.number - sessions + 1 : 0;
+  drawBalance(svg, chart, (at) => {
+    $("balance-note").textContent = at
+      ? `${v.session ? `Session ${first + at.session} · ` : ""}after ${rounds(at.round)}: ${money(at.balance)}`
+      : summary;
+  });
+}
+
+/** Redraw after a change of choice or width, leaving any error message alone. */
+function redrawBalance() {
+  pending = pending.then(renderBalance).catch((e) => showError(String(e)));
+}
+
+for (const id of ["balance-seat", "balance-scope"]) $(id).addEventListener("change", redrawBalance);
+new ResizeObserver(redrawBalance).observe(document.querySelector("#balance")!);
+
 function setSeats(seats: SeatInfo[]) {
   seatInfo = seats;
   pinnedSeat = null;
@@ -333,6 +416,10 @@ function setSeats(seats: SeatInfo[]) {
     ...seats.map((info, s) => new Option(`Seat ${s + 1} · ${info.strategy}`, `${s}`)),
   );
   select.disabled = false;
+  const balance = $<HTMLSelectElement>("balance-seat");
+  balance.replaceChildren(...seats.map((info, s) => new Option(`Seat ${s + 1} · ${info.strategy}`, `${s}`)));
+  balance.disabled = false;
+  drawnBalance = "";
 }
 
 $("chart-seat").addEventListener("change", () => {
@@ -404,13 +491,15 @@ const step = (count: number) =>
     render(out.frame);
     log(out.events);
     if (out.frame.at_end) playing = false;
+    await renderBalance();
   });
 
 /** Show a position reached other than by stepping forwards. [FR-VIZ-013] */
-function moveTo(out: Moved) {
+async function moveTo(out: Moved) {
   render(out.frame);
   $("log").replaceChildren();
   log(out.log);
+  await renderBalance();
 }
 
 // [FR-VIZ-006]
@@ -470,9 +559,12 @@ const open = () =>
       const out = await invoke<Opened>("open", { name, text, chartFolder: field("folder").value.trim() || null });
       setSeats(out.seats);
       holeCardFaceDown = out.hole_card_face_down;
+      dollarsPerUnit = out.dollars_per_unit;
+      bankrollsKnown = out.bankrolls_known;
       $("name").textContent = name;
       $("log").replaceChildren();
       render(out.frame);
+      await renderBalance();
     } catch (e) {
       const { message, needs_chart_folder } = e as OpenError;
       throw new OpenFailed(`${name}: ${message ?? String(e)}`, needs_chart_folder);
