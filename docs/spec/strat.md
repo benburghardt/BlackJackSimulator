@@ -45,11 +45,11 @@ defined as TOML files and compiled to flat lookup tables at load time.
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
-| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | draft |
-| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | draft |
-| `FR-STRAT-029` | A trained model file plays as a strategy | draft |
-| `FR-STRAT-030` | A run records the model it played, and replays only with that one | draft |
-| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | draft |
+| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | active |
+| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | active |
+| `FR-STRAT-029` | A trained model file plays as a strategy | active |
+| `FR-STRAT-030` | A run records the model it played, and replays only with that one | active |
+| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | active |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -547,7 +547,7 @@ the right play they agree within 0.001.
 
 ### FR-STRAT-027 — A trainer script learns a player from the perfect counter's EVs
 
-**Status:** draft
+**Status:** active
 
 **Owner's intent:** a model that takes "the history of the shoe (like perfect
 counting oracle) and the current state" and decides on hit, surrender, insurance,
@@ -577,7 +577,7 @@ plays the action the script's own calculation picks, on every decision of a run.
 
 ### FR-STRAT-028 — A trained model is one plain file that says what it was trained for
 
-**Status:** draft
+**Status:** active
 
 The model is a JSON text file, explained in SPEC §6.7. It holds the version of the
 format and of the inputs, all table rules it was trained for, the learned numbers,
@@ -596,7 +596,7 @@ shoes.
 
 ### FR-STRAT-029 — A trained model file plays as a strategy
 
-**Status:** draft
+**Status:** active
 
 The path of a model file, ending in `.json`, can be given wherever the path of a
 chart file can: as a seat's strategy or a `base`, in an experiment, in Python and in
@@ -624,7 +624,7 @@ insurance when the model gives it a positive value.
 
 ### FR-STRAT-030 — A run records the model it played, and replays only with that one
 
-**Status:** draft
+**Status:** active
 
 The manifest names each seat's model and the SHA-256 of its file, as
 `sha256sum` or PowerShell's `Get-FileHash` prints it, for a wrapped strategy too.
@@ -637,7 +637,7 @@ and in the visualizer.
 
 ### FR-STRAT-031 — The trained player plays almost as well as the perfect counter
 
-**Status:** draft
+**Status:** active
 
 A trained model for six decks, S17, late surrender, double after split and 75%
 penetration comes with bjsim, as `strategies/trained_6d_s17.json`. `python
@@ -657,6 +657,17 @@ these. Its sizes and seeds were fixed before the model was trained:
   new ones.
 - The first two are judged with the whole 95% interval, which takes chunks as the
   sample.
+
+**Notes:** The shipped model (SHA-256 beginning `932bfd70`) took the exam once, and
+passed (± is the 95% interval):
+
+| | Result |
+|---|---|
+| Gap closed | 99.867% ± 0.014% |
+| Loss on its own path | 0.0000039 ± 0.0000004 units per round |
+| Results | −0.000882 per round, against −0.003572 for `basic_computed` (seed 169000004): 0.002691 better, 16.6 standard errors |
+
+At flat bets it still loses to the house, only less than the book does.
 
 **Depends on:** `FR-STRAT-027`, `FR-STRAT-029`
 

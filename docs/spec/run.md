@@ -43,6 +43,7 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 - `"book_card"` → `ChartStrategy` from `book_card()`
 - `"basic_computed"` → `ChartStrategy` from the chart computed for the rules
 - Path ending `.toml` → `ChartStrategy` from `load_chart_file()`
+- Path ending `.json` → `TrainedStrategy` from a model file (`FR-STRAT-029`)
 - `"dealer_mimic"` → `DealerMimic` (reads `hit_soft_17` from params)
 - `"random"` → `RandomStrategy` (reads `p_insurance` from params)
 - `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
@@ -389,7 +390,7 @@ the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
 
 - Sweeping `[experiment]`, `[output]` or a seat's strategy name
 - Vectorized environments
-- Training a model, or loading one back into the simulator: domain `STRAT`, see
+- Training a model, and playing a trained one: domain `STRAT`, see
   [strat.md](strat.md)
 - Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
 

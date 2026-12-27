@@ -113,11 +113,11 @@ What the system must do. For how to use it, see the
 | `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
 | `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
 | `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
-| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | draft |
-| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | draft |
-| `FR-STRAT-029` | A trained model file plays as a strategy | draft |
-| `FR-STRAT-030` | A run records the model it played, and replays only with that one | draft |
-| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | draft |
+| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | active |
+| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | active |
+| `FR-STRAT-029` | A trained model file plays as a strategy | active |
+| `FR-STRAT-030` | A run records the model it played, and replays only with that one | active |
+| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | active |
 | `NFR-RUN-003` | Simulated returns match published house edges | active |
 | `FR-RUN-015` | `bjsim validate` checks an experiment without simulating | active |
 | `FR-RUN-016` | `bjsim bench` reports rounds per second | active |
@@ -169,4 +169,5 @@ What the system must do. For how to use it, see the
 | `bjsim.run(path, rounds=, seed=, threads=, out=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions | `FR-RUN-017` |
+| `python notebooks/train_player.py -o MODEL` / `--exam MODEL` | Train a player, or test one | `FR-STRAT-027`, `FR-STRAT-031` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

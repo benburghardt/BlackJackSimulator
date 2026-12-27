@@ -290,7 +290,7 @@ plays the same chart in the viewer as under `bjsim run`.
 - The chart file in use is shown by its full path, since another folder can hold
   a different chart under the same relative path.
 - This covers experiments and manifests, and a chart that is the base of `noisy`
-  or `explore`. An event log holds its charts (`FR-IO-016`).
+  or `explore`, and a trained model's file (`FR-STRAT-029`). An event log holds its charts (`FR-IO-016`).
 
 **Acceptance:**
 - An experiment or manifest with relative chart paths plays the same rounds as

@@ -227,6 +227,7 @@ included.
 | Is Kelly betting better than a count spread? | `experiments/betting/half_kelly.toml` |
 | Does doubling after a loss work? | `experiments/betting/martingale.toml` |
 | How much could a player who sees every card win by betting on it? | `experiments/betting/oracle_chosen_bets.toml` |
+| Does a player trained by a program beat basic strategy? | `experiments/trained_player.toml` |
 | How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
 | Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
 
@@ -377,6 +378,7 @@ See [chapter 9](#9-sweeps-one-experiment-many-settings).
 | `book_card` | A printed strategy card, copied into [strategies/book_card.toml](../strategies/book_card.toml). Its rules are not quite those of any table |
 | `basic_computed` | Basic strategy: the best play by total and up-card, calculated for the table's rules. The usual yardstick |
 | a path such as `"strategies/my_chart.toml"` | [Your own chart](#7-your-own-strategy-chart) |
+| `"strategies/trained_6d_s17.json"`, or the path of another trained model | A player that learned what each play is worth for the cards it has not seen. Almost as good as `perfect_counter`, and nearly as fast as a chart. Only for [the rules it was trained for](#a-trained-player) |
 | `dealer_mimic` | Like the dealer: hits below 17, never doubles, splits or surrenders |
 | `random` | Any legal play, at random |
 | `noisy` | Another strategy, with mistakes |
@@ -387,7 +389,7 @@ See [chapter 9](#9-sweeps-one-experiment-many-settings).
 | `oracle_shoe` | Knows the order of all cards to come. The limit of what is possible. Slow |
 
 Without a seat's `insurance` setting, `random`, `illustrious_18`,
-`perfect_counter` and the oracles may take insurance. `explore` answers as its
+`perfect_counter`, trained models and the oracles may take insurance. `explore` answers as its
 base does. `noisy` does too, but gives the opposite answer at its `error_rate`,
 so it insures now and then whatever its base. Set `insurance = "never"` to stop
 that. The other strategies and charts never insure.
@@ -450,6 +452,48 @@ without `round_cost`.
 
 An oracle also changes the cards the others get. Its neighbors' results are not
 those of a normal table.
+
+### A trained player
+
+`strategies/trained_6d_s17.json` comes with bjsim. It plays one set of rules, and
+a table with any other rules is refused with a list of what differs:
+
+```toml
+# my_trained.toml
+[experiment]
+name = "trained"
+rounds = 1_000_000
+seed = 1
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+surrender = "late"
+double_after_split = true
+penetration = 0.75
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+excel_summary = true
+```
+
+Rules you leave out have their [defaults](#rules), which are the model's too. The
+number of seats is up to you. The model chooses plays and insurance. It does not
+choose bets: give the seat a [bettor](#bettors) for that. At flat bets it loses
+about 0.09% of a bet per round, where basic strategy loses 0.36%. In the rare hands it saw
+too little of in training, and in the last cards of a very deep shoe, it plays
+basic strategy.
+
+`bjsim strategy show strategies/trained_6d_s17.json` prints its rules and how it was
+trained. It has no chart to show, since its play changes with every card. The
+manifest of a run holds the model's SHA-256, and `bjsim replay` and the visualizer
+refuse the run if the file has changed since. [Train a player](#train-a-player)
+explains how to make your own.
 
 ## 7. Your own strategy chart
 
@@ -706,7 +750,9 @@ bjsim validate experiments/rule_sensitivity.toml
 bjsim bench --strategy illustrious_18
 ```
 
-It takes a strategy name or a chart file, `book_card` if you name none. `noisy`
+It takes a strategy name, a chart file or a trained model, `book_card` if you name
+none. A model is timed under its own rules, all others under the default ones
+with late surrender. `noisy`
 and `explore` cannot be timed, as they need a base strategy. Divide the rounds
 you want by the rounds per second and by your number of cores for a first guess
 at a run's length.
@@ -721,7 +767,8 @@ The result is printed as JSON; `--events` adds everything that happened. Chunk
 and round are the columns `chunk_id` and `round_in_chunk` of the tables, both
 from 0. For a sweep, name the point's folder, such as `runs/my_sweep/point-003`.
 The round is played again from the run's `manifest.json`, so tables are not
-needed, but a chart file that the run used must still be there, unchanged.
+needed, but a chart file or trained model that the run used must still be there,
+unchanged.
 
 In the event list, `Card(n)` is a code: 0 is an ace, 1 a two and so on, up to 9
 for a ten, 10 jack, 11 queen and 12 king. The JSON has ordinary values, with 10
@@ -1240,6 +1287,48 @@ pass.
 
 [FR-IO-020](spec/io.md) records the results of the full-size runs.
 
+### Train a player
+
+`notebooks/train_player.py` makes a model like the one that comes with bjsim. Run
+it from the repository's folder; it needs `pandas` and `pyarrow` (the `parquet`
+extra). Training takes about a minute, and so does the test:
+
+```bash
+.venv/Scripts/python notebooks/train_player.py -o my_player.json
+.venv/Scripts/python notebooks/train_player.py --exam my_player.json
+```
+
+It plays rounds with many deliberate mistakes, so that all kinds of hands come up,
+and asks the perfect counter what every possible play was worth. From that it learns
+to estimate those values from the cards not yet seen, which is much faster than
+calculating them. The last line of the training says how much it learned on other
+shoes: "closes 96% of the gap" means that it wins back 96% of what basic strategy
+gives up against `perfect_counter` in play.
+
+The test measures three things, each with its uncertainty, and says whether the
+model passes:
+
+| Line | Meaning | Passes when |
+|---|---|---|
+| `gap closed` | The share of basic strategy's losses in play that the model wins back | At least 95%, uncertainty included |
+| `own loss` | What the model still gives up per round against `perfect_counter`, insurance included | At most 0.0002 units, uncertainty included |
+| `results` | What it really won per round above basic strategy | Above 0 by more than 3 standard errors |
+
+A model as small as this one may miss the first. More rounds make it better.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-o`, `--output FILE.json` | | Train, and write the model here |
+| `--name` | the file's name | What results call the player: lower-case letters, digits, `_` and `-` |
+| `--rounds`, `--seed` | 400,000, 160,500,000 | The rounds to learn from. A quarter as many again are played at tables of seven |
+| `--exam FILE.json` | | Test this model instead |
+| `--full` | off | The size of the shipped model (4 million rounds, 7 minutes), or of its test (200 million rounds of play, 2 minutes) |
+
+Use the model as a seat's strategy: `strategy = "my_player.json"`. To train for
+other rules, change `RULES` at the top of the script. SPEC
+[section 6.7](../SPEC.md) explains the file, and
+[FR-STRAT-031](spec/strat.md) has the shipped model's results.
+
 ## 17. The visualizer
 
 A window that shows a table being played, one event at a time. Start it from the
@@ -1304,7 +1393,9 @@ Seats are numbered from 1 here.
 | `linker link.exe not found` while building | Install the Visual Studio Build Tools with "Desktop development with C++" |
 | A run is very slow | Use the installed command or `--release`. `oracle_shoe` and `perfect_counter` are slow by nature: play fewer rounds |
 | `output directory ... already holds a run: choose another, or empty it first` | Give another `--out`, or delete the old folder |
-| `unknown strategy: "..."` | The message lists the valid names. A chart file must end in `.toml` |
+| `unknown strategy: "..."` | The message lists the valid names. A chart file must end in `.toml`, a trained model in `.json` |
+| `it was trained for other rules than this table's` | A trained model plays only the rules it knows. Change the table's rules to those it lists, or [train another](#train-a-player) |
+| `the run played another version of this file` | Put the file back as it was, from git for example, or run the experiment again |
 | `rules: unknown field ...`, `unknown option ... for ...` | A misspelled key, or one in the wrong section. The message lists the valid ones |
 | `cannot read chart file ...` | The path starts from the folder you are in, not from the experiment file |
 | `... is not a multiple of bankroll.session_rounds = ...` | Use the value it suggests. It can be about `rounds` or `chunk_rounds` |
@@ -1326,9 +1417,9 @@ Seats are numbered from 1 here.
 
 ## 19. What it does not do
 
-- It does not train models, and cannot load a trained one as a strategy. It
-  produces the data and the environment for that.
-- Agents choose plays, not bets.
+- `bjsim` itself does not train models: [scripts](#train-a-player) do, with its data.
+  It plays only models of its own format, not neural networks from elsewhere.
+- Trained models and agents choose plays, not bets.
 - It only knows the Hi-Lo count, and no continuous shuffling machines.
 - You cannot play by hand in the visualizer.
 

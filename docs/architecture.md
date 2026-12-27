@@ -60,6 +60,7 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  CompiledChart ◄── loader (TOML)             │
 │  DealerMimic, Random, Noisy, Explore         │
 │  Illustrious 18, PerfectCounter (counting)   │
+│  TrainedStrategy (a trained model)           │
 │  OracleHole, OracleShoe                      │
 │  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
@@ -122,6 +123,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `shoe_plan` | The oracle's look-ahead, and its plan for unlimited funds, over shoe position | `strategy`, `bettor`, `bj-core::Table` | follow a bankroll |
 | `money_plan` | The oracle's plan for a bankroll, over position, rounds left and money (ADR-0011) | `shoe_plan` | plan for a table with other seats |
 | `perfect_counter` | `PerfectCounterStrategy` | `counter_ev`, `strategy` | ask for privileges |
+| `trained` | `TrainedModel`: a model file's fields, their checks and its action values; `TrainedStrategy` over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | read files, know JSON, or ask for privileges |
 
 ### bj-sim modules
 
@@ -130,6 +132,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `bj-strategy::BetLimits`, `error` | resolve strategies, or know about the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
+| `model_file` | Reads a trained model's JSON and takes the SHA-256 that identifies it | `bj-strategy::trained`, `error` | know about tables or play |
 | `seed` | Seeds of points and chunks, a chunk's random streams, and folds | `bj-strategy::SeatRng` | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
@@ -166,6 +169,11 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
 crate is needed. `python/bjsim/gym.py` turns the features of `AgentEnv` into
 Gymnasium observations; nothing else imports `gymnasium`.
+
+Training is outside the package: `notebooks/train_player.py` uses it like any user
+and writes a model file. The model's terms are therefore calculated in two places,
+there and in `bj-strategy::trained`, and a test compares every decision of a run.
+Changing a term means a new `feature_version` (SPEC §6.7).
 
 ### bj-viz
 
