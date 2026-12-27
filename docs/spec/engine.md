@@ -51,8 +51,16 @@ current round finishes, then the shoe reshuffles before the next round. After
 each shuffle, `burn_cards` cards are discarded face-down — counted as dealt
 but not included in counts (unseen).
 
+The composition given to strategies, the decisions table and `Env` counts what
+a player at the table has not seen: the undealt cards, the burn cards, and the
+US-peek hole card until it is turned up. Only privileged strategies learn the
+hole card, through `NFR-STRAT-003`.
+
 **Acceptance:**
-- Per-rank remaining counts are always consistent with actual remaining cards.
+- Per-rank remaining counts always equal the full shoe minus the face-up cards
+  dealt since the last shuffle.
+- `cards_remaining` and the true count's decks use the undealt cards only, so
+  they exclude the burn cards and the hole card.
 - Cut card mid-round: round completes, next round starts with a fresh shuffle.
 - Running out of cards entirely mid-round: see `FR-ENGINE-009`.
 - Burn cards reduce `cards_remaining` but do not affect running count.
@@ -107,13 +115,20 @@ side bet paying 2:1, recorded separately and included in seat net. Even money
 pays +1 unit and ends the hand.
 
 **Constraints:**
-- ENHC with `enhc_lose = original_bet_only`: only the original 1 unit is lost
-  to dealer blackjack, not doubled/split bets.
+- ENHC with `enhc_lose = original_bet_only`: a dealer blackjack costs the seat
+  one original bet in total, even after splits and doubles and even if hands
+  have busted. The first hand carries that loss; the others net 0. If the only
+  hands left are busted, the dealer still takes a second card when it decides
+  this. It applies to a two-card dealer blackjack only: a dealer who draws to
+  21, or otherwise wins, beats each hand for its own bet.
 - Player bust loses even if the dealer also busts.
+- ENHC: a player blackjack against an ace or ten is settled only after the
+  dealer's second card, even when no other hand is live, because a dealer
+  blackjack turns it into a push.
 
 **Acceptance:**
 - One scenario test per row of SPEC.md §5.3.
-- ENHC `original_bet_only` correctly refunds the extra wager on doubled hands.
+- ENHC `original_bet_only` refunds the extra wagers on doubled and split hands.
 
 ---
 
@@ -184,7 +199,7 @@ with a normal full shuffle.
 - 1 deck, 0.9 penetration, 7 seats splitting and hitting everything: every
   round completes.
 - After a refill, per-value remaining counts equal the full shoe minus the
-  cards on the table.
+  face-up cards on the table.
 
 **Decision:** [ADR-0003](../decisions/0003-shoe-exhaustion-reshuffles-discards.md)
 

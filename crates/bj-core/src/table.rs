@@ -5,7 +5,7 @@ use crate::card::Card;
 use crate::counts::HiLoCounter;
 use crate::event::{DealTarget, GameEvent, Observer, Outcome};
 use crate::hand::Hand;
-use crate::rules::{HoleCardRule, Rules, SurrenderRule};
+use crate::rules::{EnhcLose, HoleCardRule, Rules, SurrenderRule};
 use crate::settle;
 use crate::shoe::Shoe;
 use crate::view::{DecisionView, InsuranceView};
@@ -256,7 +256,7 @@ impl Table {
         // Dealer hole card.
         match self.rules.hole_card {
             HoleCardRule::UsPeek => {
-                let hole = self.deal_card_no_count(obs);
+                let hole = self.deal_hole_card(obs);
                 self.dealer_hole_card = Some(hole);
                 obs.observe(&GameEvent::Deal {
                     to: DealTarget::DealerHole,
@@ -315,49 +315,58 @@ impl Table {
         self.peek_done = false;
     }
 
+    /// Deal a face-up card: every player sees and counts it.
     fn deal_card(&mut self, obs: &mut dyn Observer) -> Card {
-        let card = self.draw(obs);
+        self.refill_if_exhausted(obs);
+        let card = self.shoe.deal().expect("refilled shoe has cards");
         self.counter.observe(card);
         card
     }
 
-    /// Deal a card without updating the count (for the dealer hole card under US peek,
-    /// which is not visible until revealed).
-    fn deal_card_no_count(&mut self, obs: &mut dyn Observer) -> Card {
-        self.draw(obs)
+    /// Deal the US-peek hole card face down. Neither the count nor the visible
+    /// composition includes it until `reveal_hole_card`. [FR-ENGINE-002]
+    fn deal_hole_card(&mut self, obs: &mut dyn Observer) -> Card {
+        self.refill_if_exhausted(obs);
+        self.shoe.deal_face_down().expect("refilled shoe has cards")
     }
 
-    /// Take the next card, refilling an exhausted shoe from the discards. [FR-ENGINE-009]
-    fn draw(&mut self, obs: &mut dyn Observer) -> Card {
-        if let Some(card) = self.shoe.deal() {
-            return card;
+    /// Turn up the hole card, if there is one still face down.
+    fn reveal_hole_card(&mut self, obs: &mut dyn Observer) {
+        if let Some(hole) = self.dealer_hole_card.take() {
+            self.dealer_hand.push(hole);
+            self.shoe.reveal(hole);
+            self.counter.observe(hole);
+            obs.observe(&GameEvent::HoleCardRevealed { card: hole });
+        }
+    }
+
+    /// Refill an exhausted shoe from the discards. [FR-ENGINE-009]
+    fn refill_if_exhausted(&mut self, obs: &mut dyn Observer) {
+        if self.shoe.cards_remaining() > 0 {
+            return;
         }
 
         // Rare path (small shoes, deep penetration): allocation is fine here.
-        let mut visible: Vec<Card> = self
+        let visible: Vec<Card> = self
             .seats
             .iter()
             .flat_map(|s| s.hands.iter())
             .flat_map(|h| h.cards.iter().copied())
             .chain(self.dealer_hand.cards.iter().copied())
             .collect();
-        let mut in_play = visible.clone();
-        in_play.extend(self.dealer_hole_card);
         assert!(
-            self.shoe.reshuffle_discards(&in_play),
+            self.shoe.reshuffle_discards(&visible, self.dealer_hole_card),
             "stacked test shoe ran out of cards"
         );
 
         // The new shoe is the full shoe minus the table, so the count restarts
         // from the cards a player can see.
         self.counter.reset();
-        for c in visible.drain(..) {
+        for c in visible {
             self.counter.observe(c);
         }
         self.shuffled_this_round = true;
         obs.observe(&GameEvent::Shuffle);
-
-        self.shoe.deal().expect("refilled shoe has cards")
     }
 
     /// After the initial deal, determine what phase comes first.
@@ -397,8 +406,9 @@ impl Table {
         let num_seats = self.rules.seats as usize;
         for s in seat..num_seats {
             let hand = &self.seats[s].hands[0];
-            // Early surrender: 2-card non-split hand.
-            if hand.cards.len() == 2 && !hand.is_split_hand {
+            // Early surrender: 2-card non-split hand, but not a blackjack,
+            // which is never asked to act. [FR-ENGINE-010]
+            if hand.cards.len() == 2 && !hand.is_split_hand && !hand.is_blackjack() {
                 self.phase = RoundPhase::EarlySurrender { seat: s };
                 return self.make_decision_step(s, 0);
             }
@@ -553,10 +563,7 @@ impl Table {
                 obs.observe(&GameEvent::Peek { blackjack: is_bj });
 
                 if is_bj {
-                    // Reveal the hole card.
-                    self.dealer_hand.push(hole);
-                    self.counter.observe(hole);
-                    obs.observe(&GameEvent::HoleCardRevealed { card: hole });
+                    self.reveal_hole_card(obs);
                     // Settle immediately.
                     return self.settle_round(obs);
                 }
@@ -589,7 +596,8 @@ impl Table {
             }
             while h < self.seats[s].hands.len() {
                 let hand = &self.seats[s].hands[h];
-                if !hand.is_resolved() && !self.seats[s].settled_early {
+                // A blackjack is never asked to act; it waits for settlement. [FR-ENGINE-010]
+                if !hand.is_resolved() && !hand.is_blackjack() && !self.seats[s].settled_early {
                     // A split hand with only 1 card needs its second card dealt.
                     if hand.cards.len() == 1 && hand.is_split_hand {
                         let card = self.deal_card(obs);
@@ -752,26 +760,17 @@ impl Table {
     // -----------------------------------------------------------------------
 
     fn do_dealer_play(&mut self, obs: &mut dyn Observer) -> Step {
-        // Check if dealer needs to play.
-        if !self.rules.dealer_plays_if_all_resolved && self.all_hands_resolved() {
-            // Reveal hole card if not done.
-            if let Some(hole) = self.dealer_hole_card.take() {
-                self.dealer_hand.push(hole);
-                self.counter.observe(hole);
-                obs.observe(&GameEvent::HoleCardRevealed { card: hole });
-            }
-            return self.settle_round(obs);
-        }
+        // With no live hand left the dealer takes no more cards than it must.
+        let skip_draw = !self.rules.dealer_plays_if_all_resolved && self.all_hands_resolved();
 
-        // Reveal hole card (US peek — if BJ was checked and no BJ, it was kept aside).
-        if let Some(hole) = self.dealer_hole_card.take() {
-            self.dealer_hand.push(hole);
-            self.counter.observe(hole);
-            obs.observe(&GameEvent::HoleCardRevealed { card: hole });
-        }
+        // US peek: turn up the hole card, which the peek showed is no blackjack.
+        self.reveal_hole_card(obs);
 
         // ENHC: draw the second card now.
-        if self.rules.hole_card == HoleCardRule::Enhc && self.dealer_hand.cards.len() == 1 {
+        if self.rules.hole_card == HoleCardRule::Enhc
+            && self.dealer_hand.cards.len() == 1
+            && (!skip_draw || self.dealer_blackjack_would_matter())
+        {
             let hole = self.deal_card(obs);
             self.dealer_hand.push(hole);
             obs.observe(&GameEvent::Deal {
@@ -784,6 +783,10 @@ impl Table {
                 self.dealer_blackjack = true;
                 return self.settle_round(obs);
             }
+        }
+
+        if skip_draw {
+            return self.settle_round(obs);
         }
 
         // Dealer draws per S17/H17 rules.
@@ -804,6 +807,19 @@ impl Table {
         }
 
         self.settle_round(obs)
+    }
+
+    /// ENHC with no live hand left: whether a dealer blackjack, still possible
+    /// with this up-card, would change a result. It turns a player blackjack
+    /// from a win into a push, and under `original_bet_only` it caps what a
+    /// seat loses on busted hands at one bet. [FR-ENGINE-005]
+    fn dealer_blackjack_would_matter(&self) -> bool {
+        let capped = self.rules.enhc_lose == EnhcLose::OriginalBetOnly;
+        matches!(self.dealer_hand.cards[0].value(), 1 | 10)
+            && self.seats.iter().any(|s| {
+                s.hands[0].is_blackjack()
+                    || (capped && s.hands.iter().map(|h| h.bet).sum::<f64>() > 1.0)
+            })
     }
 
     /// Whether all player hands are resolved (bust, surrendered, BJ, stood after split aces).
@@ -890,7 +906,7 @@ impl Table {
             } else {
                 for (h, hand) in seat.hands.iter().enumerate() {
                     let (outcome, net) =
-                        settle::settle_hand(hand, dealer_total, dealer_bj, &self.rules);
+                        settle::settle_hand(hand, h, dealer_total, dealer_bj, &self.rules);
                     total_net += net;
                     obs.observe(&GameEvent::Settle {
                         seat: s as u8,

@@ -35,12 +35,25 @@ pub struct CompiledChart {
 }
 
 impl CompiledChart {
+    /// The action this chart takes in the given state. [FR-STRAT-003]
+    ///
+    /// The one place charts are read: playing a seat and scoring other seats
+    /// against a reference chart must not differ.
+    pub fn action(&self, view: &DecisionView, das: bool) -> Action {
+        let can_split = view.allowed.is_allowed(Action::Split);
+        self.lookup(view, can_split).resolve(view.allowed, das)
+    }
+
     /// Look up the cell code for a given hand state.
     ///
     /// Lookup order (§6.2):
-    /// 1. If pair + splitting allowed + pair cell is a split code → use pair cell
+    /// 1. If pair + split allowed + pair cell is a split code → use pair cell
     /// 2. Else soft hand → soft table
     /// 3. Else → hard table
+    ///
+    /// `splitting_allowed` can only rule a split out. A pair the table will not
+    /// let split (`view.allowed`) is always looked up by its total, except that
+    /// `Rp` still surrenders if it can.
     pub fn lookup(
         &self,
         view: &DecisionView,
@@ -53,11 +66,13 @@ impl CompiledChart {
             let pair_value = view.cards[0].value();
             let pair_idx = (pair_value - 1) as usize; // value 1(A)→0, 2→1, ..., 10→9
             let cell = self.pairs[pair_idx][col];
-            if splitting_allowed && cell.is_split() {
+            let can_split = splitting_allowed && view.allowed.is_allowed(Action::Split);
+            let surrenders = cell == CellCode::Rp && view.allowed.is_allowed(Action::Surrender);
+            if (can_split && cell.is_split()) || surrenders {
                 return cell;
             }
             // Fall through to soft/hard if pair cell is not a split code
-            // or splitting isn't allowed.
+            // or the pair can't be split.
         }
 
         // Soft hand → soft table.
@@ -126,10 +141,7 @@ impl Strategy for ChartStrategy {
     }
 
     fn decide(&mut self, view: &DecisionView, _rng: &mut SeatRng) -> Action {
-        let splitting_allowed = view.allowed.is_allowed(Action::Split)
-            || (view.is_pair && view.num_cards == 2);
-        let code = self.chart.lookup(view, splitting_allowed);
-        code.resolve(view.allowed, self.das)
+        self.chart.action(view, self.das)
     }
 
     fn privileges(&self) -> Privileges {
@@ -253,5 +265,43 @@ mod tests {
         );
         // Hard 10 is index 6, default is H
         assert_eq!(chart.lookup(&view, true), CellCode::H);
+    }
+
+    /// A pair that cannot be split is played by its total. [FR-STRAT-003]
+    #[test]
+    fn unsplittable_pair_plays_by_total() {
+        use bj_core::card::*;
+        let hit_stand = AllowedActions::HIT | AllowedActions::STAND;
+        let with_double = hit_stand | AllowedActions::DOUBLE;
+        let mut s = ChartStrategy::new(crate::loader::book_card(), true);
+        let mut rng: SeatRng = rand::SeedableRng::seed_from_u64(0);
+        for (rank, up, allowed, expected) in [
+            (NINE, TWO, hit_stand, Action::Stand),   // hard 18
+            (NINE, NINE, with_double, Action::Stand),
+            (EIGHT, SIX, with_double, Action::Stand), // hard 16
+            (EIGHT, TEN, hit_stand, Action::Hit),
+            (SEVEN, FIVE, hit_stand, Action::Stand), // hard 14
+            (SIX, FOUR, hit_stand, Action::Stand),   // hard 12
+            (SIX, TWO, hit_stand, Action::Hit),
+            (ACE, SIX, hit_stand, Action::Hit),      // soft 12
+        ] {
+            let view = make_view(&[rank, rank], up, allowed);
+            assert_eq!(s.decide(&view, &mut rng), expected, "{rank}-{rank} vs {up}");
+        }
+    }
+
+    /// `Rp` still surrenders when the pair cannot be split. [FR-STRAT-003]
+    #[test]
+    fn unsplittable_rp_pair_surrenders_if_it_can() {
+        let mut chart = CompiledChart::default();
+        chart.pairs[7] = [CellCode::Rp; 10];
+        let eights = [bj_core::card::EIGHT, bj_core::card::EIGHT];
+        let hit_stand = AllowedActions::HIT | AllowedActions::STAND;
+        let mut rng: SeatRng = rand::SeedableRng::seed_from_u64(0);
+        let mut s = ChartStrategy::new(chart, true);
+        let view = make_view(&eights, bj_core::card::TEN, hit_stand | AllowedActions::SURRENDER);
+        assert_eq!(s.decide(&view, &mut rng), Action::Surrender);
+        let view = make_view(&eights, bj_core::card::TEN, hit_stand);
+        assert_eq!(s.decide(&view, &mut rng), Action::Hit); // hard 16, default chart
     }
 }

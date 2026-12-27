@@ -82,6 +82,10 @@ variations without per-rule pre-compilation.
 and cell is a split code), then soft table, then hard table. No hashing or
 maps in the hot path.
 
+A pair the table will not let split (the split limit, or no resplitting aces)
+is played by its total: 9-9 stands as hard 18. `Rp` still surrenders first if
+that is allowed. Seats and the `book_card` reference columns share this lookup.
+
 Missing rows default to: Stand on hard 17+ and soft 19+, Hit otherwise.
 
 ### FR-STRAT-004 — book_card.toml transcription of SPEC §6.3
@@ -155,6 +159,10 @@ Computes optimal EV for each player action: stand, hit, double, surrender,
 split. Hit uses recursive optimal play (choose best of stand/hit at each
 draw). Double draws exactly one card at 2× stakes. Surrender = −0.5.
 
+Under US peek these EVs assume the peek found no dealer blackjack. Early
+surrender is chosen before the peek, so its −0.5 is weighed against EVs that
+include losing one bet to a dealer blackjack.
+
 Split approximation: EV(one post-split hand) × 2. See D-003.
 
 Composition is NOT updated on player draws (D-004). Player cache keys on
@@ -201,7 +209,8 @@ then evaluates all allowed actions using the existing EV functions and picks the
 highest. Two modes:
 
 - **Approx**: uses start-of-shoe composition minus visible cards. Cacheable.
-- **Exact**: uses live `remaining_by_value` from the view.
+- **Exact**: uses live `remaining_by_value` from the view, minus the hole card,
+  which that visible composition still counts as unseen (`FR-ENGINE-002`).
 
 Insurance/even-money: accepts exactly when the hole card reveals dealer BJ.
 

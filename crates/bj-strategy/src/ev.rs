@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bj_core::rules::{DoubleOn, Rules, SurrenderRule};
+use bj_core::rules::{DoubleOn, HoleCardRule, Rules, SurrenderRule};
 
 use crate::cell::CellCode;
 
@@ -419,6 +419,29 @@ pub fn ev_surrender() -> f64 {
     -0.5
 }
 
+/// Value of surrendering as the first action, comparable with the other action
+/// EVs, or `None` if the rules never offer it against this up-card.
+///
+/// Under US peek the other EVs assume the dealer has peeked and has no
+/// blackjack. Early surrender is chosen before the peek, where any other choice
+/// `a` is really worth `(1 - p) * EV(a) - p`, with `p` the chance of a dealer
+/// blackjack. Surrender's flat -0.5 is put on the same scale by solving
+/// `(1 - p) * x - p = -0.5`. [FR-STRAT-011]
+fn surrender_value(comp: &Composition, up_value: u8, rules: &Rules) -> Option<f64> {
+    match rules.surrender {
+        SurrenderRule::None => return None,
+        SurrenderRule::EarlyExceptAce if up_value == 1 => return None,
+        SurrenderRule::Late => return Some(ev_surrender()),
+        SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce => {}
+    }
+    let p_blackjack = match up_value {
+        1 if rules.hole_card == HoleCardRule::UsPeek => comp.prob(10),
+        10 if rules.hole_card == HoleCardRule::UsPeek => comp.prob(1),
+        _ => 0.0,
+    };
+    Some((ev_surrender() + p_blackjack) / (1.0 - p_blackjack))
+}
+
 /// Whether doubling is allowed on a given hard total per the rules.
 fn double_allowed_for_total(hard_total: u8, _is_soft: bool, rules: &Rules) -> bool {
     match rules.double_on {
@@ -440,6 +463,7 @@ pub struct ActionEvs {
     pub stand: f64,
     pub hit: f64,
     pub double: Option<f64>,
+    /// See `surrender_value`: not always -0.5.
     pub surrender: Option<f64>,
 }
 
@@ -447,6 +471,7 @@ pub struct ActionEvs {
 pub fn best_action(
     player: PlayerState,
     comp: &Composition,
+    up_value: u8,
     dd: &DealerDist,
     rules: &Rules,
     player_cache: &mut PlayerCache,
@@ -463,10 +488,8 @@ pub fn best_action(
         None
     };
 
-    let can_surrender = player.num_cards == 2
-        && !matches!(rules.surrender, SurrenderRule::None);
-    let surrender_ev = if can_surrender {
-        Some(ev_surrender())
+    let surrender_ev = if player.num_cards == 2 {
+        surrender_value(comp, up_value, rules)
     } else {
         None
     };
@@ -586,17 +609,14 @@ pub fn pair_cell_code(
     };
 
     let (non_split_code, non_split_evs) =
-        best_action(player, comp, dd, rules, player_cache);
+        best_action(player, comp, up_value, dd, rules, player_cache);
 
     let split_ev = ev_split(pair_value, comp, up_value, dd, rules, player_cache);
 
-    // Best non-split EV
+    // Best EV of playing the hand without splitting
     let mut best_non_split = non_split_evs.stand.max(non_split_evs.hit);
     if let Some(dbl) = non_split_evs.double {
         best_non_split = best_non_split.max(dbl);
-    }
-    if let Some(surr) = non_split_evs.surrender {
-        best_non_split = best_non_split.max(surr);
     }
 
     // Also compute split EV with DAS disabled to determine P vs Ph.
@@ -609,16 +629,9 @@ pub fn pair_cell_code(
         split_ev // DAS already disabled
     };
 
-    // Determine surrender EV if available.
-    let surrender_ev = if !matches!(rules.surrender, SurrenderRule::None) {
-        Some(ev_surrender())
-    } else {
-        None
-    };
-
     // Decision logic:
     // 1. If surrender is best overall:
-    if let Some(surr_ev) = surrender_ev {
+    if let Some(surr_ev) = non_split_evs.surrender {
         if surr_ev > split_ev && surr_ev > best_non_split {
             if split_ev > best_non_split {
                 return CellCode::Rp; // Surrender best, split second

@@ -48,7 +48,7 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
                 num_cards: 2,
             };
             let mut player_cache = PlayerCache::new();
-            let (code, _) = best_action(player, &comp, &dd, rules, &mut player_cache);
+            let (code, _) = best_action(player, &comp, up_value, &dd, rules, &mut player_cache);
             chart.hard[idx][col] = code;
         }
 
@@ -70,7 +70,7 @@ pub fn compute_basic_chart(rules: &Rules) -> CompiledChart {
                 num_cards: 2,
             };
             let mut player_cache = PlayerCache::new();
-            let (code, _) = best_action(player, &comp, &dd, rules, &mut player_cache);
+            let (code, _) = best_action(player, &comp, up_value, &dd, rules, &mut player_cache);
             chart.soft[idx][col] = code;
         }
 

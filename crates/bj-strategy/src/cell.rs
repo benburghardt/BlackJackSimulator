@@ -99,7 +99,8 @@ impl CellCode {
                 if allowed.is_allowed(Action::Split) {
                     Action::Split
                 } else {
-                    // Fallback: treat as hit (pair that can't split)
+                    // Unreachable from a chart: `CompiledChart::lookup` plays a
+                    // pair that can't split by its total.
                     Action::Hit
                 }
             }
