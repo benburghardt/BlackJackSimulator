@@ -12,6 +12,12 @@ pub fn splitmix64(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Which way chunk seeds are derived. Every manifest holds it; one that does not
+/// is from before ADR-0014, which counts as 1. Raise it when a seed starts to give
+/// other cards, so that older runs are refused instead of replayed wrongly.
+/// [FR-IO-005]
+pub const CHUNK_SEEDING: u32 = 2;
+
 /// Derive a per-chunk seed from the master seed and chunk index. The master seed
 /// is hashed before the index is added, so that runs with nearby seeds share no
 /// chunks. [FR-RUN-003]

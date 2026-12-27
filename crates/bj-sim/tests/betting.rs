@@ -340,6 +340,63 @@ fn viewer_handles_chunks_that_end_early() {
     }
 }
 
+/// Every row's hand, bet and session is the one the viewer shows, from a log and
+/// from the run. [FR-VIZ-009] [FR-VIZ-004] [FR-IO-019]
+#[test]
+fn viewer_shows_the_recorded_hands_and_bankrolls() {
+    const RANDOM: &str = "strategy = \"random\"\np_insurance = 0.5\nbettor = { type = \"flat\", units = 3 }";
+    const MARTINGALE: &str = "strategy = \"illustrious_18\"\nbettor = \"martingale\"";
+    const ORACLE: &str = "strategy = \"oracle_shoe\"\nobjective = \"shoe\"\nchoose_bets = true";
+    let funds = "[bankroll]\nunits = 20\nsession_rounds = 25";
+    let limits = "[betting]\nmax_bet = 8";
+    let early = "[rules]\nsurrender = \"early_all\"\neven_money_offered = true\nblackjack_payout = 1.2";
+    for (tables, seats) in [
+        (format!("{early}\n{limits}\n{funds}"), vec![RANDOM, BOOK_FLAT_5, MARTINGALE]),
+        (format!("[rules]\nsurrender = \"late\"\nhole_card = \"enhc\"\n{limits}\n{funds}"), vec![RANDOM, MARTINGALE]),
+        (format!("[rules]\ndecks = 1\n{limits}\n{funds}"), vec![ORACLE]),
+        (format!("{early}\n{limits}"), vec![RANDOM, MARTINGALE]),
+    ] {
+        let toml = text("rounds = 200\nchunk_rounds = 100", &tables, &seats);
+        let config = ExperimentConfig::from_toml(&toml).unwrap();
+        let (result, chunks) = run(&config);
+        let mut log = Vec::new();
+        write_event_log(&config, u64::MAX, &mut log).unwrap();
+        let now = chrono::Utc::now();
+        let manifest = bj_sim::Manifest::build(&config, &result, now, now, 1, toml).to_json();
+
+        for (name, file) in [("events.jsonl", String::from_utf8(log).unwrap()), ("manifest.json", manifest)] {
+            let mut p = Player::open(name, &file).unwrap();
+            let mut rows = chunks.values().flatten().peekable();
+            let mut before = Vec::new();
+            while !p.frame().at_end {
+                let e = p.step(1).unwrap().remove(0);
+                let view = p.frame().view;
+                if !view.round_over {
+                    before = view.seats.iter().map(|s| s.balance).collect();
+                }
+                if !matches!(e.event, GameEvent::RoundEnd) {
+                    continue;
+                }
+                for (s, seat) in view.seats.iter().enumerate() {
+                    for (h, hand) in seat.hands.iter().enumerate() {
+                        let r = rows.next().unwrap();
+                        let at = (r.chunk_id as u64, r.round_in_chunk as u64, r.seat as usize, r.hand_idx as usize);
+                        assert_eq!(at, (e.chunk, view.round, s, h), "{name}");
+                        assert_eq!(r.p_final_total, hand.total);
+                        assert_eq!((r.initial_bet, r.bet), (seat.bet as f32, hand.bet as f32), "{at:?}");
+                        assert_eq!((r.net, r.insured), (hand.net.unwrap() as f32, seat.insured == Some(true)));
+                        let session = view.session.as_ref();
+                        assert_eq!(r.session_in_chunk, session.map(|s| s.number as u32));
+                        assert_eq!(r.round_in_session, session.map(|s| s.round as u32));
+                        assert_eq!(r.bankroll_start, session.map(|_| before[s]), "{at:?}");
+                    }
+                }
+            }
+            assert!(rows.next().is_none(), "{name}");
+        }
+    }
+}
+
 /// Twelve rounds in two sessions, written by the simulator as it was at the end
 /// of M13: version 2, which does not mention the bankroll of 12 units. Two
 /// `random` seats bet 5 units and 1 unit, with blackjacks paying 6:5.

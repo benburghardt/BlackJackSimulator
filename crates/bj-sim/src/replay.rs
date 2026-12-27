@@ -790,9 +790,16 @@ mod tests {
         let charts = |p: &Player| p.seats().iter().map(|s| s.chart.clone()).collect::<Vec<_>>();
         assert_eq!(charts(&log), charts(&run));
         assert_eq!(charts(&log), [SeatChart::NoChart, SeatChart::Chart(Box::new(bj_strategy::book_card()))]);
+        // Far enough that a play from a chart is on the table.
+        run.goto(0, 80).unwrap();
+        let mut steps = 0;
+        while !drawn(&run).contains("\"cell\":{\"table\":") {
+            run.step(1).unwrap();
+            steps += 1;
+        }
         let frame = |p: &mut Player| {
             p.goto(0, 80).unwrap();
-            p.step(40).unwrap();
+            p.step(steps).unwrap();
             drawn(p)
         };
         let shown = frame(&mut log);
@@ -1092,6 +1099,11 @@ mod tests {
         let mut old: serde_json::Value = serde_json::from_str(&manifest_text()).unwrap();
         old.as_object_mut().unwrap().remove("config_toml");
         assert!(err("manifest.json", &old.to_string()).contains("stores no config"));
+        // One from before chunk seeds changed would deal other cards. [FR-IO-005]
+        let mut old: serde_json::Value = serde_json::from_str(&manifest_text()).unwrap();
+        old.as_object_mut().unwrap().remove("chunk_seeding").unwrap();
+        assert!(err("manifest.json", &old.to_string()).contains("cannot be dealt again"));
+        assert!(RunReplay::from_manifest(&old.to_string()).is_err());
         // Two of these would look ahead into each other without end.
         let oracle = "\n[[seats]]\nstrategy = \"oracle_shoe\"\n";
         assert!(err("two.toml", &format!("{RUN}{oracle}{oracle}")).contains("at most one oracle_shoe"));

@@ -6,6 +6,7 @@ use crate::aggregator::Estimate;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::runner::ExperimentResult;
+use crate::seed::CHUNK_SEEDING;
 
 /// Experiment manifest for JSON output. [FR-RUN-007]
 #[derive(Debug, Serialize, Deserialize)]
@@ -22,12 +23,19 @@ pub struct Manifest {
     pub timing: ManifestTiming,
     pub seats: Vec<ManifestSeat>,
     pub software_version: String,
+    /// The `CHUNK_SEEDING` of the run. Older manifests lack it. [FR-IO-005]
+    #[serde(default = "first_seeding")]
+    pub chunk_seeding: u32,
     /// Swept keys and their values at this point; empty without a sweep. [FR-RUN-011]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweep_params: Vec<ManifestSweepParam>,
     /// Original TOML config text, stored for replay. [FR-IO-005]
     #[serde(default)]
     pub config_toml: String,
+}
+
+fn first_seeding() -> u32 {
+    1
 }
 
 fn unknown_commit() -> String {
@@ -192,6 +200,7 @@ impl Manifest {
             },
             seats,
             software_version: env!("CARGO_PKG_VERSION").to_string(),
+            chunk_seeding: CHUNK_SEEDING,
             sweep_params: Vec::new(),
             config_toml,
         }
@@ -209,6 +218,13 @@ impl Manifest {
         if self.config_toml.is_empty() {
             return Err(SimError::Config(
                 "the manifest stores no config, so its rounds cannot be replayed".into(),
+            ));
+        }
+        if self.chunk_seeding != CHUNK_SEEDING {
+            return Err(SimError::Config(
+                "this run was written by a version of bjsim that turned its seed into other cards, so its \
+                 rounds cannot be dealt again; its result tables and its events.jsonl are still good"
+                    .into(),
             ));
         }
         let mut config = ExperimentConfig::from_toml(&self.config_toml)?;
