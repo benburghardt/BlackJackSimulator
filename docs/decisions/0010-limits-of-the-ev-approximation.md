@@ -23,8 +23,11 @@ Not every difference is an error. Played out, the published play earns more in
 one-deck soft 13 vs 4 and two-deck 11 vs A and 6-6 vs 7, the last two by 0.003
 and 0.006 units; other cells are ties, or favor the computed play.
 
-EVs other than standing are off by up to about 0.02 units on one deck. The
-error shrinks in proportion to the number of decks.
+The fixed composition puts hit and double EVs off by up to about 0.02 units on
+one deck, shrinking in proportion to the number of decks. Leaving out resplits
+costs more: where they are allowed, the measured split EV is up to 0.10 units
+higher than calculated (8-8 vs 7, six decks). That does not change a six-deck
+cell, but the calculated split EVs should not be read as exact.
 
 ## Decision
 
