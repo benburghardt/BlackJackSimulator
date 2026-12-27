@@ -25,15 +25,34 @@ gated behind `excel_summary = true` for zero overhead when disabled.
 SPEC §9.1 schema: 36 columns, starting with `config_id` (the sweep point), including player cards, dealer cards, start class,
 actions, outcome, net, and count state at round start.
 
+**Constraints:**
+- `insured` and `insurance_net` are set on the original hand (`hand_idx` 0)
+  only, so `net + insurance_net` summed over a seat's rows is its round net.
+- `start_class` is the seat's starting situation: every hand made by a split,
+  or by a resplit, has the class of the pair it came from (`P8`), while
+  `p_card1` and `p_card2` are its own cards. The result of splitting is the
+  sum of `net` over the seat's rows for the round.
+- `actions`, `first_action` and `book_first_action` cover play decisions only,
+  never insurance or even-money answers.
+
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
 ### FR-IO-002 — Decisions table Parquet/CSV writer with SPEC §9.2 schema
 
 **Status:** active
 
-`bj-io` writes one row per decision point matching SPEC §9.2 schema: 24 columns
-including hand state, allowed actions, chosen action, book reference action,
+`bj-io` writes one row per decision point matching SPEC §9.2 schema: 25 columns,
+starting with `config_id` (the sweep point), including hand state, allowed actions, chosen action, book reference action,
 remaining shoe composition, and final net labels.
+
+**Constraints:**
+- `action`, `book_action` and `basic_action` share one set of codes: 0 hit,
+  1 stand, 2 double, 3 split, 4 surrender, 5 insurance declined, 6 insurance
+  taken, 7 even money declined, 8 even money taken. Codes 5–8 occur only on
+  insurance and even-money rows, which have `allowed_mask` 0.
+- `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
+  `decision_idx` identify a row. `decision_idx` counts all of a hand's
+  decisions in order, so after an insurance answer the first play is 1.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
@@ -93,7 +112,8 @@ partitioning for tools like polars `read_parquet("hands/")`.
 
 Each decision row includes `book_action`: what `book_card` chart would choose in
 the same state. Computed via `CompiledChart::lookup().resolve()` with the same
-view/allowed state.
+view/allowed state. On insurance and even-money rows it is always "declined":
+the card never takes either.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
 
@@ -131,7 +151,9 @@ CI contains zero.
 **Status:** active
 
 Grid of mean net by (start_class × dealer_up), one sheet per seat. Green–red
-conditional formatting centered on 0.
+conditional formatting centered on 0. Each seat-round is one sample, in the
+cell of the seat's two dealt cards; a split counts there with the total net of
+all its hands. Insurance is left out.
 
 **Acceptance:** Grid layout matches chart card; formatting visible in Excel.
 
@@ -140,6 +162,10 @@ conditional formatting centered on 0.
 **Status:** active
 
 Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
+Samples are those of `FR-IO-011`, by the seat's first play decision, so split
+EVs appear in the pair rows, per initial bet like every other action's.
+
+**Depends on:** `FR-IO-011`
 
 **Acceptance:** Only present when an explore seat exists; EV values are per-action.
 
@@ -147,7 +173,8 @@ Per-(situation, action) mean net for explore seats only. Not generated for non-e
 
 **Status:** active
 
-Return by integer true-count bucket per strategy.
+Return by integer true-count bucket per strategy. Buckets run from −10 to +10;
+the end buckets hold everything beyond them.
 
 **Acceptance:** TC=0 bucket has the most samples; positive TC buckets show improved return.
 

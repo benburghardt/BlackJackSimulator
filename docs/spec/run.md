@@ -150,7 +150,7 @@ point 0, gives the same results it did before sweeps existed.
 A sweep writes each point's `manifest.json` and rows to
 `<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
 directory, per-seat results), and, with `excel_summary`, one `summary.xlsx`
-for the whole sweep (`FR-IO-015`). Every hands row carries its `config_id`, and
+for the whole sweep (`FR-IO-015`). Every hands and decisions row carries its `config_id`, and
 each point's manifest records `config_id` and the swept values. A run without
 a sweep keeps the single-directory layout.
 

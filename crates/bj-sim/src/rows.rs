@@ -48,6 +48,8 @@ pub struct HandRow {
 /// One row per decision point. SPEC §9.2
 #[derive(Debug, Clone)]
 pub struct DecisionRow {
+    /// Sweep point this row belongs to; 0 for a run without a sweep.
+    pub config_id: u32,
     pub chunk_id: u32,
     pub round_in_chunk: u32,
     pub seat: u8,
@@ -86,6 +88,17 @@ pub fn action_to_u8(action: Action) -> u8 {
     }
 }
 
+/// Code of an insurance or even-money answer in the `action` columns of the
+/// decisions table, apart from the play codes of [`action_to_u8`]. [FR-IO-002]
+pub fn insurance_to_u8(is_even_money: bool, taken: bool) -> u8 {
+    match (is_even_money, taken) {
+        (false, false) => 5,
+        (false, true) => 6,
+        (true, false) => 7,
+        (true, true) => 8,
+    }
+}
+
 /// Map an Action to its single-character code.
 pub fn action_to_char(action: Action) -> char {
     match action {
@@ -111,6 +124,9 @@ pub fn outcome_to_u8(outcome: Outcome) -> u8 {
 }
 
 /// Compute the start class string for a hand. e.g. "H16", "S18", "P8", "BJ"
+///
+/// A split hand has the class of the pair it came from, which its first card
+/// identifies: only equal values split, resplits included. [FR-IO-001]
 pub fn compute_start_class(
     card1_value: u8,
     _card2_value: u8,
@@ -123,7 +139,7 @@ pub fn compute_start_class(
     if is_blackjack && !is_split_hand {
         return "BJ".to_string();
     }
-    if is_pair && !is_split_hand {
+    if is_pair || is_split_hand {
         // Use the card value for the pair label
         let v = card1_value;
         if v == 1 {
@@ -175,6 +191,14 @@ mod tests {
     fn start_class_pair() {
         assert_eq!(compute_start_class(8, 8, 16, false, true, false, false), "P8");
         assert_eq!(compute_start_class(1, 1, 12, true, true, false, false), "PA");
+    }
+
+    // [FR-IO-001]
+    #[test]
+    fn start_class_split_hand_keeps_its_pair() {
+        assert_eq!(compute_start_class(8, 10, 18, false, false, false, true), "P8");
+        assert_eq!(compute_start_class(8, 8, 16, false, true, false, true), "P8");
+        assert_eq!(compute_start_class(1, 10, 21, true, false, false, true), "PA");
     }
 
     #[test]

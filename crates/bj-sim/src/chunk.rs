@@ -8,7 +8,7 @@ use bj_strategy::chart::CompiledChart;
 
 use crate::aggregator::SeatAccumulator;
 use crate::collector::RoundCollector;
-use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col};
+use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket};
 use crate::rows::compute_start_class;
 use crate::seed::{derive_chunk_seed, splitmix64};
 
@@ -43,6 +43,18 @@ pub(crate) fn wire_privileges(
         };
         strats[seat].set_oracle_context(ctx);
     }
+}
+
+/// Take the next `decision_idx` of a hand. Every answer a seat gives for a hand
+/// counts, insurance included, so decision keys are unique. [FR-IO-002]
+fn next_decision_idx(counters: &mut [Vec<u8>], seat: usize, hand_idx: usize) -> u8 {
+    let hands = &mut counters[seat];
+    if hands.len() <= hand_idx {
+        hands.resize(hand_idx + 1, 0);
+    }
+    let idx = hands[hand_idx];
+    hands[hand_idx] += 1;
+    idx
 }
 
 /// Run a single chunk of simulation rounds. [FR-RUN-004]
@@ -162,20 +174,14 @@ pub fn run_chunk(
 
                     if collecting {
                         if let Some(ref mut coll) = collector {
-                            // Ensure decision_counters has enough entries.
-                            while decision_counters[seat].len() <= hand_idx {
-                                decision_counters[seat].push(0);
-                            }
-                            let dec_idx = decision_counters[seat][hand_idx];
                             coll.record_decision(
                                 seat as u8,
                                 hand_idx as u8,
-                                dec_idx,
+                                next_decision_idx(&mut decision_counters, seat, hand_idx),
                                 &view,
                                 action,
                                 &strategy_ids[seat],
                             );
-                            decision_counters[seat][hand_idx] += 1;
                         }
                     }
 
@@ -214,7 +220,7 @@ pub fn run_chunk(
                         if let Some(ref mut coll) = collector {
                             coll.record_insurance_decision(
                                 seat as u8,
-                                0, // insurance is always decision_idx 0 for the seat
+                                next_decision_idx(&mut decision_counters, seat, 0),
                                 take,
                                 false,
                                 &strategy_ids[seat],
@@ -234,7 +240,7 @@ pub fn run_chunk(
                         if let Some(ref mut coll) = collector {
                             coll.record_insurance_decision(
                                 seat as u8,
-                                0,
+                                next_decision_idx(&mut decision_counters, seat, 0),
                                 take,
                                 true,
                                 &strategy_ids[seat],
@@ -254,7 +260,7 @@ pub fn run_chunk(
                     }
 
                     let dealer_up_value = result.dealer_cards[0].value();
-                    let tc_bucket = tc_at_start.round() as i16;
+                    let tc_bucket = tc_bucket(tc_at_start);
 
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
@@ -314,6 +320,12 @@ pub fn run_chunk(
                                 }
 
                                 // Situation accumulation (start_class × dealer_up). [FR-IO-011]
+                                // One sample per seat and round, on the original hand: a
+                                // split's result is the total of the hands it made.
+                                if h > 0 {
+                                    continue;
+                                }
+                                let situation_net: f64 = seat_result.hands.iter().map(|h| h.net).sum();
                                 let p_cards: Vec<u8> = hand_result.cards.iter().map(|c| c.value()).collect();
                                 let p_card1 = p_cards.first().copied().unwrap_or(0);
                                 let p_card2 = if p_cards.len() >= 2 { p_cards[1] } else { 0 };
@@ -341,7 +353,7 @@ pub fn run_chunk(
 
                                 if let Some(class_idx) = start_class_index(&start_class) {
                                     ea[seat_idx].situation_net[class_idx][d_col]
-                                        .push(hand_result.net);
+                                        .push(situation_net);
 
                                     // Action_EV for explore seats. [FR-IO-012]
                                     if let Some(ref mut aev) = ea[seat_idx].action_ev {
@@ -353,7 +365,7 @@ pub fn run_chunk(
                                         {
                                             if (fa as usize) < crate::excel_aggregator::NUM_ACTIONS {
                                                 aev[class_idx][d_col][fa as usize]
-                                                    .push(hand_result.net);
+                                                    .push(situation_net);
                                             }
                                         }
                                     }

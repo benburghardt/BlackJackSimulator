@@ -9,6 +9,14 @@ use crate::aggregator::WelfordAccumulator;
 /// Number of distinct start classes: H4–H20(17) + S13–S21(9) + P2–P10(9) + PA + BJ = 37
 pub const NUM_CLASSES: usize = 37;
 
+/// True-count buckets run from `-MAX_TC_BUCKET` to `MAX_TC_BUCKET`.
+pub const MAX_TC_BUCKET: i16 = 10;
+
+/// Count bucket for a true count: the nearest integer, clamped. [FR-IO-013]
+pub fn tc_bucket(true_count: f32) -> i16 {
+    (true_count.round() as i16).clamp(-MAX_TC_BUCKET, MAX_TC_BUCKET)
+}
+
 /// Number of dealer up-card columns (2–10, A).
 pub const NUM_DEALER_UP: usize = 10;
 
@@ -65,7 +73,7 @@ pub fn dealer_up_label(col: usize) -> &'static str {
 /// Per-seat accumulator for Excel summary data. [FR-IO-008]
 #[derive(Debug, Clone)]
 pub struct ExcelAccumulator {
-    /// Mean net by (start_class, dealer_up). [FR-IO-011]
+    /// Mean seat-round net by (start_class, dealer_up). [FR-IO-011]
     pub situation_net: Box<[[WelfordAccumulator; NUM_DEALER_UP]; NUM_CLASSES]>,
 
     /// Return by integer true-count bucket. [FR-IO-013]
