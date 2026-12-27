@@ -312,7 +312,7 @@ fn measure_all(rules: &Rules, samples: u64, seed: u64) -> Vec<Measured> {
 /// the way. About 6 minutes. [FR-STRAT-011] [FR-STRAT-012]
 ///
 /// The calculator does not remove the cards a player draws from the shoe
-/// (ADR-0002), an error that grows as decks shrink. `beaten` lists the cells
+/// (ADR-0010), an error that grows as decks shrink. `beaten` lists the cells
 /// where that costs the best play; published charts have the better one. The
 /// two-deck cells lose 0.003 and 0.006 units, measured with 20 million shoes; at
 /// this sample size they only show up by chance.

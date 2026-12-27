@@ -31,7 +31,7 @@ cargo build --release
 
 ```bash
 cargo test --workspace --exclude bj-viz                # all unit + scenario + property tests
-cargo test --release --workspace --exclude bj-viz -- --ignored   # allocation, throughput and slow cross-check tests
+cargo test --release --workspace --exclude bj-viz -- --ignored   # statistical validation, published charts and throughput; about 20 minutes
 cargo clippy --workspace --exclude bj-viz              # lint
 ```
 

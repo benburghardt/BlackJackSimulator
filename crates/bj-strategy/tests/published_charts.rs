@@ -350,7 +350,7 @@ fn six_deck_charts_match_published_charts() {
 ///
 /// Four to six decks agree completely. The cells listed for the others are close
 /// calls. Most of them come from not taking the cards a player draws out of the
-/// shoe (ADR-0002), which matters most with few decks. Played out 20 million
+/// shoe (ADR-0010), which matters most with few decks. Played out 20 million
 /// times each (US peek, doubling after splits), the published play earns more in
 /// one-deck soft 13 vs 4 and two-deck 11 vs A and 6-6 vs 7; soft 19 vs 6, 9-9 vs
 /// A, soft 18 vs 2, 7-7 vs 8 and eight-deck soft 13 vs 5 are ties. The computed
