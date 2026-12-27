@@ -1,4 +1,5 @@
 pub mod strategy;
+pub mod bettor;
 pub mod cell;
 pub mod chart;
 pub mod insurance;
@@ -18,6 +19,7 @@ pub mod oracle_shoe;
 mod shoe_plan;
 
 pub use strategy::{Strategy, CloneStrategy, OracleContext, Privileges, SeatRng, visible_hole_card};
+pub use bettor::{BetLimits, BetView, Bettor, CloneBettor, FlatBettor};
 pub use cell::CellCode;
 pub use chart::{CompiledChart, ChartStrategy};
 pub use loader::book_card;

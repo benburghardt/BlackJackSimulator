@@ -10,7 +10,8 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 use bj_core::{Action, Decision, DecisionView, RoundResult, Rules, Step, Table};
 use bj_strategy::{Privileges, SeatRng, Strategy};
 
-use crate::config::SeatConfig;
+use crate::betting::Betting;
+use crate::config::{BettingConfig, SeatConfig};
 use crate::error::SimError;
 use crate::resolve::resolve_strategy;
 use crate::rows::remaining_by_value_to_rank;
@@ -78,6 +79,7 @@ pub struct AgentEnv {
     seat_rngs: Vec<SeatRng>,
     /// `None` at the agent's seat.
     strategies: Vec<Option<Box<dyn Strategy>>>,
+    betting: Betting,
     agent_seat: usize,
     /// The agent decision currently awaiting `step`.
     pending: Option<DecisionView>,
@@ -88,8 +90,20 @@ pub struct AgentEnv {
 }
 
 impl AgentEnv {
-    /// Build an environment. Exactly one seat must use strategy `"agent"`.
-    pub fn new(mut rules: Rules, seats: Vec<SeatConfig>, seed: u64) -> Result<Self, SimError> {
+    /// Build an environment with the default table limits and unlimited funds.
+    /// Exactly one seat must use strategy `"agent"`.
+    pub fn new(rules: Rules, seats: Vec<SeatConfig>, seed: u64) -> Result<Self, SimError> {
+        Self::with_betting(rules, seats, BettingConfig::default(), seed)
+    }
+
+    /// Build an environment. Every seat, the agent's too, can have a `bettor`,
+    /// which sets its bets; the agent only plays. [FR-BET-001] [FR-BET-006]
+    pub fn with_betting(
+        mut rules: Rules,
+        seats: Vec<SeatConfig>,
+        betting: BettingConfig,
+        seed: u64,
+    ) -> Result<Self, SimError> {
         if seats.is_empty() || seats.len() > 7 {
             return Err(SimError::Config(format!("need 1 to 7 seats, got {}", seats.len())));
         }
@@ -133,6 +147,9 @@ impl AgentEnv {
             strategies.push(Some(s));
         }
 
+        betting.validate()?;
+        let betting = Betting::new(betting, &seats)?;
+
         // Same derivation as chunk 0 of a run with this seed.
         let env_seed = derive_chunk_seed(seed, 0);
         let seat_rngs = (0..seats.len())
@@ -147,6 +164,7 @@ impl AgentEnv {
             shoe_rng,
             seat_rngs,
             strategies,
+            betting,
             agent_seat,
             pending: None,
             skipped_rounds: 0,
@@ -164,20 +182,24 @@ impl AgentEnv {
 
     /// Start rounds until the agent has a decision, and return it.
     ///
-    /// A round in progress is abandoned. Rounds that end without an agent
+    /// A round in progress is abandoned: its bets go back to the seats' bankrolls
+    /// and it does not count toward a session. Rounds the agent sits out, ruined,
+    /// are played without it until the session ends. [FR-BET-006]
+    ///
+    /// Rounds that end without an agent
     /// decision are counted in `skipped_rounds` / `skipped_net`.
     pub fn reset(&mut self) -> AgentObs {
         self.pending = None;
         loop {
-            if self.table.needs_shuffle() {
-                self.table.shuffle_and_burn(&mut self.shoe_rng, &mut ());
-            }
-            let step = self.table.begin_round(&mut ());
+            self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut ());
+            let step = self.betting.begin_round(&mut self.table, &mut ());
             match self.advance(step) {
                 EnvStep::Decision(obs) => return obs,
-                EnvStep::Done { reward, .. } => {
-                    self.skipped_rounds += 1;
-                    self.skipped_net += reward;
+                EnvStep::Done { reward, result } => {
+                    if !result.seats[self.agent_seat].hands.is_empty() {
+                        self.skipped_rounds += 1;
+                        self.skipped_net += reward;
+                    }
                 }
             }
         }
@@ -243,6 +265,7 @@ impl AgentEnv {
                     self.table.apply(Decision::EvenMoney(take), &mut ())
                 }
                 Step::RoundComplete(result) => {
+                    self.betting.round_ended(&result);
                     let reward = result.seats[self.agent_seat].total_net;
                     return EnvStep::Done { reward, result };
                 }

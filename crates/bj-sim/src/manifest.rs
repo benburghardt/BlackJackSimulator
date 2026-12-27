@@ -81,7 +81,7 @@ impl Manifest {
         config_toml: String,
     ) -> Self {
         let wall_secs = (end - start).num_milliseconds() as f64 / 1000.0;
-        let seat_rounds = result.total_rounds as f64 * config.seats.len() as f64;
+        let seat_rounds = result.seat_accumulators.iter().map(|a| a.total_rounds).sum::<u64>() as f64;
         let throughput = if wall_secs > 0.0 {
             seat_rounds / wall_secs
         } else {

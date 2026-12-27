@@ -12,8 +12,18 @@ use crate::error::SimError;
 use crate::live::{LiveEvent, TableView};
 use crate::replay::RunReplay;
 
-/// Raised when a change to the header or to `GameEvent` breaks old logs.
-const FORMAT_VERSION: u32 = 1;
+/// Raised when a change to the header or to `GameEvent` breaks old logs, or
+/// makes logs that older readers cannot play.
+const FORMAT_VERSION: u32 = 2;
+
+/// Version 2 added `BetPlaced`. Without betting options every bet is one unit,
+/// which has no event, so the log is still version 1. [FR-BET-001]
+fn version_for(config: &ExperimentConfig) -> u32 {
+    let one_unit = config.betting.limits.min == 1
+        && config.betting.bankroll.is_none()
+        && config.seats.iter().all(|s| !s.params.contains_key("bettor"));
+    if one_unit { 1 } else { FORMAT_VERSION }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Header {
@@ -35,7 +45,7 @@ pub fn write_event_log(
     out: &mut impl Write,
 ) -> Result<(), SimError> {
     let header = Header {
-        bjsim_events: FORMAT_VERSION,
+        bjsim_events: version_for(config),
         name: config.name.clone(),
         config_id: config.config_id,
         seats: config.seats.iter().map(|s| s.strategy.clone()).collect(),
@@ -77,9 +87,9 @@ impl RecordedLog {
         let raw: serde_json::Value =
             serde_json::from_str(first).map_err(|e| bad(1, format!("not an event log header: {e}")))?;
         match raw.get("bjsim_events").and_then(|v| v.as_u64()) {
-            Some(v) if v == FORMAT_VERSION as u64 => {}
+            Some(v) if (1..=FORMAT_VERSION as u64).contains(&v) => {}
             Some(v) => {
-                return Err(bad(1, format!("format version {v} is not supported (expected {FORMAT_VERSION})")))
+                return Err(bad(1, format!("format version {v} is not supported (expected 1 to {FORMAT_VERSION})")))
             }
             None => return Err(bad(1, "not an event log header".into())),
         }

@@ -6,7 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use bj_sim::{chunk::run_chunk, resolve::resolve_seats, ExperimentConfig};
+use bj_sim::{Betting, chunk::run_chunk, resolve::resolve_seats, ExperimentConfig};
 
 struct CountingAlloc;
 
@@ -32,24 +32,26 @@ static ALLOC: CountingAlloc = CountingAlloc;
 
 #[test]
 fn rounds_with_output_off_allocate_nothing() {
-    for surrender in ["late", "early_all"] {
-        let config = config(surrender);
+    for (surrender, bankroll) in [("late", ""), ("early_all", ""), ("late", "[bankroll]\nunits = 20")] {
+        let config = config(surrender, bankroll);
         let strategies = resolve_seats(&config).unwrap();
+        let betting = Betting::from_config(&config).unwrap();
         let allocs = |rounds| {
             let before = ALLOCS.get();
-            run_chunk(&config.rules, &strategies, 1, 0, rounds, None, 1, None, None);
+            run_chunk(&config.rules, &strategies, &betting, 1, 0, rounds, None, 1, None, None);
             ALLOCS.get() - before
         };
         let setup = allocs(0);
-        assert_eq!(allocs(20_000) - setup, 0, "{surrender}: beyond the {setup} that set up a chunk");
+        assert_eq!(allocs(20_000) - setup, 0, "{surrender} {bankroll}: beyond the {setup} that set up a chunk");
     }
 }
 
-fn config(surrender: &str) -> ExperimentConfig {
+fn config(surrender: &str, bankroll: &str) -> ExperimentConfig {
     let text = r#"
 [experiment]
 name = "no_alloc"
-rounds = 1
+rounds = 500
+chunk_rounds = 500
 seed = 1
 
 [rules]
@@ -68,5 +70,5 @@ base = "basic_computed"
 [[seats]]
 strategy = "random"
 "#;
-    ExperimentConfig::from_toml(&text.replace("SURRENDER", surrender)).unwrap()
+    ExperimentConfig::from_toml(&(text.replace("SURRENDER", surrender) + bankroll)).unwrap()
 }

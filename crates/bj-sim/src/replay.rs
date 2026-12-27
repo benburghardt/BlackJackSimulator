@@ -82,8 +82,14 @@ impl RunReplay {
         self.table.last_result()
     }
 
+    /// Whether the run's chunk is over. A bankroll makes its length known only
+    /// now. An endless table plays on. [FR-BET-006]
+    fn run_chunk_done(&self) -> bool {
+        self.table.has_played(self.config.rounds_in_chunk(self.table.chunk()))
+    }
+
     fn chunk_done(&self) -> bool {
-        !self.endless && self.table.round() >= self.config.rounds_in_chunk(self.table.chunk())
+        !self.endless && self.run_chunk_done()
     }
 
     fn at_end(&self) -> bool {
@@ -119,7 +125,8 @@ impl Source {
         })
     }
 
-    /// Rounds `goto` can reach in `chunk`; 0 when there is no such chunk.
+    /// The most rounds `chunk` can have; 0 when there is no such chunk. Only an
+    /// experiment with a bankroll can play fewer.
     fn rounds_in_chunk(&self, chunk: u64) -> u64 {
         match self {
             // A live table's later rounds are in no run, so they have no address.
@@ -130,6 +137,14 @@ impl Source {
                 let end = log.events.partition_point(|e| e.chunk <= chunk);
                 log.events[..end].last().filter(|e| e.chunk == chunk).map_or(0, |e| e.round + 1)
             }
+        }
+    }
+
+    /// Whether the last round of `chunk`, which is being played, is over.
+    fn chunk_done(&self, chunk: u64) -> bool {
+        match self {
+            Source::Run(run) => run.run_chunk_done(),
+            Source::Log { log, next } => log.events.get(*next).is_none_or(|e| e.chunk != chunk),
         }
     }
 
@@ -266,12 +281,9 @@ impl Player {
         }
         // The chunk's first event: the one before it ended the previous chunk.
         let chunk = self.chunk - 1;
-        let last = self.source.rounds_in_chunk(chunk) - 1;
         self.enter_chunk(self.source.at_chunk(chunk)?, chunk);
-        while let Some(e) = self.advance()? {
-            if e.round == last && matches!(e.event, GameEvent::RoundEnd) {
-                break;
-            }
+        while !self.source.chunk_done(chunk) {
+            self.advance()?;
         }
         Ok(())
     }
@@ -284,12 +296,23 @@ impl Player {
         if rounds == 0 {
             return Err(SimError::Config(format!("there is no chunk {chunk} here")));
         }
-        if round >= rounds {
-            return Err(SimError::Config(format!(
+        let out_of_range = |rounds: u64| {
+            Err(SimError::Config(format!(
                 "round {round} is out of range for chunk {chunk} (last round is {})",
                 rounds - 1
-            )));
+            )))
+        };
+        if round >= rounds {
+            return out_of_range(rounds);
         }
+        // The chunk may still turn out to be shorter; then nothing moves.
+        let position = Checkpoint {
+            round: 0,
+            played: self.played,
+            source: self.source.clone(),
+            view: self.view.clone(),
+        };
+        let (from_chunk, from_checkpoints) = (self.chunk, self.checkpoints.clone());
         if chunk == self.chunk {
             self.restore(|c| c.round <= round);
         } else {
@@ -297,6 +320,13 @@ impl Player {
         }
         let mut events = Vec::new();
         while self.view.round_over || self.view.round != round {
+            if self.source.chunk_done(chunk) {
+                let played = self.view.round + 1;
+                self.checkpoints = vec![position];
+                self.restore(|_| true);
+                (self.chunk, self.checkpoints) = (from_chunk, from_checkpoints);
+                return out_of_range(played);
+            }
             let Some(e) = self.advance()? else { break };
             if e.round == round {
                 events.push(e);
@@ -351,6 +381,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::betting::Betting;
     use crate::chunk::run_chunk;
     use crate::collector::RoundCollector;
     use crate::event_log::write_event_log;
@@ -411,11 +442,14 @@ mod tests {
         config.config_id = 3;
         let seed = derive_point_seed(config.seed, config.config_id);
         let strategies = resolve_seats(&config).unwrap();
+        let betting = Betting::from_config(&config).unwrap();
         let mut replay = RunReplay::new(config.clone()).unwrap();
         for (chunk, rounds) in [(0, 250), (1, 250), (2, 150)] {
             assert_eq!(config.rounds_in_chunk(chunk), rounds);
             let mut collector = RoundCollector::new(chunk as u32, crate::ReferenceCharts::for_rules(&config.rules), 104);
-            run_chunk(&config.rules, &strategies, seed, chunk, rounds, Some(&mut collector), 1, None, None);
+            run_chunk(
+                &config.rules, &strategies, &betting, seed, chunk, rounds, Some(&mut collector), 1, None, None,
+            );
 
             let mut replayed = Vec::new();
             for round in 0..rounds {

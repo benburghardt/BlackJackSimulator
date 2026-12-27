@@ -4,6 +4,7 @@ pub mod resolve;
 pub mod seed;
 pub mod aggregator;
 pub mod excel_aggregator;
+pub mod betting;
 pub mod chunk;
 pub mod runner;
 pub mod manifest;
@@ -16,7 +17,8 @@ pub mod live;
 pub mod replay;
 pub mod event_log;
 
-pub use config::{ExperimentConfig, OutputConfig, OutputFormat};
+pub use betting::Betting;
+pub use config::{BankrollConfig, BettingConfig, ExperimentConfig, OutputConfig, OutputFormat};
 pub use error::SimError;
 pub use runner::{run_experiment, ExperimentResult, ChunkWriterFn};
 pub use manifest::Manifest;

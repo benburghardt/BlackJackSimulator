@@ -122,6 +122,11 @@ class Env:
     splits and doubles, and 0 until then. The agent declines insurance and
     even money. Rounds that end before the agent acts (a blackjack on either
     side) are counted in ``skipped_rounds`` and ``skipped_net``.
+
+    ``betting`` and ``bankroll`` take the keys of the experiment file's
+    ``[betting]`` and ``[bankroll]`` tables; ``bankroll={}`` turns sessions on
+    with their defaults. A seat's ``bettor`` sets its bets, the agent's too, and
+    ``reward`` is in units, not in bets. [FR-BET-001] [FR-BET-006]
     """
 
     def __init__(
@@ -129,10 +134,13 @@ class Env:
         rules: Optional[dict[str, Any]] = None,
         seats: Optional[list[dict[str, Any]]] = None,
         seed: int = 0,
+        betting: Optional[dict[str, Any]] = None,
+        bankroll: Optional[dict[str, Any]] = None,
     ):
         if seats is None:
             seats = [{"strategy": "agent"}]
-        self._env = _bjsim.NativeEnv(json.dumps(rules or {}), json.dumps(seats), seed)
+        money = json.dumps({"betting": betting, "bankroll": bankroll})
+        self._env = _bjsim.NativeEnv(json.dumps(rules or {}), json.dumps(seats), money, seed)
         _warn(self._env.warnings)
 
     def reset(self) -> dict[str, Any]:

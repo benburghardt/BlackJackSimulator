@@ -7,7 +7,10 @@ use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index};
 use bj_sim::resolve::resolve_seats;
-use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, ReferenceCharts, RoundCollector, TableView};
+use bj_sim::{
+    Betting, ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, ReferenceCharts, RoundCollector,
+    TableView,
+};
 
 const SPLIT: usize = 3;
 const SURRENDER: u8 = 4;
@@ -36,7 +39,7 @@ fn record_config(
     let mut collector = RoundCollector::new(0, refs.clone(), shoe_size);
     let mut excel: Vec<_> = strategies.iter().map(|_| ExcelAccumulator::new(true)).collect();
     let result = run_chunk(
-        &config.rules, &strategies, config.seed, 0, rounds,
+        &config.rules, &strategies, &Betting::from_config(config).unwrap(), config.seed, 0, rounds,
         Some(&mut collector), 1, Some(&mut excel), Some(&refs),
     );
     (collector, excel, result.seat_accumulators)

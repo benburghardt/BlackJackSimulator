@@ -82,13 +82,73 @@ impl Default for WelfordAccumulator {
     }
 }
 
+/// Totals over independent samples of a seat's net and of its initial bets,
+/// enough for net per initial bet with a confidence interval. [FR-BET-009]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BetTotals {
+    pub count: u64,
+    pub net: f64,
+    pub bets: f64,
+    pub net_squared: f64,
+    pub bets_squared: f64,
+    pub net_times_bets: f64,
+}
+
+impl BetTotals {
+    #[inline]
+    pub fn push(&mut self, net: f64, bets: f64) {
+        self.count += 1;
+        self.net += net;
+        self.bets += bets;
+        self.net_squared += net * net;
+        self.bets_squared += bets * bets;
+        self.net_times_bets += net * bets;
+    }
+
+    pub fn merge(&mut self, other: &BetTotals) {
+        self.count += other.count;
+        self.net += other.net;
+        self.bets += other.bets;
+        self.net_squared += other.net_squared;
+        self.bets_squared += other.bets_squared;
+        self.net_times_bets += other.net_times_bets;
+    }
+}
+
+/// A seat's bankroll sessions. All zero without a bankroll. [FR-BET-006]
+#[derive(Debug, Clone, Default)]
+pub struct SessionAccumulator {
+    /// One sample per session.
+    pub totals: BetTotals,
+    /// Sessions that ended with less than the table minimum.
+    pub ruined: u64,
+    /// Each session's largest fall from an earlier peak.
+    pub drawdown: WelfordAccumulator,
+    /// Rounds the seat played in each session.
+    pub rounds: WelfordAccumulator,
+}
+
+impl SessionAccumulator {
+    pub fn merge(&mut self, other: &SessionAccumulator) {
+        self.totals.merge(&other.totals);
+        self.ruined += other.ruined;
+        self.drawdown.merge(&other.drawdown);
+        self.rounds.merge(&other.rounds);
+    }
+}
+
 /// Per-seat accumulator tracking net, hands, and wagered amounts. [FR-RUN-005]
 #[derive(Debug, Clone)]
 pub struct SeatAccumulator {
     pub net: WelfordAccumulator,
     /// Total net of each shoe played to its cut card. A chunk's last shoe is
-    /// left out when the chunk stops short of the cut. [FR-STRAT-025]
+    /// left out when the chunk, or a bankroll session, stops short of the cut.
+    /// [FR-STRAT-025]
     pub shoe_net: WelfordAccumulator,
+    /// One sample per round played. [FR-BET-009]
+    pub round_totals: BetTotals,
+    pub sessions: SessionAccumulator,
+    /// Rounds the seat played, not counting those it sat out.
     pub total_rounds: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
@@ -124,6 +184,8 @@ impl SeatAccumulator {
         Self {
             net: WelfordAccumulator::new(),
             shoe_net: WelfordAccumulator::new(),
+            round_totals: BetTotals::default(),
+            sessions: SessionAccumulator::default(),
             total_rounds: 0,
             total_hands: 0,
             total_wagered: 0.0,
@@ -145,10 +207,21 @@ impl SeatAccumulator {
         }
     }
 
+    /// Mean initial bet per round played: exactly 1 when every bet was one unit.
+    /// [FR-BET-008]
+    pub fn mean_initial_bet(&self) -> f64 {
+        if self.round_totals.count == 0 {
+            return 1.0;
+        }
+        self.round_totals.bets / self.round_totals.count as f64
+    }
+
     /// Merge another seat accumulator.
     pub fn merge(&mut self, other: &SeatAccumulator) {
         self.net.merge(&other.net);
         self.shoe_net.merge(&other.shoe_net);
+        self.round_totals.merge(&other.round_totals);
+        self.sessions.merge(&other.sessions);
         self.total_rounds += other.total_rounds;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;

@@ -145,12 +145,8 @@ fn write_overview_sheet(
         sheet.write_number_with_format(row, 4, acc.total_wagered, &dec4_fmt())?;
         sheet.write_number_with_format(row, 5, acc.net.mean, &d6)?;
 
-        // Return/initial bet: total net / rounds (since initial bet is 1.0 per round)
-        let return_per_bet = if acc.total_rounds > 0 {
-            acc.net.mean
-        } else {
-            0.0
-        };
+        // Return/initial bet: total net / total initial bets [FR-BET-008]
+        let return_per_bet = acc.net.mean / acc.mean_initial_bet();
         sheet.write_number_with_format(row, 6, return_per_bet, &d6)?;
 
         // Return/unit wagered
@@ -573,6 +569,9 @@ fn write_sweep_sheet(
             }
             let c = first_metric;
             let ci = acc.net.ci_95_half();
+            // The return and its CI are per initial bet. The CI takes the mean bet
+            // as given, which is exact for flat bets only. [FR-BET-008]
+            let bet = acc.mean_initial_bet();
             let per_wagered = if acc.total_wagered > 0.0 {
                 acc.net.mean * acc.total_rounds as f64 / acc.total_wagered
             } else {
@@ -581,11 +580,11 @@ fn write_sweep_sheet(
             sheet.write_number(row, c, seat as f64)?;
             sheet.write_string(row, c + 1, &p.strategy_ids[seat])?;
             sheet.write_number(row, c + 2, acc.total_rounds as f64)?;
-            sheet.write_number_with_format(row, c + 3, acc.net.mean, &d6)?;
+            sheet.write_number_with_format(row, c + 3, acc.net.mean / bet, &d6)?;
             sheet.write_number_with_format(row, c + 4, per_wagered, &d6)?;
             sheet.write_number_with_format(row, c + 5, acc.net.std_dev(), &d6)?;
-            sheet.write_number_with_format(row, c + 6, acc.net.mean - ci, &d6)?;
-            sheet.write_number_with_format(row, c + 7, acc.net.mean + ci, &d6)?;
+            sheet.write_number_with_format(row, c + 6, (acc.net.mean - ci) / bet, &d6)?;
+            sheet.write_number_with_format(row, c + 7, (acc.net.mean + ci) / bet, &d6)?;
             // Whether the CI on the return excludes 0.
             let sig = acc.net.mean - ci > 0.0 || acc.net.mean + ci < 0.0;
             sheet.write_string(row, c + 8, if sig { "yes" } else { "not significant" })?;

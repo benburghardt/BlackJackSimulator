@@ -212,7 +212,13 @@ fn replay(
 
     // Play rounds 0..=round_idx, keeping only the target round's events.
     let mut events = Vec::new();
+    let mut last_round = 0;
     while let Some(e) = replay.next_event()? {
+        // Bankroll sessions that end early shorten a chunk. [FR-BET-006]
+        if e.chunk != chunk_idx {
+            break;
+        }
+        last_round = e.round;
         if e.round == round_idx {
             let done = matches!(e.event, bj_core::GameEvent::RoundEnd);
             events.push(e.event);
@@ -220,6 +226,12 @@ fn replay(
                 break;
             }
         }
+    }
+    if last_round < round_idx {
+        anyhow::bail!(
+            "round index {} is out of range for chunk {} (max {})",
+            round_idx, chunk_idx, last_round
+        );
     }
     let result = replay.last_result().context("the round did not finish")?;
 

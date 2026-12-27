@@ -141,6 +141,30 @@ class EnvTests(unittest.TestCase):
                 env.step("P")
         env.step(1)  # stand by code
 
+    def test_bettor_and_bankroll(self):
+        """[FR-BET-001] [FR-BET-006] [FR-BET-007]"""
+        flat = {"strategy": "agent", "bettor": {"type": "flat", "units": 5}}
+        env = bjsim.Env(seats=[flat], seed=2, bankroll={"units": 20, "session_rounds": 50})
+        short = 0
+        for _ in range(2000):
+            obs, done = env.reset(), False
+            short += "D" not in obs["allowed"] and len(obs["cards"]) == 2
+            while not done:
+                action = "D" if "D" in obs["allowed"] else ("H" if obs["total"] < 17 else "S")
+                obs, reward, done, info = env.step(action)
+            self.assertLessEqual(info["hands"][0]["bet"], 10.0)
+            self.assertEqual(reward, sum(h["net"] for h in info["hands"]))
+        self.assertGreater(short, 50)
+
+        with self.assertRaisesRegex(ValueError, "minimum bet"):
+            bjsim.Env(bankroll={"units": 0})
+        with self.assertRaisesRegex(ValueError, "max_bet"):
+            bjsim.Env(betting={"max_bet": 0})
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            bjsim.Env(betting={"maximum": 5})
+        with self.assertRaisesRegex(ValueError, "bettor"):
+            bjsim.Env(seats=[{"strategy": "agent", "bettor": "lucky"}])
+
     def test_config_errors(self):
         with self.assertRaises(ValueError):
             bjsim.Env(seats=[{"strategy": "book_card"}])

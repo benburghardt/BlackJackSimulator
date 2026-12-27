@@ -18,6 +18,7 @@ use bj_core::{
 };
 use bj_strategy::{SeatRng, Strategy};
 
+use crate::betting::Betting;
 use crate::chunk::wire_privileges;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
@@ -51,6 +52,7 @@ pub struct LiveTable {
     shoe_rng: Xoshiro256PlusPlus,
     seat_rngs: Vec<SeatRng>,
     strats: Vec<Box<dyn Strategy>>,
+    betting: Betting,
     /// The engine step awaiting a decision; `None` between rounds.
     step: Option<Step>,
     queue: VecDeque<GameEvent>,
@@ -78,6 +80,7 @@ impl LiveTable {
     /// round that chunk recorded. [FR-VIZ-001]
     pub fn at_chunk(config: &ExperimentConfig, chunk: u64) -> Result<Self, SimError> {
         let strats = resolve_seats(config)?;
+        let betting = Betting::from_config(config)?;
 
         let seed = derive_chunk_seed(derive_point_seed(config.seed, config.config_id), chunk);
         let seat_rngs = (0..strats.len())
@@ -95,6 +98,7 @@ impl LiveTable {
             shoe_rng,
             seat_rngs,
             strats,
+            betting,
             step: None,
             queue,
             round: 0,
@@ -110,6 +114,12 @@ impl LiveTable {
     /// Index of the round the next event belongs to.
     pub fn round(&self) -> u64 {
         self.round
+    }
+
+    /// Whether every event of a chunk of `rounds` rounds has been handed out. A
+    /// bankroll can make that fewer rounds than `rounds`. [FR-BET-006]
+    pub fn has_played(&self, rounds: u64) -> bool {
+        self.queue.is_empty() && self.step.is_none() && self.betting.scheduled_rounds() >= rounds
     }
 
     /// The result of the last round whose `RoundEnd` has been handed out.
@@ -136,10 +146,8 @@ impl LiveTable {
         let mut obs = QueueObserver(&mut self.queue);
         let next = match self.step.take() {
             None => {
-                if self.table.needs_shuffle() {
-                    self.table.shuffle_and_burn(&mut self.shoe_rng, &mut obs);
-                }
-                self.table.begin_round(&mut obs)
+                self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut obs);
+                self.betting.begin_round(&mut self.table, &mut obs)
             }
             Some(Step::NeedDecision { seat, mut view, .. }) => {
                 wire_privileges(&self.table, &mut self.strats, &self.seat_rngs, seat, &mut view.hole_card);
@@ -159,7 +167,10 @@ impl LiveTable {
             Some(Step::RoundComplete(_)) => unreachable!("a completed round is never kept as the step"),
         };
         match next {
-            Step::RoundComplete(result) => self.pending_result = Some(result),
+            Step::RoundComplete(result) => {
+                self.betting.round_ended(&result);
+                self.pending_result = Some(result);
+            }
             step => self.step = Some(step),
         }
     }
@@ -540,7 +551,9 @@ mod tests {
         // [FR-VIZ-001] The same rounds as chunk 0 of a run (what `replay` regenerates).
         let config = ExperimentConfig::from_toml(MIXED).unwrap();
         let strategies = resolve_seats(&config).unwrap();
-        let chunk = run_chunk(&config.rules, &strategies, config.seed, 0, 2000, None, 1, None, None);
+        let betting = Betting::from_config(&config).unwrap();
+        let chunk =
+            run_chunk(&config.rules, &strategies, &betting, config.seed, 0, 2000, None, 1, None, None);
 
         let mut nets = vec![crate::aggregator::WelfordAccumulator::new(); config.seats.len()];
         play(MIXED, 2000, |_, result| {

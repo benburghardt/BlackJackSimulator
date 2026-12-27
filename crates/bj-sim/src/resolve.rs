@@ -2,7 +2,7 @@ use std::path::Path;
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    book_card, BetLimits, Bettor, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, InsuranceSetting, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
     Strategy, WithInsurance,
@@ -62,7 +62,52 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
         ));
     }
     reject_unpredictable_seats(&strategies)?;
+    // Such a plan is only right with unlimited funds; see `shoe_plan`. [FR-BET-007]
+    if config.betting.bankroll.is_some() && strategies.iter().any(|s| s.needs_predictable_table()) {
+        return Err(SimError::Config(
+            "oracle_shoe with objective \"shoe\" cannot play with a [bankroll]: its plan does not \
+             follow the money it has left; use objective \"round\" or remove [bankroll]"
+                .into(),
+        ));
+    }
     Ok(strategies)
+}
+
+/// The bettor of a seat: `bettor = "flat"` or `{ type = "flat", units = 5 }`.
+/// Without one the seat bets the table minimum. [FR-BET-001] [FR-BET-002]
+pub fn resolve_bettor(seat: &SeatConfig, limits: BetLimits) -> Result<Box<dyn Bettor>, SimError> {
+    let bad = |why: String| SimError::Strategy(format!("bettor: {why}"));
+    let empty = toml::Table::new();
+    let (kind, params) = match seat.params.get("bettor") {
+        None => ("flat", &empty),
+        Some(toml::Value::String(kind)) => (kind.as_str(), &empty),
+        Some(toml::Value::Table(t)) => match t.get("type") {
+            Some(toml::Value::String(kind)) => (kind.as_str(), t),
+            _ => return Err(bad("a table needs a 'type', such as { type = \"flat\", units = 5 }".into())),
+        },
+        Some(other) => return Err(bad(format!("must be a name or a table, got {other}"))),
+    };
+    let known = |names: &[&str]| match params.keys().find(|k| *k != "type" && !names.contains(&k.as_str())) {
+        Some(key) => Err(bad(format!("{kind} has no param '{key}'"))),
+        None => Ok(()),
+    };
+    match kind {
+        "flat" => {
+            known(&["units"])?;
+            let units = match params.get("units") {
+                None => limits.min,
+                Some(toml::Value::Integer(n)) if (limits.min as i64..=limits.max as i64).contains(n) => *n as u32,
+                Some(other) => {
+                    return Err(bad(format!(
+                        "units must be a whole number within the table limits, {} to {}, got {other}",
+                        limits.min, limits.max
+                    )))
+                }
+            };
+            Ok(Box::new(FlatBettor::new(units)))
+        }
+        other => Err(bad(format!("unknown type {other:?}, expected \"flat\""))),
+    }
 }
 
 /// What to tell the user about the chart files the seats play from, each
@@ -263,6 +308,9 @@ fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
             return Err(SimError::Strategy(
                 "'insurance' belongs on the seat, not in 'base_params'".into(),
             ))
+        }
+        Some(toml::Value::Table(t)) if t.contains_key("bettor") => {
+            return Err(SimError::Strategy("'bettor' belongs on the seat, not in 'base_params'".into()))
         }
         Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
         Some(other) => {

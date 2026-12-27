@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::aggregator::SeatAccumulator;
+use crate::betting::Betting;
 use crate::chunk::{run_chunk, ChunkResult};
 use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
@@ -17,6 +18,8 @@ use crate::rows::{HandRow, DecisionRow};
 #[derive(Debug, Clone)]
 pub struct ExperimentResult {
     pub seat_accumulators: Vec<SeatAccumulator>,
+    /// Rounds dealt. With a bankroll this can be fewer than configured, and a
+    /// ruined seat plays fewer still. [FR-BET-006]
     pub total_rounds: u64,
     pub strategy_ids: Vec<String>,
     /// Output directory, if output was written.
@@ -51,6 +54,7 @@ impl OrderedMerge {
 
 impl ChunkResult {
     fn merge(&mut self, other: &ChunkResult) {
+        self.rounds += other.rounds;
         for (a, b) in self.seat_accumulators.iter_mut().zip(&other.seat_accumulators) {
             a.merge(b);
         }
@@ -79,6 +83,7 @@ pub fn run_experiment(
     // since Box<dyn Strategy> is Send+Clone but not Sync.
     let strategy_ids: Vec<String> =
         resolve_seats(config)?.iter().map(|s| s.id().to_string()).collect();
+    Betting::from_config(config)?;
 
     // Determine which seats are explore strategies (for action_ev accumulation). [FR-IO-012]
     let is_explore: Vec<bool> = config
@@ -131,6 +136,7 @@ pub fn run_experiment(
     // it would change the last digits from run to run. [NFR-RUN-002]
     let next_chunk = AtomicU64::new(0);
     let empty = ChunkResult {
+        rounds: 0,
         seat_accumulators: (0..num_seats).map(|_| SeatAccumulator::new()).collect(),
         excel_accumulators: wants_excel
             .then(|| is_explore.iter().map(|&is_exp| ExcelAccumulator::new(is_exp)).collect()),
@@ -141,6 +147,7 @@ pub fn run_experiment(
         // Each thread resolves its own strategies to avoid a Sync requirement.
         let strategies: Vec<_> =
             seats.iter().map(|seat| resolve_strategy(seat, rules).unwrap()).collect();
+        let betting = Betting::from_config(config).unwrap();
 
         loop {
             let chunk_idx = next_chunk.fetch_add(1, Ordering::Relaxed);
@@ -176,7 +183,7 @@ pub fn run_experiment(
                     .with_config_id(config_id);
 
                     let result = run_chunk(
-                        rules, &strategies, seed, chunk_idx, rounds,
+                        rules, &strategies, &betting, seed, chunk_idx, rounds,
                         Some(&mut collector), sample_every,
                         excel_accs.as_mut(),
                         refs.as_ref(),
@@ -193,17 +200,19 @@ pub fn run_experiment(
                     }
 
                     ChunkResult {
+                        rounds: result.rounds,
                         seat_accumulators: result.seat_accumulators,
                         excel_accumulators: excel_accs,
                     }
                 } else {
                     // No row output — but may still need excel accumulators. [NFR-IO-001]
                     let result = run_chunk(
-                        rules, &strategies, seed, chunk_idx, rounds, None, 1,
+                        rules, &strategies, &betting, seed, chunk_idx, rounds, None, 1,
                         excel_accs.as_mut(),
                         refs.as_ref(),
                     );
                     ChunkResult {
+                        rounds: result.rounds,
                         seat_accumulators: result.seat_accumulators,
                         excel_accumulators: excel_accs,
                     }
@@ -219,15 +228,9 @@ pub fn run_experiment(
         return Err(err);
     }
 
-    let total_rounds = merged
-        .seat_accumulators
-        .first()
-        .map(|a| a.total_rounds)
-        .unwrap_or(0);
-
     Ok(ExperimentResult {
         seat_accumulators: merged.seat_accumulators,
-        total_rounds,
+        total_rounds: merged.rounds,
         strategy_ids,
         output_dir: None, // Set by caller
         excel_accumulators: merged.excel_accumulators,
@@ -265,6 +268,7 @@ mod tests {
             config_id: 0,
             threads: 1,
             chunk_rounds: 100,
+            betting: Default::default(),
             output: test_output_config(),
         };
         let err = run_experiment(&config, None).unwrap_err();
@@ -285,6 +289,7 @@ mod tests {
             config_id: 0,
             threads: 1,
             chunk_rounds: 10,
+            betting: Default::default(),
             output: test_output_config(),
         };
         let result = run_experiment(&config, None).unwrap();
