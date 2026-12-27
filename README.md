@@ -63,6 +63,13 @@ cargo run --release --bin bjsim -- run experiments/example.toml
 cargo run --release --bin bjsim -- run experiments/example.toml --threads 1 --rounds 100000 --seed 99
 ```
 
+### Check an experiment, or measure speed
+
+```bash
+cargo run --release --bin bjsim -- validate experiments/example.toml
+cargo run --release --bin bjsim -- bench --strategy basic_computed    # book_card if not given
+```
+
 ### Run with output
 
 ```bash
@@ -159,7 +166,6 @@ cargo run --release --bin bjsim -- strategy diff book_card basic_computed --rule
 ## Not built yet
 
 - Variable betting: every seat bets 1 unit every round until M13
-- Play that deviates from basic strategy by the Hi-Lo count (Illustrious 18), and `bjsim validate` and `bench`: the rest of M12
 
 ## Non-goals
 

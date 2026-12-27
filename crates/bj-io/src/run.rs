@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::config::OutputConfig;
 use bj_sim::manifest::ManifestSweepParam;
-use bj_sim::{expand_sweep, ChunkWriterFn, DecisionRow, HandRow, Manifest, RunOverrides, SimError, SweepPoint};
+use bj_sim::{
+    expand_sweep, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError, SweepPoint,
+};
 
 use crate::error::IoError;
 use crate::excel_writer::{self, SweepSheetPoint};
@@ -75,6 +77,36 @@ impl RunOutcome {
     }
 }
 
+/// An experiment that can be run, and what its user should know first.
+pub struct CheckedExperiment {
+    pub expansion: Expansion,
+    /// Each message once. [FR-STRAT-022] [FR-STRAT-023] [FR-ENGINE-007]
+    pub warnings: Vec<String>,
+}
+
+/// Everything that can be wrong with an experiment itself, found without
+/// playing or writing anything. A run starts here too, so it rejects the same
+/// experiments with the same messages. [FR-RUN-015]
+pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<CheckedExperiment, IoError> {
+    let expansion = expand_sweep(text, overrides)?;
+    let mut warnings = Vec::new();
+    for point in &expansion.points {
+        bj_sim::resolve::resolve_seats(&point.config)?;
+        for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+    }
+    Ok(CheckedExperiment { expansion, warnings })
+}
+
+/// Check an experiment file. See [`check_experiment_text`].
+pub fn check_experiment_file(path: &Path) -> Result<CheckedExperiment, IoError> {
+    let text = std::fs::read_to_string(path)?;
+    check_experiment_text(&text, &RunOverrides::default())
+}
+
 /// Run an experiment file. `on_point` is called before each point starts
 /// with (config_id, point count, description), for progress reporting.
 pub fn run_experiment_file(
@@ -92,7 +124,7 @@ pub fn run_experiment_text(
     overrides: &RunOverrides,
     on_point: &mut dyn FnMut(u32, usize, &str),
 ) -> Result<RunOutcome, IoError> {
-    let expansion = expand_sweep(text, overrides)?;
+    let CheckedExperiment { expansion, warnings } = check_experiment_text(text, overrides)?;
     let first = &expansion.points[0].config;
     let name = first.name.clone();
     let output = first.output.clone();
@@ -106,15 +138,6 @@ pub fn run_experiment_text(
     } else {
         None
     };
-
-    let mut warnings = Vec::new();
-    for point in &expansion.points {
-        for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
-            if !warnings.contains(&w) {
-                warnings.push(w);
-            }
-        }
-    }
 
     let total = expansion.points.len();
     let mut outcomes = Vec::with_capacity(total);
@@ -443,6 +466,80 @@ base_params = {{ base = "{chart}" }}
         let text = text.replace(&format!("strategy = \"{chart}\""), "strategy = \"book_card\"").replace(&chart, "book_card");
         let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
         assert!(out.warnings.is_empty());
+    }
+
+    fn experiment(rest: &str) -> String {
+        format!("[experiment]\nname = \"check\"\nrounds = 100\nseed = 3\n{rest}")
+    }
+
+    /// Checking and running reject the same experiments, word for word, and
+    /// neither leaves anything behind. [FR-RUN-015]
+    #[test]
+    fn a_check_rejects_what_a_run_rejects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        let output = format!("\n[output]\ndir = \"{}\"\nhands = \"csv\"\n", out.display().to_string().replace('\\', "/"));
+        let book = "[[seats]]\nstrategy = \"book_card\"\n";
+        let oracle = "[[seats]]\nstrategy = \"oracle_shoe\"\n";
+        for (rest, message) in [
+            (String::new(), "at least one [[seats]]"),
+            (format!("[rules]\ndecks = 9\n{book}"), "decks"),
+            (format!("[rules]\nsurrender = \"sometimes\"\n{book}"), "sometimes"),
+            (format!("{book}[output]\nhands = \"json\"\n"), "json"),
+            ("[[seats]]\nstrategy = \"nobody\"\n".into(), "unknown strategy"),
+            ("[[seats]]\nstrategy = \"missing.toml\"\n".into(), ""),
+            ("[[seats]]\nstrategy = \"noisy\"\n".into(), "requires 'base'"),
+            (format!("{oracle}{oracle}"), "at most one oracle_shoe"),
+            (format!("{oracle}objective = \"shoe\"\n[[seats]]\nstrategy = \"random\"\n"), "cannot be predicted"),
+            (format!("{book}[sweep]\n\"rules.decks\" = [6, 9]\n"), "sweep point 1"),
+            // Only the last point is bad: the first must not be played.
+            (
+                "[[seats]]\nstrategy = \"noisy\"\nbase = \"book_card\"\nerror_rate = 0.1\n\
+                 [sweep]\n\"seats[0].params.error_rate\" = [0.1, 1.5]\n".into(),
+                "error_rate",
+            ),
+        ] {
+            let text = experiment(&if rest.contains("[output]") { rest } else { format!("{rest}{output}") });
+            let overrides = RunOverrides::default();
+            let check = check_experiment_text(&text, &overrides).err().expect(&text).to_string();
+            let mut played = 0;
+            let run = run_experiment_text(&text, &overrides, &mut |_, _, _| played += 1).unwrap_err().to_string();
+            assert_eq!(check, run, "{text}");
+            assert!(check.contains(message), "{check}");
+            assert_eq!(played, 0, "{text}");
+            assert!(!out.exists(), "{text}");
+        }
+    }
+
+    /// [FR-RUN-015]
+    #[test]
+    fn a_check_gives_the_warnings_of_a_run_and_plays_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chart = tmp.path().join("chart.toml");
+        std::fs::write(
+            &chart,
+            "[meta]\nid = \"c\"\napplies_to = { decks = 1 }\n\
+             [hard]\n\"16\" = [\"S\",\"S\",\"S\",\"S\",\"S\",\"H\",\"H\",\"Rh\",\"Rh\",\"Rh\"]\n",
+        )
+        .unwrap();
+        let out = tmp.path().join("out");
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        let text = experiment(&format!(
+            "[[seats]]\nstrategy = \"{}\"\n[[seats]]\nstrategy = \"illustrious_18\"\n\
+             [rules]\ndealer_hits_soft_17 = true\n[output]\ndir = \"{}\"\nhands = \"csv\"\n",
+            slashes(&chart),
+            slashes(&out),
+        ));
+        let checked = check_experiment_text(&text, &RunOverrides::default()).unwrap();
+        assert!(!out.exists());
+        let has = |parts: [&str; 2]| checked.warnings.iter().any(|w| parts.iter().all(|p| w.contains(p)));
+        assert!(has(["chart", "made for decks = 1"]), "{:?}", checked.warnings); // [FR-STRAT-022]
+        assert!(has(["chart", "rows filled in by default"])); // [FR-STRAT-023]
+        assert!(has(["surrender", "hard 16 vs 9,T,A"])); // [FR-ENGINE-007]
+        assert!(has(["illustrious_18", "dealer_hits_soft_17 = true"])); // [FR-STRAT-024]
+        let run = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
+        assert_eq!(checked.warnings, run.warnings);
+        assert!(out.exists());
     }
 
     // [FR-RUN-010]

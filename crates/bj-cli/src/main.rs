@@ -37,6 +37,17 @@ enum Commands {
         #[arg(long, value_name = "N")]
         events: Option<u64>,
     },
+    /// Check an experiment without simulating [FR-RUN-015]
+    Validate {
+        /// Path to experiment TOML config file
+        config: PathBuf,
+    },
+    /// Measure rounds per second [FR-RUN-016]
+    Bench {
+        /// Strategy ID or path to a TOML chart file
+        #[arg(long, value_name = "ID", default_value = "book_card")]
+        strategy: String,
+    },
     /// Replay a specific round from a completed run [FR-IO-005]
     Replay {
         /// Path to the run output directory (containing manifest.json)
@@ -121,6 +132,8 @@ fn main() -> Result<()> {
                 bj_sim::RunOverrides { rounds, seed, threads, out_dir, events_jsonl_rounds: events };
             run_experiment(&config, &overrides)
         }
+        Commands::Validate { config } => validate(&config),
+        Commands::Bench { strategy } => bench(&strategy),
         Commands::Replay {
             run,
             chunk,
@@ -137,7 +150,7 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
             eprintln!("Sweep point {}/{} (config_id {id}): {desc}", id + 1, total);
         }
     })
-    .with_context(|| format!("running {}", config_path.display()))?;
+    .with_context(|| config_path.display().to_string())?;
     print_warnings(&outcome.warnings);
 
     let first = &outcome.points[0].manifest.experiment;
@@ -185,6 +198,44 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
         eprintln!("Output written to {}", d.display());
     }
 
+    Ok(())
+}
+
+/// [FR-RUN-015]
+fn validate(config_path: &Path) -> Result<()> {
+    // The same context as `run_experiment`, so the whole message matches.
+    let checked = bj_io::run::check_experiment_file(config_path)
+        .with_context(|| config_path.display().to_string())?;
+    print_warnings(&checked.warnings);
+
+    let points = &checked.expansion.points;
+    let first = &points[0].config;
+    println!(
+        "{}: valid, {} warning(s). Experiment {:?}: {} point(s), {} rounds each, {} seat(s)",
+        config_path.display(),
+        checked.warnings.len(),
+        first.name,
+        points.len(),
+        first.rounds,
+        first.seats.len(),
+    );
+    Ok(())
+}
+
+/// [FR-RUN-016]
+fn bench(strategy: &str) -> Result<()> {
+    let result = bj_sim::bench::measure(strategy, std::time::Duration::from_secs(2))
+        .with_context(|| format!("benchmarking {strategy}"))?;
+    if cfg!(debug_assertions) {
+        eprintln!("warning: this is a debug build, many times slower than --release");
+    }
+    println!(
+        "{strategy}: {:.0} rounds/sec ({} rounds in {:.2}s; one seat, one thread, {}, no output)",
+        result.rounds_per_sec(),
+        result.rounds,
+        result.elapsed.as_secs_f64(),
+        bj_sim::bench::RULES_SUMMARY,
+    );
     Ok(())
 }
 
