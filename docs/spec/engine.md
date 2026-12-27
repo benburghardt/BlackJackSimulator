@@ -207,25 +207,19 @@ with a normal full shuffle.
 
 ### FR-ENGINE-010 — A player blackjack never gets a play decision
 
-**Status:** draft
+**Status:** active
 **Behavior:** A player dealt a blackjack is never asked to hit, stand, double,
-split or surrender during play. The hand waits for settlement: a push if the
-dealer also has blackjack, otherwise the blackjack payout.
+split or surrender, early surrender included. The hand waits for settlement: a
+push if the dealer also has blackjack, otherwise the blackjack payout.
 
 **Constraints:**
 - When the dealer has blackjack under US peek, the default, the round already
   ends at the peek and nobody plays (`FR-ENGINE-004`, SPEC §5.2 step 6).
-- Insurance, even money and early surrender are answered before the peek and
-  do not change.
+- Insurance and even money are side bets, not plays, and are still offered.
 
 **Acceptance:**
-- With a strategy that always hits or doubles, every player blackjack keeps
-  two cards and settles as a blackjack win or a push.
-
-**Notes:** Not true yet: when the dealer has no blackjack, the engine asks a
-player blackjack for a play, and hitting or doubling it loses the blackjack
-payout. Strategies that stand on soft 21 are unaffected; `random`, `noisy`,
-`explore` and an `Env` agent are not.
+- With a strategy that always hits, doubles or surrenders, every player
+  blackjack keeps two cards and settles as a blackjack win or a push.
 
 ---
 

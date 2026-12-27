@@ -34,7 +34,7 @@
 | `FR-ENGINE-007`  | All table rules configurable via Rules struct                                      | active |
 | `FR-ENGINE-008`  | Stacked shoe constructor for deterministic tests                                   | active |
 | `FR-ENGINE-009`    | An exhausted shoe reshuffles its discards mid-round | active |
-| `FR-ENGINE-010` | A player blackjack never gets a play decision | draft |
+| `FR-ENGINE-010` | A player blackjack never gets a play decision | active |
 | `NFR-ENGINE-001` | No heap allocation per round in hot path                                           | active |
 | `NFR-ENGINE-002` | Table is Clone                                                                     | active |
 | `FR-STRAT-001`   | Strategy trait with decide/insurance/even_money/privileges/on_event                | active |
