@@ -146,7 +146,7 @@ All rules live in a `Rules` struct, loaded from the `[rules]` section of the exp
 | `hole_card` | enum | **`us_peek`**, `enhc` | US: the dealer peeks for blackjack when showing A or 10. ENHC: the dealer takes the second card after the players act. |
 | `enhc_lose` | enum | **`all`**, `original_bet_only` | ENHC only: whether doubled and split bets are lost to a dealer blackjack |
 | `insurance_offered` | bool | **true** | Pays 2:1; offered when the dealer shows an ace (US peek) |
-| `even_money_offered` | bool | **true** | |
+| `even_money_offered` | bool | **false** | Decided by the owner on 2026-12-26; the code still defaults to true (`FR-ENGINE-011`) |
 | `surrender` | enum | **`none`**, `late`, `early_all`, `early_except_ace` | Late: allowed only after the dealer peeks without blackjack. Early: allowed before the peek. |
 | `double_on` | enum | **`any_two`**, `nine_to_eleven`, `ten_eleven` | Hard totals only for the restricted options |
 | `double_after_split` | bool | **true** | |
@@ -438,9 +438,8 @@ Each run directory contains `manifest.json` with the full resolved config, git c
 | `round_seat_net` | f32 | Seat's total net for the round, including splits and insurance |
 
 ### 9.3 Files
-- `runs/<name>/<ts>/hands/part-<chunk>.parquet` (zstd, row groups of about 1M rows), and likewise `decisions/`. With `csv` selected, a `.csv.zst` file per chunk, or plain `.csv` with `--csv-uncompressed`.
+- `runs/<name>/<ts>/hands/part-<chunk>.parquet` (zstd, row groups of about 1M rows), and likewise `decisions/`. With `csv` selected, a `.csv` file per chunk.
 - Size estimate: 100M rounds × 1 seat comes to a few GB of Parquet for `hands`, and about 2–3× that for `decisions`. Use `sample_every` or turn `decisions` off for very large sweeps.
-- Optional `aggregates.parquet` holds every accumulator from Section 8.3 in long format, for notebooks.
 
 ### 9.4 Excel summary (`summary.xlsx`)
 Generated from the streaming aggregates. One workbook per run, and a single workbook for a whole sweep.
@@ -529,9 +528,9 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M9 | Phase 2 visualizer, live stepping: `bj-viz` Tauri app driving a `Table` from an experiment config (Section 15) | The app steps, plays and pauses a live table; `docs/spec/viz.md` requirements are active |
 | M10 | Phase 2 replay: `events.jsonl`, and the visualizer replaying a run's manifest or an event log, stepping back and jumping to a round (Section 15) | A run and its event log replay identically in the app, and every replayed round matches the run's recorded rows |
 | M11 | Correctness: fix known data and rules bugs; replace the placeholder statistical tests | `FR-ENGINE-010`, `NFR-STRAT-004` and `NFR-RUN-003` are active, and the fixed requirements have tests |
-| M12 | Strategies: the missing Section 6 options and defaults, a real `basic_action` and `basic_computed` agreement, `validate` and `bench`, the Illustrious 18, the whole-shoe oracle and the perfect counter | `FR-STRAT-017`..`026`, `FR-RUN-015`..`016` and `FR-IO-017`..`018` are active |
+| M12 | Strategies: the missing Section 6 options and defaults, a real `basic_action` and `basic_computed` agreement, `validate` and `bench`, the Illustrious 18, the whole-shoe oracle and the perfect counter | `FR-ENGINE-011`, `FR-STRAT-017`..`026`, `FR-RUN-015`..`016` and `FR-IO-017`..`018` are active |
 | M13 | Betting and funds: bettors, table limits, bankroll sessions, risk results | Every `BET` requirement is active |
-| M14 | History and ML data: Excel summary, Parquet tables, example notebook, Gymnasium environment | `FR-IO-019`..`021` and `FR-RUN-017`..`018` are active, first proof included |
+| M14 | History and ML data: Excel summary, Parquet tables, example notebook, Gymnasium environment | `FR-IO-019`..`023` and `FR-RUN-017`..`019` are active, first proof included |
 | M15 | Visualizer: strategy chart, bets, bankroll and bankroll chart, small fixes | `FR-VIZ-008`..`013` are active |
 
 M14 follows M13 because the table formats should change once, after the betting design is settled. Results from before the M11 fixes may change, and old runs need not stay replayable.
@@ -544,7 +543,7 @@ M14 follows M13 because the table formats should change once, after the betting 
 2. **Rule sensitivity:** a `basic_computed` sweep over decks {1, 2, 6, 8} × S17/H17 × 3:2/6:5 × surrender {none, late} × DAS on/off. Answers which rules matter most.
 3. **Mistake curve:** `noisy(basic_computed)` with error_rate ∈ {0, 0.01, 0.02, 0.05, 0.10, 0.20}.
 4. **Beginner strategies:** `dealer_mimic` vs `random` vs `book_card`.
-5. **Value of information:** `basic_computed` vs `oracle_hole` vs `oracle_shoe`, each alone at the table, plus one table with an `oracle_shoe` and two `book_card` seats to measure its effect on the other players.
+5. **Value of information:** `basic_computed` vs `oracle_hole` vs `oracle_shoe` (headline objective: `shoe`, `FR-STRAT-025`), each alone at the table, plus one table with an `oracle_shoe` and two `book_card` seats to measure its effect on the other players.
 6. **Empirical basic strategy:** `explore(basic_computed)` over 100M+ rounds. The `Action_EV` sheet should reproduce the computed chart.
 7. **Seat position:** 7 seats all on `basic_computed`. Returns per seat should be equal within the CI (a correctness check).
 
@@ -562,9 +561,12 @@ The original design constraints on Phase 1, with what has since been approved.
 
 ---
 
-## 16. Assumptions to confirm (Ben)
+## 16. Confirmed assumptions
+
+Confirmed by the owner on 2026-12-26.
+
 1. The card's "8-3" row means hard 5–8.
 2. Insurance is a separate 0.5-unit side bet, included in the seat's round net and reported separately.
 3. "Return" in headline metrics means net per **initial** bet (the standard house-edge definition). Return per unit actually wagered is also reported.
-4. Counting system: Hi-Lo only. Running count and true count are recorded. (Confirmed by the owner, 2026-12-26.)
-5. Suits are not modeled in Phase 1.
+4. Counting system: Hi-Lo only. Running count and true count are recorded.
+5. Suits are not modeled.

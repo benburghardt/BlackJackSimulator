@@ -170,6 +170,10 @@ the rounds in it. Both stop at their last event and say so.
 **Behavior:** When a seat that plays from a chart decides, its full chart
 is shown with the cell used highlighted.
 
+**Constraints:**
+- A seat without a chart shows "no chart", and a play that departs
+  from the highlighted cell is marked as a departure.
+
 ---
 
 ### FR-VIZ-009 — Viewer shows bets and bankrolls
@@ -242,10 +246,3 @@ compile Tauri or need a webview runtime.
 - Human play at the table
 - Animation
 - An installer
-
-## Open questions
-
-- What should `FR-VIZ-008` show for a seat with no chart, such as an oracle or
-  `random`, and for a play that departs from its chart (`noisy`, or a count
-  deviation)? For the owner.
-

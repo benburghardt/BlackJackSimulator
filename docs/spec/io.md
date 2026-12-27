@@ -283,8 +283,19 @@ outside it for each of three goals:
 - **Beat** basic strategy: each state carries the running count, true count
   and remaining composition.
 
-**Acceptance:** First proof: basic strategy is recovered from outcomes alone.
-How close to `basic_computed` counts as recovered: `<TBD — ask owner>`.
+**Constraints:**
+- The data for discovery comes from an `explore` seat with `scope = "all"`, so
+  no outcome depends on a reference strategy.
+
+**Acceptance:** First proof: a strategy learned from outcomes alone matches
+`basic_computed` on at least 95% of decisions, and every miss is a near-tie.
+
+How this is measured:
+- Decisions are counted as often as they come up when `basic_computed` plays,
+  so common situations weigh more than rare ones.
+- A miss is a near-tie when the EV calculator (`FR-STRAT-011`) puts the two
+  actions within 0.01 units of each other, per initial bet. At that size,
+  missing 5% of decisions costs at most 0.0005 units per decision.
 
 **Depends on:** `FR-STRAT-018`, `FR-IO-017`
 
@@ -295,6 +306,26 @@ How close to `basic_computed` counts as recovered: `<TBD — ask owner>`.
 `summary.xlsx` shows the results of `FR-BET-009` per seat.
 
 **Depends on:** `FR-IO-008`, `FR-BET-009`
+
+### FR-IO-022 — Decisions can carry the perfect counter's EV per action
+
+**Status:** draft
+
+As an option, off by default, each decision row also holds the perfect
+counter's EV for every legal action, as training labels. It is off by default
+because it is slow (`FR-STRAT-026`).
+
+**Depends on:** `FR-STRAT-026`
+
+### FR-IO-023 — Hands and decisions rows carry run_id
+
+**Status:** draft
+
+Rows from different runs can be told apart once combined: `run_id` is the same
+in a run's manifest and in all its rows.
+
+**Notes:** Two runs of one experiment differ in `run_id`, so it is left out
+when checking that results are identical (`NFR-RUN-002`).
 
 ## Non-functional requirements
 
@@ -338,20 +369,3 @@ so bj-sim doesn't depend on bj-io.
 - Per-situation sheets (EV_by_situation, Action_EV, Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
 - Training a model, or loading one back into the simulator
-
-## Open questions
-
-All for the owner, before the M14 format change:
-
-- With `explore`'s `first_decision` scope and `base = "basic_computed"`, each
-  outcome depends on basic strategy playing out the rest of the hand, so
-  discovery is not independent of the answer. Suggested: use `scope = "all"`
-  for the first proof.
-- SPEC §9.1 lists `run_id` in the hands table, but it is not written. Add it
-  in M14?
-- Proposed, awaiting the owner: the decisions table stores the perfect
-  counter's EV for each legal action (`FR-STRAT-026`) as training labels for
-  `FR-IO-020`. At the prototype's speed this would slow such runs greatly.
-- SPEC §8.4 and §9.3 also describe a git commit in the manifest, an
-  `aggregates.parquet` and compressed CSV, none of them built or in the
-  approved scope. Are they still wanted?
