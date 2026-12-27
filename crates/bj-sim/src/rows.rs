@@ -28,6 +28,7 @@ pub struct HandRow {
     pub dealer_bj: bool,
     pub start_class: String,
     pub actions: String,
+    /// Code from [`action_to_u8`], or [`NO_ACTION`].
     pub first_action: u8,
     pub doubled: bool,
     pub surrendered: bool,
@@ -37,6 +38,7 @@ pub struct HandRow {
     pub bet: f32,
     pub net: f32,
     pub outcome: u8,
+    /// Code from [`action_to_u8`], or [`NO_ACTION`].
     pub book_first_action: u8,
     pub rc_start: i16,
     pub tc_start: f32,
@@ -98,6 +100,10 @@ pub fn insurance_to_u8(is_even_money: bool, taken: bool) -> u8 {
         (true, true) => 8,
     }
 }
+
+/// `first_action` and `book_first_action` of a hand that made no play decision,
+/// such as a blackjack or a hand the dealer's blackjack ended. [FR-IO-001]
+pub const NO_ACTION: u8 = 9;
 
 /// Map an Action to its single-character code.
 pub fn action_to_char(action: Action) -> char {

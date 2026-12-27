@@ -110,7 +110,7 @@ impl RoundCollector {
         self.collecting_this_round
     }
 
-    /// Record a play decision.
+    /// Record a play decision that took effect: not a declined early surrender.
     pub fn record_decision(
         &mut self,
         seat: u8,
@@ -292,8 +292,8 @@ impl RoundCollector {
                     hand_result.is_split_hand,
                 );
 
-                let first_action = hand_first_actions.get(h).copied().flatten().unwrap_or(1); // default: Stand
-                let book_first_action = hand_book_first_actions.get(h).copied().flatten().unwrap_or(1);
+                let first_action = hand_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
+                let book_first_action = hand_book_first_actions.get(h).copied().flatten().unwrap_or(NO_ACTION);
                 let actions = hand_action_strings.get(h).cloned().unwrap_or_default();
 
                 hand_nets.push((

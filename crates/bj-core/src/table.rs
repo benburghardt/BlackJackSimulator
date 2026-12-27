@@ -198,6 +198,13 @@ impl Table {
         &self.counter
     }
 
+    /// Whether the pending play decision is the early-surrender offer. Any answer
+    /// but `Surrender` then only declines it: nothing is played, and a hand still
+    /// live after the peek is asked again.
+    pub fn is_early_surrender_offer(&self) -> bool {
+        matches!(self.phase, RoundPhase::EarlySurrender { .. })
+    }
+
     /// Shuffle the shoe with the given RNG, then burn.
     pub fn shuffle_and_burn<R: rand::Rng>(&mut self, rng: &mut R, obs: &mut dyn Observer) {
         self.shoe.shuffle(rng);

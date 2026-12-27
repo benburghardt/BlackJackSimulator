@@ -2,28 +2,44 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use bj_core::GameEvent;
+use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index};
 use bj_sim::resolve::resolve_seats;
-use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, RoundCollector};
+use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, RoundCollector, TableView};
 
 const SPLIT: usize = 3;
+const SURRENDER: u8 = 4;
+/// `first_action` and `book_first_action` of a hand that made no play decision.
+const NONE: u8 = 9;
+
+fn config(rounds: u64, rules: &str, seats: &[&str]) -> ExperimentConfig {
+    let seats: String = seats.iter().map(|s| format!("[[seats]]\n{s}\n")).collect();
+    let text = format!("[experiment]\nname = \"records\"\nrounds = {rounds}\nseed = 5\n[rules]\n{rules}\n{seats}");
+    ExperimentConfig::from_toml(&text).unwrap()
+}
 
 /// Play one chunk, recording rows and Excel accumulators.
 fn record(rounds: u64, rules: &str, seats: &[&str]) -> (RoundCollector, Vec<ExcelAccumulator>) {
-    let seats: String = seats.iter().map(|s| format!("[[seats]]\n{s}\n")).collect();
-    let text = format!("[experiment]\nname = \"records\"\nrounds = {rounds}\nseed = 5\n[rules]\n{rules}\n{seats}");
-    let config = ExperimentConfig::from_toml(&text).unwrap();
-    let strategies = resolve_seats(&config).unwrap();
+    let (collector, excel, _) = record_config(&config(rounds, rules, seats));
+    (collector, excel)
+}
+
+fn record_config(
+    config: &ExperimentConfig,
+) -> (RoundCollector, Vec<ExcelAccumulator>, Vec<SeatAccumulator>) {
+    let rounds = config.rounds;
+    let strategies = resolve_seats(config).unwrap();
     let shoe_size = config.rules.decks as usize * 52;
     let mut collector =
         RoundCollector::new(0, bj_strategy::book_card(), config.rules.double_after_split, shoe_size);
     let mut excel: Vec<_> = strategies.iter().map(|_| ExcelAccumulator::new(true)).collect();
-    run_chunk(
+    let result = run_chunk(
         &config.rules, &strategies, config.seed, 0, rounds,
-        Some(&mut collector), 1, Some(&mut excel), None,
+        Some(&mut collector), 1, Some(&mut excel), Some(&bj_strategy::book_card()),
     );
-    (collector, excel)
+    (collector, excel, result.seat_accumulators)
 }
 
 fn random_table() -> (RoundCollector, Vec<ExcelAccumulator>) {
@@ -74,8 +90,100 @@ fn insurance_answers_are_not_play_actions() {
         let played = plays.get(&(h.round_in_chunk, h.seat, h.hand_idx)).cloned().unwrap_or_default();
         let letters: String = played.iter().map(|&a| b"HSDPR"[a as usize] as char).collect();
         assert_eq!(h.actions, letters);
-        assert_eq!(h.first_action, played.first().copied().unwrap_or(1));
-        assert!(h.book_first_action <= 4);
+        assert_eq!(h.first_action, played.first().copied().unwrap_or(NONE));
+        assert_eq!(h.book_first_action == NONE, played.is_empty());
+        assert!(h.book_first_action <= 4 || h.book_first_action == NONE);
+        if h.is_bj || h.dealer_bj {
+            assert_eq!((h.first_action, h.book_first_action), (NONE, NONE), "nobody played: {h:?}");
+        }
+    }
+}
+
+/// Every strategy that deviates at random, with early surrender on. A seat is
+/// asked twice, so what it answers when declining must not be recorded.
+#[test]
+fn only_plays_that_took_effect_are_recorded() {
+    // [FR-IO-001] [FR-IO-002] [FR-IO-009] [FR-IO-012]
+    for surrender in ["early_all", "early_except_ace"] {
+        let config = config(
+            10_000,
+            &format!("surrender = \"{surrender}\""),
+            &[
+                "strategy = \"random\"\np_insurance = 0.5",
+                "strategy = \"explore\"\nbase = \"book_card\"",
+                "strategy = \"noisy\"\nbase = \"book_card\"\nerror_rate = 0.5",
+            ],
+        );
+        let (c, excel, seats) = record_config(&config);
+
+        // The engine's own events say what was played.
+        let mut table = LiveTable::at_chunk(&config, 0).unwrap();
+        let mut view = TableView::new(3, &config.rules);
+        let mut played = BTreeMap::new();
+        while table.round() < config.rounds {
+            let live = table.next_event();
+            view.apply(&live.event).unwrap();
+            if matches!(live.event, GameEvent::RoundEnd) {
+                for (s, seat) in view.seats.iter().enumerate() {
+                    for (h, hand) in seat.hands.iter().enumerate() {
+                        let codes: Vec<u8> =
+                            hand.actions.iter().map(|&a| bj_sim::rows::action_to_u8(a)).collect();
+                        played.insert((live.round as u32, s as u8, h as u8), codes);
+                    }
+                }
+            }
+        }
+
+        let mut plays: BTreeMap<_, Vec<u8>> = BTreeMap::new();
+        let mut next_idx: BTreeMap<_, u8> = BTreeMap::new();
+        for d in &c.decision_rows {
+            let hand = (d.round_in_chunk, d.seat, d.hand_idx);
+            let idx = next_idx.entry(hand).or_default();
+            assert_eq!(d.decision_idx, *idx, "a prompt that was declined leaves no gap");
+            *idx += 1;
+            if d.allowed_mask != 0 {
+                assert_ne!(d.allowed_mask & (1 << d.action), 0, "{d:?}");
+                plays.entry(hand).or_default().push(d.action);
+            }
+        }
+
+        let mut surrenders = [0; 3];
+        // (seat, class, dealer up, action) -> seat-rounds
+        let mut firsts: BTreeMap<(u8, usize, usize, usize), u64> = BTreeMap::new();
+        let mut compared = [(0, 0); 3];
+        for h in &c.hand_rows {
+            let key = (h.round_in_chunk, h.seat, h.hand_idx);
+            let engine = &played[&key];
+            assert_eq!(plays.get(&key).unwrap_or(&vec![]), engine, "{surrender}: {h:?}");
+            let letters: String = engine.iter().map(|&a| b"HSDPR"[a as usize] as char).collect();
+            assert_eq!(h.actions, letters);
+            assert_eq!(h.first_action, engine.first().copied().unwrap_or(NONE));
+            assert_eq!(h.surrendered, engine.contains(&SURRENDER));
+            surrenders[h.seat as usize] += h.surrendered as u32;
+            if h.first_action != NONE {
+                let (n, same) = &mut compared[h.seat as usize];
+                *n += 1;
+                *same += (h.first_action == h.book_first_action) as u64;
+                if h.hand_idx == 0 {
+                    let class = start_class_index(&h.start_class).unwrap();
+                    let cell = (h.seat, class, dealer_up_col(h.dealer_up), h.first_action as usize);
+                    *firsts.entry(cell).or_default() += 1;
+                }
+            }
+        }
+        assert!(surrenders.iter().all(|&n| n > 0), "{surrenders:?}");
+
+        for (s, ea) in excel.iter().enumerate() {
+            for (class, row) in ea.action_ev.as_ref().unwrap().iter().enumerate() {
+                for (up, cell) in row.iter().enumerate() {
+                    for (action, acc) in cell.iter().enumerate() {
+                        let n = firsts.get(&(s as u8, class, up, action)).copied().unwrap_or(0);
+                        assert_eq!(acc.count, n, "seat {s} {} column {up}", index_to_class(class));
+                    }
+                }
+            }
+            assert_eq!((seats[s].book_comparisons, seats[s].book_agreements), compared[s]);
+        }
     }
 }
 

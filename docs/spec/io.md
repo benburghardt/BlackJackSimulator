@@ -33,7 +33,12 @@ actions, outcome, net, and count state at round start.
   `p_card1` and `p_card2` are its own cards. The result of splitting is the
   sum of `net` over the seat's rows for the round.
 - `actions`, `first_action` and `book_first_action` cover play decisions only,
-  never insurance or even-money answers.
+  never insurance or even-money answers. Declining early surrender is not a
+  play either: only an early surrender that was taken is recorded.
+- `first_action` and `book_first_action` use the play codes of `FR-IO-002`, or
+  9 when the hand made no play decision: a blackjack, a hand ended by the
+  dealer's blackjack, or a split hand that stood by itself. `actions` is then
+  empty.
 
 **Acceptance:** Parquet roundtrips through arrow reader; CSV is human-readable.
 
@@ -52,7 +57,8 @@ remaining shoe composition, and final net labels.
   insurance and even-money rows, which have `allowed_mask` 0.
 - `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx` and
   `decision_idx` identify a row. `decision_idx` counts all of a hand's
-  decisions in order, so after an insurance answer the first play is 1.
+  decisions in order, so after an insurance answer the first play is 1. A
+  declined early surrender has no row and takes no `decision_idx`.
 
 **Acceptance:** Parquet schema matches; `remaining_by_rank` is `FixedSizeList(UInt16, 10)`.
 
@@ -111,8 +117,7 @@ partitioning for tools like polars `read_parquet("hands/")`.
 **Status:** active
 
 Each decision row includes `book_action`: what `book_card` chart would choose in
-the same state. Computed via `CompiledChart::lookup().resolve()` with the same
-view/allowed state. On insurance and even-money rows it is always "declined":
+the same state, computed by the same chart lookup that plays a chart seat. On insurance and even-money rows it is always "declined":
 the card never takes either.
 
 **Acceptance:** Column matches direct chart lookup for every decision.
@@ -133,7 +138,8 @@ Action_EV (explore seats only), Count_buckets, Sweep (`FR-IO-015`), Config.
 
 Per-seat statistics: rounds, hands, wagered, mean net, return/initial bet, return/unit
 wagered, std dev, 95% CI, outcome rates (win/loss/push/blackjack/bust/surrender/dealer BJ),
-double/split frequency, insurance taken/won, book agreement rate.
+double/split frequency, insurance taken/won, book agreement rate. Agreement
+compares the first play of each hand; hands without one are left out.
 
 **Acceptance:** Overview numbers match manifest JSON.
 
@@ -163,7 +169,13 @@ all its hands. Insurance is left out.
 
 Per-(situation, action) mean net for explore seats only. Not generated for non-explore seats.
 Samples are those of `FR-IO-011`, by the seat's first play decision, so split
-EVs appear in the pair rows, per initial bet like every other action's.
+EVs appear in the pair rows, per initial bet like every other action's. Rounds
+in which the seat made no play have no sample here.
+
+**Constraints:**
+- Where early surrender is offered under US peek, its samples are taken before
+  the peek, while every other action's come only from rounds in which the dealer
+  had no blackjack. Against an ace or ten the two are not directly comparable.
 
 **Depends on:** `FR-IO-011`
 

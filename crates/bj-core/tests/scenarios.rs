@@ -1566,3 +1566,25 @@ fn enhc_original_bet_only_covers_busted_hands_at_any_table() {
     assert_net(&result, 0, -1.0);
     assert_net(&result, 1, -1.0);
 }
+
+/// The caller can tell the early-surrender offer, where any other answer plays
+/// nothing, from the play decision that follows it.
+#[test]
+fn early_surrender_offer_is_distinguishable_from_play() {
+    let rules = Rules { surrender: SurrenderRule::EarlyAll, ..one_seat() };
+    let shoe = vec![c(TEN), c(NINE), c(SIX), c(EIGHT), c(TWO)];
+    let mut table = Table::with_shoe(rules, Shoe::from_order(shoe));
+    let cards_at = |step: &Step| match step {
+        Step::NeedDecision { view, .. } => view.num_cards,
+        other => panic!("expected a decision, got {other:?}"),
+    };
+    let step = table.begin_round(&mut ());
+    assert_eq!(cards_at(&step), 2);
+    assert!(table.is_early_surrender_offer());
+    let step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert_eq!(cards_at(&step), 2, "the hit was not played");
+    assert!(!table.is_early_surrender_offer());
+    let step = table.apply(Decision::Play(Action::Hit), &mut ());
+    assert_eq!(cards_at(&step), 3);
+    assert!(!table.is_early_surrender_offer());
+}

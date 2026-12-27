@@ -1,7 +1,7 @@
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
-use bj_core::{Card, Decision, Rules, Step, Table};
+use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
 use bj_strategy::{OracleContext, Privileges, SeatRng, Strategy};
 use bj_strategy::chart::CompiledChart;
@@ -171,8 +171,10 @@ pub fn run_chunk(
                     wire_privileges(&table, &mut strats, &seat_rngs, seat, &mut view.hole_card);
 
                     let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
+                    // Declining early surrender plays nothing. [FR-IO-001] [FR-IO-002]
+                    let is_play = action == Action::Surrender || !table.is_early_surrender_offer();
 
-                    if collecting {
+                    if collecting && is_play {
                         if let Some(ref mut coll) = collector {
                             coll.record_decision(
                                 seat as u8,
@@ -186,7 +188,7 @@ pub fn run_chunk(
                     }
 
                     // Track first action per hand for book agreement. [FR-IO-009]
-                    if has_excel {
+                    if has_excel && is_play {
                         while first_actions[seat].len() <= hand_idx {
                             first_actions[seat].push(None);
                             book_first_actions[seat].push(None);

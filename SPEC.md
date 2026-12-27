@@ -408,12 +408,12 @@ Each run directory contains `manifest.json` with the full resolved config, git c
 | `dealer_final_total`, `dealer_bust`, `dealer_bj` | u8/bool/bool | |
 | `start_class` | string (dict) | e.g. `H16`, `S18`, `P8` (pair of 8s), `BJ` |
 | `actions` | string | e.g. `"P"`, `"HHS"`, `"D"`; one letter per decision |
-| `first_action` | u8 enum | |
+| `first_action` | u8 enum | 9 if the hand made no play decision |
 | `doubled`, `surrendered`, `is_bj` | bool | |
 | `insured`, `insurance_net` | bool / f32 | Original hand only |
 | `bet`, `net` | f32 | Units |
 | `outcome` | u8 enum | win, loss, push, bj_win, surrender, bust, dealer_bj_loss |
-| `book_first_action` | u8 enum | What `book_card` would have done first. Cheap, and useful for comparisons and ML. |
+| `book_first_action` | u8 enum | 9 if the hand made no play decision. What `book_card` would have done first. Cheap, and useful for comparisons and ML. |
 | `rc_start`, `tc_start` | i16 / f32 | Hi-Lo running count and true count at round start |
 | `cards_remaining_start` | u16 | |
 | `penetration_start` | f32 | |
@@ -423,7 +423,7 @@ Each run directory contains `manifest.json` with the full resolved config, git c
 
 | Column | Type | Notes |
 |---|---|---|
-| keys | | `chunk_id`, `round_in_chunk`, `seat`, `hand_idx`, `decision_idx` |
+| keys | | `config_id`, `chunk_id`, `round_in_chunk`, `seat`, `hand_idx`, `decision_idx` |
 | `strategy_id` | string (dict) | |
 | `p_total`, `p_soft`, `p_pair`, `p_num_cards` | u8/bool/bool/u8 | State |
 | `p_cards` | list\<u8\> | |
