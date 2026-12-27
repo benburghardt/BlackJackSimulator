@@ -61,3 +61,10 @@ the hands after the split.
 
 **Revisit when:** the split undervaluation, measured at six decks, is large
 enough to change a decision.
+
+## Later measurement
+
+**2026-12-27:** The 0 to 0.025 units given above for the split undervaluation is
+typical, not a bound. An independent review measured a mean of 0.005 to 0.008
+and a maximum of 0.245 units, on extreme shoes of 11 to 15 unseen cards. The
+decision stands. Six decks remain unmeasured.

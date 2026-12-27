@@ -396,7 +396,9 @@ fn fr_strat_026_split_limit_is_the_engines() {
 #[test]
 fn fr_strat_026_split_aces_double_only_if_any_two_cards_may() {
     let doubles = |double_on| {
-        let rules = Rules { double_on, hit_split_aces: true, ..Rules::default() };
+        // Against a dealer who hits soft 17, doubling two aces beats hitting them.
+        let rules =
+            Rules { double_on, hit_split_aces: true, dealer_hits_soft_17: true, ..Rules::default() };
         let ev = CounterEv::new(&rules);
         let counts = six_decks_without(&[1, 1, 6]);
         let mut odds = KeyMap::default();

@@ -173,8 +173,12 @@ impl OutputConfig {
 }
 
 // --- Raw TOML structs ---
+//
+// A field here is all it takes for a section or key to be accepted; any other
+// is an error. Seat options are checked in `resolve`. [FR-RUN-001]
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawConfig {
     experiment: RawExperiment,
     #[serde(default)]
@@ -192,6 +196,7 @@ struct RawConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawExperiment {
     name: String,
     rounds: u64,
@@ -222,6 +227,7 @@ struct RawBetting {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawOutput {
     dir: Option<String>,
     #[serde(default)]
@@ -260,6 +266,8 @@ impl ExperimentConfig {
             ));
         }
 
+        let seats_in_rules = raw.rules.as_ref().and_then(|r| r.get("seats")).cloned();
+
         // Parse rules: start from defaults, overlay TOML values.
         let mut rules = match raw.rules {
             Some(val) => {
@@ -288,16 +296,19 @@ impl ExperimentConfig {
         }
 
         // Set seat count from [[seats]] array length.
+        if let Some(given) = seats_in_rules.filter(|s| s.as_integer() != Some(seats_raw.len() as i64)) {
+            return Err(SimError::Config(format!(
+                "rules: `seats` is {given}, but there are {} [[seats]] entries; it can be left out",
+                seats_raw.len()
+            )));
+        }
         rules.seats = seats_raw.len() as u8;
         rules.validate()?;
 
         let seats: Vec<SeatConfig> = seats_raw
             .into_iter()
-            .map(|s| SeatConfig {
-                strategy: s.strategy,
-                params: flatten_seat_params(s.params),
-            })
-            .collect();
+            .map(|s| Ok(SeatConfig { strategy: s.strategy, params: flatten_seat_params(s.params)? }))
+            .collect::<Result<_, SimError>>()?;
 
         let output = match raw.output {
             Some(o) => {
@@ -381,15 +392,17 @@ impl ExperimentConfig {
 
 /// Accept both seat param forms: flat keys beside `strategy`, and the
 /// SPEC §8.1 inline table `params = { ... }`. Keys inside `params` win. [FR-RUN-001]
-fn flatten_seat_params(
+pub fn flatten_seat_params(
     mut params: HashMap<String, toml::Value>,
-) -> HashMap<String, toml::Value> {
-    if let Some(toml::Value::Table(inner)) = params.remove("params") {
-        for (k, v) in inner {
-            params.insert(k, v);
+) -> Result<HashMap<String, toml::Value>, SimError> {
+    match params.remove("params") {
+        Some(toml::Value::Table(inner)) => params.extend(inner),
+        Some(other) => {
+            return Err(SimError::Config(format!("a seat's 'params' must be a table, got {other}")))
         }
+        None => {}
     }
-    params
+    Ok(params)
 }
 
 /// Merge two TOML values, with `overlay` taking priority over `base`.

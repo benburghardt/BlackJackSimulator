@@ -91,8 +91,17 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
     let expansion = expand_sweep(text, overrides)?;
     let mut warnings = Vec::new();
     for point in &expansion.points {
-        bj_sim::resolve::resolve_seats(&point.config)?;
-        bj_sim::Betting::from_config(&point.config)?;
+        // Say which point failed, as `expand_sweep` does. [FR-RUN-009]
+        let resolved = bj_sim::resolve::resolve_seats(&point.config)
+            .and_then(|_| bj_sim::Betting::from_config(&point.config));
+        resolved.map_err(|e| match expansion.is_sweep {
+            true => bj_sim::SimError::Config(format!(
+                "sweep point {} ({}): {e}",
+                point.config_id,
+                bj_sim::sweep::describe(&point.params)
+            )),
+            false => e,
+        })?;
         for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
             if !warnings.contains(&w) {
                 warnings.push(w);

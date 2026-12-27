@@ -24,6 +24,13 @@ Seat params may be given flat beside `strategy` or as the SPEC §8.1 inline
 table `params = { ... }`. A file with a `[sweep]` section is expanded first
 (`FR-RUN-009`); parsing it directly is an error.
 
+**Constraints:**
+- An unknown section, or an unknown key in `[experiment]`, `[rules]`,
+  `[output]`, `[betting]` or `[bankroll]`, is rejected by name: ignoring it
+  would run another experiment than the one written down. Seat options follow `FR-RUN-002`.
+- `seats` in `[rules]` can be left out, and otherwise must equal the number of
+  `[[seats]]` entries (SPEC §4).
+
 **Acceptance:** Valid TOML parses; invalid configs produce clear errors.
 
 ### FR-RUN-002 — Strategy resolver maps config strings to Strategy instances
@@ -45,6 +52,10 @@ params and not inside `base_params`. The agent seat of `FR-RUN-013` cannot.
 
 `noisy` and `explore` pass the table `base_params` to their base strategy
 (`FR-STRAT-021`): `{ base = "random", base_params = { p_insurance = 0.2 } }`.
+
+An option that the strategy does not read is rejected by name, in `base_params`
+too. The message says where a misplaced option belongs, or lists the options
+the strategy takes.
 
 **Acceptance:** All built-in names resolve; unknown name errors; `.toml` path resolves.
 
@@ -128,6 +139,7 @@ point's `config_id` is its position in that order.
 **Constraints:**
 - Each point is a complete config in its own right: if any point is invalid
   (e.g. `decks = 9`), the error names the point and its values.
+- A seat param the seat's strategy does not read is an error (`FR-RUN-002`).
 - At most 100,000 points.
 
 **Acceptance:**

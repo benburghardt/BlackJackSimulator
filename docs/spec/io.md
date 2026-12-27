@@ -117,6 +117,11 @@ before it.
 - A chunk or round outside the run is rejected, naming the last valid index.
   With a bankroll a chunk can end early (`FR-BET-006`), so its last round is
   known only after playing it.
+- The manifest stores the config as written, without the defaults that filled
+  the rest. If a default has changed since the run, replay can give other
+  rounds than it recorded. M12 changed several, such as even money
+  (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
+  applies to runs from before it.
 
 **Acceptance:** A replayed round has the result the original run recorded, for
 every strategy, oracles included.
