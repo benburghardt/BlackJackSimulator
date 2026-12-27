@@ -8,7 +8,7 @@ fn make_config(threads: usize) -> ExperimentConfig {
         r#"
 [experiment]
 name = "determinism_test"
-rounds = 10000
+rounds = 100_500
 seed = 12345
 chunk_rounds = 1000
 threads = {threads}
@@ -24,43 +24,74 @@ double_after_split = true
 strategy = "book_card"
 
 [[seats]]
-strategy = "dealer_mimic"
+strategy = "explore"
+base = "dealer_mimic"
+
+[output]
+excel_summary = true
 "#
     );
     ExperimentConfig::from_toml(&toml).unwrap()
 }
 
+/// Every accumulated number, floats as bits: "identical" means exactly that.
+fn fingerprint(result: &bj_sim::ExperimentResult) -> Vec<u64> {
+    let mut out = vec![result.total_rounds];
+    let welford = |out: &mut Vec<u64>, w: &bj_sim::aggregator::WelfordAccumulator| {
+        out.extend([w.count, w.mean.to_bits(), w.m2.to_bits()]);
+    };
+    for a in &result.seat_accumulators {
+        welford(&mut out, &a.net);
+        out.extend([
+            a.total_rounds,
+            a.total_hands,
+            a.total_wagered.to_bits(),
+            a.wins,
+            a.losses,
+            a.pushes,
+            a.blackjacks,
+            a.busts,
+            a.surrenders,
+            a.dealer_bj_losses,
+            a.doubles,
+            a.splits,
+            a.insurance_taken,
+            a.insurance_won,
+            a.book_agreements,
+            a.book_comparisons,
+        ]);
+    }
+    for e in result.excel_accumulators.iter().flatten() {
+        for w in e.situation_net.iter().flatten() {
+            welford(&mut out, w);
+        }
+        for (&bucket, w) in &e.count_buckets {
+            out.push(bucket as u64);
+            welford(&mut out, w);
+        }
+        for w in e.action_ev.iter().flat_map(|t| t.iter().flatten().flatten()) {
+            welford(&mut out, w);
+        }
+    }
+    out
+}
+
+/// Bit-identical at 1, 4 and 16 threads, repeatedly: work stealing makes the
+/// schedule vary between runs of the same thread count too. [NFR-RUN-002]
 #[test]
-fn same_seed_same_results_1_vs_4_threads() {
-    let config_1 = make_config(1);
-    let config_4 = make_config(4);
-
-    let result_1 = bj_sim::run_experiment(&config_1, None).unwrap();
-    let result_4 = bj_sim::run_experiment(&config_4, None).unwrap();
-
-    assert_eq!(result_1.total_rounds, result_4.total_rounds);
-    assert_eq!(result_1.seat_accumulators.len(), result_4.seat_accumulators.len());
-
-    for (a1, a4) in result_1
-        .seat_accumulators
-        .iter()
-        .zip(result_4.seat_accumulators.iter())
-    {
-        assert_eq!(a1.net.count, a4.net.count);
-        assert!(
-            (a1.net.mean - a4.net.mean).abs() < 1e-10,
-            "mean diverged: {} vs {}",
-            a1.net.mean,
-            a4.net.mean,
-        );
-        assert!(
-            (a1.net.m2 - a4.net.m2).abs() < 1e-6,
-            "m2 diverged: {} vs {}",
-            a1.net.m2,
-            a4.net.m2,
-        );
-        assert_eq!(a1.total_rounds, a4.total_rounds);
-        assert_eq!(a1.total_hands, a4.total_hands);
+fn same_seed_bit_identical_results_at_1_4_and_16_threads() {
+    let expected = fingerprint(&bj_sim::run_experiment(&make_config(1), None).unwrap());
+    assert!(expected.len() > 1000, "the summary accumulators are compared too");
+    for threads in [4, 16] {
+        for repeat in 0..5 {
+            let result = bj_sim::run_experiment(&make_config(threads), None).unwrap();
+            let differing = fingerprint(&result)
+                .iter()
+                .zip(&expected)
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(differing, 0, "{threads} threads, repeat {repeat}: values differ");
+        }
     }
 }
 
