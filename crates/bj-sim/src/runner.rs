@@ -98,9 +98,14 @@ pub fn run_experiment(
     // that writes neither does not compute them. [FR-IO-007] [FR-IO-017] [FR-IO-018]
     let refs = (wants_row_output || wants_excel).then(|| ReferenceCharts::for_rules(&config.rules));
 
-    let first_plays = refs.as_ref().filter(|_| wants_excel).map(|refs| {
-        strategies.iter().map(|s| FirstPlays::new(&config.rules, refs, s.chart())).collect()
-    });
+    let first_plays = refs
+        .as_ref()
+        .filter(|_| wants_excel)
+        .map(|refs| {
+            let seats = config.seats.iter().zip(&strategies);
+            seats.map(|(seat, s)| FirstPlays::new(seat, s.as_ref(), &config.rules, refs)).collect()
+        })
+        .transpose()?;
 
     // Shoe size for penetration computation.
     let shoe_size = config.rules.decks as usize * 52;

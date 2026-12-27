@@ -151,6 +151,17 @@ impl CompiledChart {
         CellRef { table: ChartTable::Hard, row: (total - 4) as usize, col }
     }
 
+    /// Whether both charts hit and stand on the same totals once a hand can do
+    /// nothing else. [FR-IO-012]
+    pub fn hits_and_stands_like(&self, other: &Self) -> bool {
+        let allowed = AllowedActions::new(AllowedActions::HIT | AllowedActions::STAND);
+        let plays = |chart: &Self| -> Vec<Action> {
+            let cells = chart.hard.iter().chain(&chart.soft).flatten();
+            cells.map(|cell| cell.resolve(allowed, true)).collect()
+        };
+        plays(self) == plays(other)
+    }
+
     /// The first play on two cards of these values, with a chart column for the
     /// up-card. [FR-IO-012]
     pub fn first_play(&self, values: [u8; 2], col: usize, rules: &Rules) -> Action {

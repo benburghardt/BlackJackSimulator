@@ -192,19 +192,23 @@ base = "basic_computed"
 [[seats]]
 strategy = "explore"
 base = "dealer_mimic"
+[[seats]]
+strategy = "explore"
+base = "basic_computed"
+scope = "all"
 [output]
 hands = "csv"
 excel_summary = true
 """
         ups = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "A"]
         actions = ["Hit", "Stand", "Double", "Split", "Surrender"]
-        seats = [{}, {}]
+        seats = [{}, {}, {}]
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "situations.toml"
             config.write_text(text)
             res = bjsim.run(config, threads=2, out=str(Path(tmp) / "out"))
-            grids = [sheet_table(res.summary_path, f"EV_seat{s}_explore") for s in range(2)]
-            plays = [sheet_table(res.summary_path, f"ActionEV_s{s}_explore") for s in range(2)]
+            grids = [sheet_table(res.summary_path, f"EV_seat{s}_explore") for s in range(3)]
+            plays = [sheet_table(res.summary_path, f"ActionEV_s{s}_explore") for s in range(3)]
             for part in sorted((Path(tmp) / "out/hands_csv").glob("*.csv")):
                 with open(part, newline="") as f:
                     for h in csv.DictReader(f):
@@ -244,6 +248,12 @@ excel_summary = true
                         self.assertAlmostEqual(half, interval(nets), places=6)
                         results[name] = (float(row[f"{name} EV"]), half, len(nets))
                 best, clear = row.get("Best Action", ""), row["Best Is Clear"]
+                if table is not plays[0]:
+                    # Later plays too poor to say what the first is worth.
+                    self.assertEqual(best, "")
+                    self.assertTrue(clear.startswith("Not ranked"), clear)
+                    self.assertFalse([k for k in row if k.startswith("Matches")])
+                    continue
                 doubts.add(clear)
                 if clear == "Yes":
                     ev, half, _ = results.pop(best)
@@ -252,13 +262,13 @@ excel_summary = true
                     self.assertTrue(best == "" or best.endswith("?"), row)
         self.assertEqual(doubts, {"Yes", "No: intervals overlap", "No: few samples"})
 
-        by_cell = [{(r["Start Class"], r["Dealer Up"]): r for r in table} for table in plays]
-        twenty = by_cell[0]["P10", "10"]
+        self.assertIn("dealer_mimic", plays[1][0]["Best Is Clear"])
+        self.assertIn("scope", plays[2][0]["Best Is Clear"])
+
+        twenty = next(r for r in plays[0] if (r["Start Class"], r["Dealer Up"]) == ("P10", "10"))
         self.assertEqual((twenty["Best Action"], twenty["Best Is Clear"]), ("Stand", "Yes"))
         for chart in ("Book Card", "Basic Computed", "Base Chart"):
             self.assertEqual(twenty[f"Matches {chart}"], "Yes")
-        self.assertTrue(all("Matches Base Chart" not in r for r in plays[1]))
-        self.assertTrue(all("Matches Book Card" in r for r in plays[1]))
 
     def test_chart_evs(self):
         """[FR-STRAT-011]"""

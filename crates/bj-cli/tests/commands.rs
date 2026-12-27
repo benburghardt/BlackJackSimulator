@@ -284,3 +284,22 @@ fn strategy_compute_names_its_output_option() {
         assert!(out.status.success() && chart.exists(), "{option}: {}", stderr(&out));
     }
 }
+
+/// [FR-RUN-008]
+#[test]
+fn run_says_when_an_output_folder_gets_nothing() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (config, dir) = (tmp.join("no_output.toml"), tmp.join(format!("no-output-{}", std::process::id())));
+    let text = "[experiment]\nname = 'n'\nrounds = 10\nseed = 1\n[[seats]]\nstrategy = 'book_card'\n";
+    let run = |text: &str, args: &[&str]| {
+        std::fs::write(&config, text).unwrap();
+        let out = bjsim(&[&["run", config.to_str().unwrap()], args].concat());
+        assert!(out.status.success(), "{}", stderr(&out));
+        stderr(&out).contains("nothing was written")
+    };
+    let out = ["--out", dir.to_str().unwrap()];
+    assert!(run(text, &out) && !dir.exists());
+    assert!(!run(text, &[]));
+    assert!(!run(&format!("{text}[output]\nhands = 'csv'\n"), &out));
+    std::fs::remove_dir_all(dir).unwrap();
+}

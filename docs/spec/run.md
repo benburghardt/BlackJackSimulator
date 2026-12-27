@@ -133,7 +133,8 @@ results of `FR-BET-009`), software version.
 [--events N]` runs the experiment (every point, for a sweep) and prints the manifest — or,
 for a sweep, the sweep index (`FR-RUN-011`) — to stdout and a per-seat summary
 to stderr. Overrides apply to every sweep point and are written into each
-point's stored config, so `replay` sees them.
+point's stored config, so `replay` sees them. When `--out` is given but the file
+asks for no output, a note says that nothing was written.
 
 **Acceptance:** CLI runs and produces expected output.
 

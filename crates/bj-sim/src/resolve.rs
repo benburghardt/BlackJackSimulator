@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use bj_core::Rules;
 use bj_strategy::{
-    book_card, Bettor, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
+    book_card, Bettor, CompiledChart, FlatBettor, loader::{load_chart_file, read_chart_file}, ChartStrategy, DealerMimic, ExploreScope,
     ExploreStrategy, IllustriousStrategy, InsuranceSetting, KellyBettor, MartingaleBettor, NoisyStrategy, OracleHoleMode, OracleHoleStrategy,
     OracleObjective, OracleShoeStrategy, PerfectCounterStrategy, Privileges, RandomStrategy,
     SpreadBettor, Strategy, WithInsurance,
@@ -286,6 +286,26 @@ pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Why the results of an explore seat do not show which first play is best, if they
+/// do not. A first play is only worth what the plays after it make of it, so those
+/// must be good ones. [FR-IO-012]
+pub(crate) fn unranked_reason(
+    seat: &SeatConfig,
+    strategy: &dyn Strategy,
+    basic: &CompiledChart,
+) -> Result<Option<String>, SimError> {
+    if get_string_param(&seat.params, "scope")?.as_deref() == Some("all") {
+        return Ok(Some("scope is all, so later plays are random".into()));
+    }
+    let base = base_seat(seat)?.strategy;
+    let is_sound = match base.as_str() {
+        "book_card" | "basic_computed" | "illustrious_18" | "perfect_counter" => true,
+        path if path.ends_with(".toml") => strategy.chart().is_some_and(|c| c.hits_and_stands_like(basic)),
+        _ => false,
+    };
+    Ok((!is_sound).then(|| format!("base {base} does not play on like basic strategy")))
 }
 
 /// The chart file a seat plays from, through any `noisy` or `explore` around it.

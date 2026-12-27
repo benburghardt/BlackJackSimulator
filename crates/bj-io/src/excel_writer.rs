@@ -424,12 +424,14 @@ const ACTION_NAMES: [&str; NUM_ACTIONS] = ["Hit", "Stand", "Double", "Split", "S
 
 const BEST_ACTION_NOTE: &str = "The action with the highest EV in this run. A question mark means that \
     the run cannot tell yet: the 95% interval of another legal action overlaps, or one was played \
-    fewer than 100 times. These are the results of the plays this seat made, followed by its base \
-    strategy. They can be compared across actions because the seat picks its first play at random.";
+    fewer than 100 times. These are the results of the plays this seat made, each followed by its \
+    base strategy. They can be compared across actions because the seat picks its first play at \
+    random. When the plays that follow are not those of a good strategy, nothing is ranked: the \
+    highest EV may then belong to a play that is only good for a player who goes on badly.";
 
 /// ActionEV_s<i>_<strategy> sheet for explore seats: the result of each action in each
-/// situation, the best one, and whether each chart plays it. A seat without a chart
-/// leaves its column empty. [FR-IO-012]
+/// situation, the best one, and whether each chart plays it. A base without a chart
+/// leaves its column empty, and a poor one all of these. [FR-IO-012]
 fn write_action_ev_sheet(
     workbook: &mut Workbook,
     ea: &ExcelAccumulator,
@@ -483,6 +485,11 @@ fn write_action_ev_sheet(
                 sheet.write_number(row, col + 2, result.count as f64)?;
             }
 
+            if let Some(reason) = first_plays.unranked() {
+                sheet.write_string(row, best_col + 1, format!("Not ranked: {reason}"))?;
+                row += 1;
+                continue;
+            }
             let ranking = Ranking::new(&results, first_plays.legal(cards, d_col));
             if let Some(best) = ranking.best {
                 let doubt = if ranking.verdict == Verdict::Clear { "" } else { "?" };
@@ -508,7 +515,7 @@ fn write_action_ev_sheet(
     for c in 0..headers.len() as u16 {
         sheet.set_column_width(c, 14)?;
     }
-    sheet.set_column_width(best_col + 1, 22)?;
+    sheet.set_column_width(best_col + 1, 30)?;
 
     Ok(())
 }

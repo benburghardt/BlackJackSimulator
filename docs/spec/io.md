@@ -224,6 +224,11 @@ seat made no play count only where it declined early surrender.
   as unclear, with the reason. A chart's play matches only a clear best action,
   and fails to match once some action's CI lies above its own.
 - The base chart's column is empty when the base strategy has no chart.
+- A first play is worth what the plays after it make of it. When the seat's scope
+  is `all`, or its base does not go on like basic strategy, nothing is ranked or
+  matched, and the sheet gives the reason. Bases that pass are `book_card`,
+  `basic_computed`, `illustrious_18`, `perfect_counter`, and chart files that hit
+  and stand on the same totals as `basic_computed`.
 - The actions of a cell can be compared because an explore seat picks its first
   play at random. The sheet says so.
 

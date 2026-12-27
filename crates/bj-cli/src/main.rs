@@ -213,6 +213,11 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides) -> Resul
     }
     if let Some(d) = &outcome.output_dir {
         eprintln!("Output written to {}", d.display());
+    } else if overrides.out_dir.is_some() {
+        eprintln!(
+            "note: nothing was written: the experiment's [output] section asks for no tables or workbook, \
+             for example with excel_summary = true"
+        );
     }
 
     Ok(())
