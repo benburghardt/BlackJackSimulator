@@ -3,14 +3,13 @@ use std::sync::Mutex;
 
 use rayon::prelude::*;
 
-use bj_strategy::book_card;
-
 use crate::aggregator::SeatAccumulator;
 use crate::chunk::{run_chunk, ChunkResult};
 use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::excel_aggregator::ExcelAccumulator;
+use crate::reference::ReferenceCharts;
 use crate::resolve::{resolve_seats, resolve_strategy};
 use crate::rows::{HandRow, DecisionRow};
 
@@ -55,9 +54,9 @@ pub fn run_experiment(
         .map(|seat| seat.strategy == "explore")
         .collect();
 
-    // Resolve book_card chart once for the collector's reference column [FR-IO-007]
-    // and for book agreement tracking when excel is enabled.
-    let book_chart = if wants_row_output || wants_excel { Some(book_card()) } else { None };
+    // Reference charts for the collector's columns and the agreement rates. A run
+    // that writes neither does not compute them. [FR-IO-007] [FR-IO-017] [FR-IO-018]
+    let refs = (wants_row_output || wants_excel).then(|| ReferenceCharts::for_rules(&config.rules));
 
     // Shoe size for penetration computation.
     let shoe_size = config.rules.decks as usize * 52;
@@ -129,8 +128,7 @@ pub fn run_experiment(
                         // Create collector for this chunk.
                         let mut collector = RoundCollector::new(
                             chunk_idx as u32,
-                            book_chart.clone().unwrap(),
-                            rules.double_after_split,
+                            refs.clone().unwrap(),
                             shoe_size,
                         )
                         .with_config_id(config_id);
@@ -139,7 +137,7 @@ pub fn run_experiment(
                             rules, strategies, seed, chunk_idx, rounds,
                             Some(&mut collector), sample_every,
                             excel_accs.as_mut(),
-                            book_chart.as_ref(),
+                            refs.as_ref(),
                         );
 
                         // Write collected rows via callback. [FR-IO-006]
@@ -161,7 +159,7 @@ pub fn run_experiment(
                         let result = run_chunk(
                             rules, strategies, seed, chunk_idx, rounds, None, 1,
                             excel_accs.as_mut(),
-                            book_chart.as_ref(),
+                            refs.as_ref(),
                         );
                         ChunkResult {
                             seat_accumulators: result.seat_accumulators,

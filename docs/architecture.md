@@ -122,7 +122,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator` | mutate anything |
 | `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
-| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `bj-core::table`, `bj-strategy::chart` | know about Parquet or file I/O |
+| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `bj-core::table` | know about Parquet or file I/O |
+| `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `resolve`, `seed`, `rows` | know about Python |
 | `live` | `LiveTable` (a table played one event at a time) and `TableView` (what a viewer draws, rebuilt from events) | `bj-core`, `chunk::wire_privileges`, `config`, `resolve`, `seed` | know about Tauri; read engine state for `TableView` |

@@ -7,7 +7,7 @@ use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, index_to_class, start_class_index};
 use bj_sim::resolve::resolve_seats;
-use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, RoundCollector, TableView};
+use bj_sim::{ExcelAccumulator, ExperimentConfig, HandRow, LiveTable, ReferenceCharts, RoundCollector, TableView};
 
 const SPLIT: usize = 3;
 const SURRENDER: u8 = 4;
@@ -32,12 +32,12 @@ fn record_config(
     let rounds = config.rounds;
     let strategies = resolve_seats(config).unwrap();
     let shoe_size = config.rules.decks as usize * 52;
-    let mut collector =
-        RoundCollector::new(0, bj_strategy::book_card(), config.rules.double_after_split, shoe_size);
+    let refs = ReferenceCharts::for_rules(&config.rules);
+    let mut collector = RoundCollector::new(0, refs.clone(), shoe_size);
     let mut excel: Vec<_> = strategies.iter().map(|_| ExcelAccumulator::new(true)).collect();
     let result = run_chunk(
         &config.rules, &strategies, config.seed, 0, rounds,
-        Some(&mut collector), 1, Some(&mut excel), Some(&bj_strategy::book_card()),
+        Some(&mut collector), 1, Some(&mut excel), Some(&refs),
     );
     (collector, excel, result.seat_accumulators)
 }
@@ -197,6 +197,54 @@ fn only_plays_that_took_effect_are_recorded() {
             assert_eq!((seats[s].book_comparisons, seats[s].book_agreements), compared[s]);
         }
     }
+}
+
+/// The rules where `book_card` and `basic_computed` part ways most.
+const H17_SURRENDER: &str = "dealer_hits_soft_17 = true\nsurrender = \"late\"";
+
+#[test]
+fn basic_action_is_what_basic_computed_plays() {
+    // [FR-IO-017]
+    let seats = ["strategy = \"basic_computed\"", "strategy = \"book_card\"", "strategy = \"random\""];
+    let (c, _) = record(20_000, H17_SURRENDER, &seats);
+    let mut charts_differ = [0; 3];
+    for d in &c.decision_rows {
+        match d.seat {
+            0 => assert_eq!(d.basic_action, d.action, "{d:?}"),
+            1 => assert_eq!(d.book_action, d.action, "{d:?}"),
+            _ => {}
+        }
+        if d.allowed_mask == 0 {
+            // Neither chart insures, whatever the seat answered.
+            assert_eq!((d.basic_action, d.book_action), (5, 5));
+        } else {
+            assert_ne!(d.allowed_mask & (1 << d.basic_action), 0, "{d:?}");
+            charts_differ[d.seat as usize] += (d.basic_action != d.book_action) as u32;
+        }
+    }
+    assert!(charts_differ.iter().all(|&n| n > 100), "{charts_differ:?}");
+}
+
+#[test]
+fn basic_agreement_compares_first_plays() {
+    // [FR-IO-018]
+    let seats = ["strategy = \"basic_computed\"", "strategy = \"book_card\"", "strategy = \"random\""];
+    let (c, _, acc) = record_config(&config(20_000, H17_SURRENDER, &seats));
+    let mut expected = [(0, 0); 3];
+    let mut seen = HashSet::new();
+    for d in c.decision_rows.iter().filter(|d| d.allowed_mask != 0) {
+        if seen.insert((d.round_in_chunk, d.seat, d.hand_idx)) {
+            let (n, same) = &mut expected[d.seat as usize];
+            *n += 1;
+            *same += (d.action == d.basic_action) as u64;
+        }
+    }
+    for (a, e) in acc.iter().zip(expected) {
+        assert_eq!((a.basic_comparisons, a.basic_agreements), e);
+    }
+    let rate = |i: usize| acc[i].basic_agreements as f64 / acc[i].basic_comparisons as f64;
+    assert_eq!(rate(0), 1.0);
+    assert!(rate(1) > 0.85 && rate(1) < 1.0 && rate(2) < 0.6, "{} {}", rate(1), rate(2));
 }
 
 #[test]

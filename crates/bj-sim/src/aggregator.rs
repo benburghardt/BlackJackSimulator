@@ -110,6 +110,10 @@ pub struct SeatAccumulator {
     // Book agreement counters [FR-IO-009]
     pub book_agreements: u64,
     pub book_comparisons: u64,
+
+    // basic_computed agreement counters [FR-IO-018]
+    pub basic_agreements: u64,
+    pub basic_comparisons: u64,
 }
 
 impl SeatAccumulator {
@@ -132,6 +136,8 @@ impl SeatAccumulator {
             insurance_won: 0,
             book_agreements: 0,
             book_comparisons: 0,
+            basic_agreements: 0,
+            basic_comparisons: 0,
         }
     }
 
@@ -154,6 +160,8 @@ impl SeatAccumulator {
         self.insurance_won += other.insurance_won;
         self.book_agreements += other.book_agreements;
         self.book_comparisons += other.book_comparisons;
+        self.basic_agreements += other.basic_agreements;
+        self.basic_comparisons += other.basic_comparisons;
     }
 }
 

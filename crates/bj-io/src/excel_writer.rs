@@ -122,7 +122,7 @@ fn write_overview_sheet(
         "Insurance Taken",
         "Insurance Won",
         "Book Agreement",
-        "Book Agreement (basic_computed) <M6>",
+        "basic_computed Agreement",
     ];
     write_header_row(sheet, 0, &headers)?;
 
@@ -179,14 +179,10 @@ fn write_overview_sheet(
         sheet.write_number(row, 20, acc.insurance_taken as f64)?;
         sheet.write_number(row, 21, acc.insurance_won as f64)?;
 
-        // Book agreement
-        let agreement_rate = if acc.book_comparisons > 0 {
-            acc.book_agreements as f64 / acc.book_comparisons as f64
-        } else {
-            0.0
-        };
-        sheet.write_number_with_format(row, 22, agreement_rate, &pct)?;
-        sheet.write_string(row, 23, "N/A")?; // not implemented; see io.md Out of scope
+        // Agreement with the reference charts [FR-IO-009] [FR-IO-018]
+        let rate = |same: u64, compared: u64| same as f64 / compared.max(1) as f64;
+        sheet.write_number_with_format(row, 22, rate(acc.book_agreements, acc.book_comparisons), &pct)?;
+        sheet.write_number_with_format(row, 23, rate(acc.basic_agreements, acc.basic_comparisons), &pct)?;
     }
 
     // Auto-fit column widths.

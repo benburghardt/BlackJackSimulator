@@ -34,6 +34,16 @@ fn rules_hash(rules: &Rules) -> u64 {
     h.finish()
 }
 
+/// The `basic_computed` chart for these rules, computed once per rules hash
+/// and process. [NFR-STRAT-002]
+pub(crate) fn computed_chart(rules: &Rules) -> bj_strategy::CompiledChart {
+    let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
+    cache
+        .entry(rules_hash(rules))
+        .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
+        .clone()
+}
+
 /// Resolve every seat of an experiment, rejecting tables that cannot be played.
 pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>, SimError> {
     let strategies = config
@@ -64,16 +74,7 @@ pub fn resolve_strategy(
             Ok(Box::new(ChartStrategy::new(chart, das)))
         }
         "basic_computed" => {
-            // Check the process-level cache first; compute once if missing. [NFR-STRAT-002]
-            let hash = rules_hash(rules);
-            let chart = {
-                let mut cache = COMPUTED_CHART_CACHE.lock().unwrap();
-                cache
-                    .entry(hash)
-                    .or_insert_with(|| bj_strategy::computed::compute_basic_chart(rules))
-                    .clone()
-            };
-            Ok(Box::new(ChartStrategy::new(chart, das)))
+            Ok(Box::new(ChartStrategy::new(computed_chart(rules), das)))
         }
         "dealer_mimic" => {
             let hit_soft_17 = get_bool_param(&seat.params, "hit_soft_17", false)?;
