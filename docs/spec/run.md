@@ -37,8 +37,11 @@ table `params = { ... }`. A file with a `[sweep]` section is expanded first
 - Path ending `.toml` → `ChartStrategy` from `load_chart_file()`
 - `"dealer_mimic"` → `DealerMimic` (reads `hit_soft_17` from params)
 - `"random"` → `RandomStrategy` (reads `p_insurance` from params)
-- `"noisy"` → `NoisyStrategy` (requires `base` and `error_rate` params)
-- `"explore"` → `ExploreStrategy` (requires `base` param)
+- `"noisy"` → `NoisyStrategy` (requires `base`; reads `error_rate`)
+- `"explore"` → `ExploreStrategy` (requires `base`)
+
+`noisy` and `explore` pass the table `base_params` to their base strategy
+(`FR-STRAT-021`): `{ base = "random", base_params = { p_insurance = 0.2 } }`.
 
 **Acceptance:** All built-in names resolve; unknown name errors; `.toml` path resolves.
 

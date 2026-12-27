@@ -87,3 +87,31 @@ fn dealer_mimic_follows_the_table_on_soft_17() {
         assert!(rows.iter().filter(|r| r.allowed_mask != 0).all(|r| [HIT, STAND].contains(&r.action)));
     }
 }
+
+// [FR-STRAT-021]
+#[test]
+fn noisy_and_explore_configure_their_base() {
+    for wrapper in ["strategy = \"noisy\"\nerror_rate = 0.0", "strategy = \"explore\""] {
+        let later = |r: &DecisionRow| soft_17(r) && r.p_num_cards > 2;
+        for hit in [true, false] {
+            let seat = format!("{wrapper}\nbase = \"dealer_mimic\"\nbase_params = {{ hit_soft_17 = {hit} }}");
+            let rows = decisions(30_000, &format!("dealer_hits_soft_17 = {}", !hit), &seat);
+            assert_eq!(share_hit(&rows, later), hit as u8 as f64, "{seat}");
+        }
+        let seat = format!("{wrapper}\nbase = \"random\"\nbase_params = {{ p_insurance = 1.0 }}");
+        assert_eq!(share_taken(&decisions(6_000, "", &seat), 6), 1.0, "{seat}");
+    }
+    // Bases nest, and the `params` table form reaches the base as well.
+    let seat = "strategy = \"noisy\"\nparams = { error_rate = 0.0, base = \"explore\", base_params = \
+                { base = \"random\", base_params = { p_insurance = 1.0 } } }";
+    assert_eq!(share_taken(&decisions(6_000, "", seat), 6), 1.0);
+}
+
+// [FR-STRAT-021]
+#[test]
+fn bad_base_params_are_rejected() {
+    let e = load_error("strategy = \"explore\"\nbase = \"random\"\nbase_params = 3");
+    assert!(e.contains("base_params"), "{e}");
+    let e = load_error("strategy = \"explore\"\nbase = \"random\"\nbase_params = { p_insurance = \"no\" }");
+    assert!(e.contains("p_insurance"), "{e}");
+}

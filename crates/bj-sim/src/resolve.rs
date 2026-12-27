@@ -85,26 +85,12 @@ pub fn resolve_strategy(
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| SimError::Strategy("noisy strategy requires 'base' param".into()))?;
             let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
-            };
-            let base = resolve_strategy(&base_seat, rules)?;
+            let base = resolve_strategy(&base_seat(seat)?, rules)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
         "explore" => {
-            let base_name = get_string_param(&seat.params, "base")?
-                .ok_or_else(|| {
-                    SimError::Strategy("explore strategy requires 'base' param".into())
-                })?;
-            let base_seat = SeatConfig {
-                strategy: base_name,
-                params: Default::default(),
-            };
-            let base = resolve_strategy(&base_seat, rules)?;
+            let base = resolve_strategy(&base_seat(seat)?, rules)?;
             Ok(Box::new(ExploreStrategy::new(base)))
         }
         "oracle_hole" => {
@@ -137,6 +123,22 @@ pub fn resolve_strategy(
             }
         }
     }
+}
+
+/// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
+/// `base_params` table. [FR-STRAT-021]
+fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
+    let strategy = get_string_param(&seat.params, "base")?.ok_or_else(|| {
+        SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
+    })?;
+    let params = match seat.params.get("base_params") {
+        Some(toml::Value::Table(t)) => t.clone().into_iter().collect(),
+        Some(other) => {
+            return Err(SimError::Strategy(format!("param 'base_params' must be a table, got {other}")))
+        }
+        None => Default::default(),
+    };
+    Ok(SeatConfig { strategy, params })
 }
 
 fn get_bool_param(
