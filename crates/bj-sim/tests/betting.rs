@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use bj_core::{Action, Decision, GameEvent, Stake, Step, Table};
 use bj_sim::aggregator::SeatAccumulator;
 use bj_sim::resolve::resolve_seats;
-use bj_sim::seed::{derive_chunk_seed, splitmix64};
+use bj_sim::seed::{chunk_rngs, derive_chunk_seed};
 use bj_sim::{
     run_experiment, write_event_log, AgentEnv, BankrollConfig, Betting, BettingConfig, EnvStep,
     ExperimentConfig, ExperimentResult, HandRow, Player, RunReplay,
 };
-use bj_strategy::{OracleContext, Privileges, SeatRng};
+use bj_strategy::{OracleContext, Privileges};
 use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 
@@ -417,7 +417,7 @@ fn agent_environment_bets_like_a_run() {
             break;
         }
         let reward = loop {
-            let action = if obs.total < 17 { Action::Hit } else { Action::Stand };
+            let action = if obs.features.p_total < 17 { Action::Hit } else { Action::Stand };
             match env.step(action).unwrap() {
                 EnvStep::Decision(next) => obs = next,
                 EnvStep::Done { reward, .. } => break reward,
@@ -494,7 +494,7 @@ fn whole_shoe_oracle_loads_only_where_its_plan_holds() {
 fn shoe_oracle_plays_alike_whatever_its_bettor_bets() {
     let hands = |bettor: &str| {
         let seat = format!("{SHOE_ORACLE}\nbettor = \"{bettor}\"");
-        let config = load("rounds = 1500\nchunk_rounds = 500", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
+        let config = load("rounds = 12000\nchunk_rounds = 1000", "[rules]\nsurrender = \"late\"", &[&seat, BOOK]);
         let (_, chunks) = run(&config.unwrap());
         let mut bets = std::collections::BTreeSet::new();
         let hands: Vec<_> = chunks
@@ -652,10 +652,7 @@ const EVERY_STRATEGY: [&str; 14] = [
 fn nets_without_betting(config: &ExperimentConfig) -> Vec<Vec<u64>> {
     let mut strategies = resolve_seats(config).unwrap();
     let seed = derive_chunk_seed(config.seed, 0);
-    let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(seed);
-    let mut rngs: Vec<SeatRng> = (0..strategies.len() as u64)
-        .map(|i| SeatRng::seed_from_u64(splitmix64(seed.wrapping_add(i + 1))))
-        .collect();
+    let (mut shoe_rng, mut rngs) = chunk_rngs(seed, strategies.len());
     let mut table = Table::new(config.rules.clone());
     table.shuffle_and_burn(&mut shoe_rng, &mut ());
     let mut nets = vec![Vec::new(); strategies.len()];

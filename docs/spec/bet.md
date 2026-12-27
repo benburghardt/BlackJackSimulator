@@ -206,9 +206,9 @@ surrender, insurance and even money.
 - With the same cards and decisions, a round bet at 5 units nets five times
   the same round bet at 1 unit.
 
-**Notes:** Until M14 changes the output formats, the workbook's "Return/Initial
-Bet" is per initial bet, while mean net, its deviation and every other value in
-the output stay in units per round or per hand.
+**Notes:** Mean net and its deviation are in units per round. Which values are
+per initial bet is said where each is defined: `FR-BET-009`, the workbook sheets
+(`FR-IO-008`) and the table columns (SPEC §9).
 
 **Depends on:** `FR-ENGINE-005`
 

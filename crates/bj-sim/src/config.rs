@@ -158,6 +158,9 @@ pub struct OutputConfig {
     pub excel_summary: bool,
     /// Write the first N rounds' events to `events.jsonl`; 0 writes none (`FR-IO-016`).
     pub events_jsonl_rounds: u64,
+    /// Record the perfect counter's EV of each legal action with every decision
+    /// (`FR-IO-022`).
+    pub counter_ev: bool,
 }
 
 impl OutputConfig {
@@ -240,6 +243,8 @@ struct RawOutput {
     excel_summary: Option<bool>,
     #[serde(default)]
     events_jsonl_rounds: Option<u64>,
+    #[serde(default)]
+    counter_ev: bool,
 }
 
 fn parse_output_format(s: &str) -> Result<OutputFormat, SimError> {
@@ -324,6 +329,12 @@ impl ExperimentConfig {
                 if sample_every == 0 {
                     return Err(SimError::Config("sample_every must be > 0".into()));
                 }
+                // [FR-IO-022]
+                if o.counter_ev && decisions.is_none() {
+                    return Err(SimError::Config(
+                        "output: counter_ev adds columns to the decisions table, so it needs `decisions`".into(),
+                    ));
+                }
                 OutputConfig {
                     dir: o.dir,
                     hands,
@@ -331,6 +342,7 @@ impl ExperimentConfig {
                     sample_every,
                     excel_summary: o.excel_summary.unwrap_or(false),
                     events_jsonl_rounds: o.events_jsonl_rounds.unwrap_or(0),
+                    counter_ev: o.counter_ev,
                 }
             }
             None => OutputConfig {
@@ -340,6 +352,7 @@ impl ExperimentConfig {
                 sample_every: 1,
                 excel_summary: false,
                 events_jsonl_rounds: 0,
+                counter_ev: false,
             },
         };
 

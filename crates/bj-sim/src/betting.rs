@@ -104,6 +104,23 @@ impl Betting {
         self.scheduled
     }
 
+    /// The bets and bankrolls of the round last begun. [FR-IO-019]
+    pub fn stakes(&self) -> &[Stake] {
+        &self.stakes
+    }
+
+    /// The session of the round about to be played, counted within the chunk, and
+    /// the round's place in it. `None` without a bankroll. [FR-IO-019]
+    pub fn session_position(&self) -> Option<(u32, u32)> {
+        let rounds = self.bankroll?.session_rounds;
+        Some(((self.scheduled / rounds) as u32, (self.scheduled % rounds) as u32))
+    }
+
+    /// Each seat's net and total initial bets in the current session. [FR-IO-010]
+    pub(crate) fn session_totals(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.sessions.iter().map(|s| (s.net, s.bets))
+    }
+
     pub fn has_bankroll(&self) -> bool {
         self.bankroll.is_some()
     }

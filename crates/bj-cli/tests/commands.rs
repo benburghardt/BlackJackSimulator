@@ -156,3 +156,19 @@ fn a_run_that_wins_the_same_every_round_can_be_opened_again() {
     bj_sim::Player::open("manifest.json", &manifest).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A used directory is refused, a fresh one is not, and replay still reads it.
+/// [FR-IO-024] [FR-IO-005]
+#[test]
+fn run_refuses_a_directory_with_a_run_in_it() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("used-{}", std::process::id()));
+    let dir = tmp.to_str().unwrap();
+    let run = || bjsim(&["run", "experiments/example.toml", "--rounds", "100", "--out", dir]);
+    let first = run();
+    assert!(first.status.success(), "{}", stderr(&first));
+    let second = run();
+    assert!(!second.status.success() && stderr(&second).contains(dir), "{}", stderr(&second));
+    let replay = bjsim(&["replay", "--run", dir, "--chunk", "0", "--round", "5"]);
+    assert!(replay.status.success(), "{}", stderr(&replay));
+    std::fs::remove_dir_all(tmp).unwrap();
+}

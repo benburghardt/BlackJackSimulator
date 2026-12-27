@@ -5,7 +5,7 @@ use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
 
 use crate::chart::CompiledChart;
-use crate::random::pick_random_legal;
+use crate::random::{pick_random_legal, uniform_probability};
 use crate::strategy::{OracleContext, Privileges, SeatRng, Strategy};
 
 /// Which plays are random. [FR-STRAT-018]
@@ -47,6 +47,13 @@ impl ExploreStrategy {
         self.scope = scope;
         self
     }
+
+    fn explores(&self, view: &DecisionView) -> bool {
+        match self.scope {
+            ExploreScope::FirstDecision => view.num_cards == 2 && !view.is_split_hand,
+            ExploreScope::All => true,
+        }
+    }
 }
 
 impl Strategy for ExploreStrategy {
@@ -55,11 +62,7 @@ impl Strategy for ExploreStrategy {
     }
 
     fn decide(&mut self, view: &DecisionView, rng: &mut SeatRng) -> Action {
-        let explore = match self.scope {
-            ExploreScope::FirstDecision => view.num_cards == 2 && !view.is_split_hand,
-            ExploreScope::All => true,
-        };
-        if explore {
+        if self.explores(view) {
             pick_random_legal(view.allowed, rng)
         } else {
             self.base.decide(view, rng)
@@ -72,6 +75,23 @@ impl Strategy for ExploreStrategy {
 
     fn even_money(&mut self, view: &InsuranceView, rng: &mut SeatRng) -> bool {
         self.base.even_money(view, rng)
+    }
+
+    // [FR-IO-020]
+    fn action_probability(&mut self, view: &DecisionView, action: Action) -> f64 {
+        if self.explores(view) {
+            uniform_probability(view.allowed, action)
+        } else {
+            self.base.action_probability(view, action)
+        }
+    }
+
+    fn insurance_probability(&mut self, view: &InsuranceView) -> f64 {
+        self.base.insurance_probability(view)
+    }
+
+    fn even_money_probability(&mut self, view: &InsuranceView) -> f64 {
+        self.base.even_money_probability(view)
     }
 
     fn privileges(&self) -> Privileges {

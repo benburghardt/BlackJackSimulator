@@ -63,11 +63,17 @@ the strategy takes.
 
 **Status:** active
 
-`derive_chunk_seed(master_seed, chunk_idx)` uses SplitMix64 finalizer.
-Each chunk creates its own `Xoshiro256PlusPlus` from the derived seed for
-shuffling, plus per-seat RNGs seeded from `splitmix64(chunk_seed + seat_idx + 1)`.
+Each chunk's seed is hashed from the master seed and the chunk index. From it
+come a random stream for the shoe and one per seat for its strategy.
 
-**Acceptance:** Known test vectors match; same seed → same output.
+**Constraints:**
+- Runs with different master seeds, however close, share no chunks, so their
+  results can be combined.
+
+**Acceptance:** Known test vectors match; same seed → same output; many runs
+with adjacent seeds have no stream in common.
+
+**Decision:** [ADR-0014](../decisions/0014-chunk-seeds-hash-the-master-seed.md)
 
 ### FR-RUN-004 — Single-chunk driver loop producing ChunkResult
 
@@ -105,7 +111,8 @@ per-thread to avoid Sync requirements. Merge via accumulator reduction.
 
 `Manifest` JSON includes: experiment name, seed, rounds, chunk_size, threads
 used, start/end time (ISO 8601), wall_clock_secs, throughput
-(seat-rounds/sec), per-seat summary (strategy_id, mean_net, std_dev,
+(seat-rounds/sec), `run_id` (`FR-IO-023`), git commit (`FR-RUN-019`), per-seat
+summary (strategy_id, params, mean_net, std_dev,
 ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
 with the mean and 95% CI of a shoe's net, `FR-STRAT-025`, and the betting
 results of `FR-BET-009`), software version.
@@ -155,7 +162,7 @@ point's `config_id` is its position in that order.
 
 A point's streams derive from the master seed and its `config_id`. Point 0
 uses the master seed unchanged, so a run without a sweep, which is always
-point 0, gives the same results it did before sweeps existed.
+point 0, equals point 0 of a sweep.
 
 **Acceptance:**
 - A plain run equals point 0 of a sweep whose point 0 has the same config.
@@ -170,7 +177,7 @@ point 0, gives the same results it did before sweeps existed.
 
 A sweep writes each point's `manifest.json` and rows to
 `<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
-directory, per-seat results), and, with `excel_summary`, one `summary.xlsx`
+directory, per-seat results) with the run's `run_id`, and, with `excel_summary`, one `summary.xlsx`
 for the whole sweep (`FR-IO-015`). Every hands and decisions row carries its `config_id`, and
 each point's manifest records `config_id` and the swept values. A run without
 a sweep keeps the single-directory layout.
@@ -185,8 +192,10 @@ manifest and rows, plus `sweep.json` and `summary.xlsx`.
 `bjsim.run(path, rounds=, seed=, threads=, out=)` runs an experiment file,
 with or without a sweep, with the same overrides as the CLI. The result exposes
 `summary` (a pandas DataFrame, one row per point × seat, with a column per
-swept key), `hands_path`/`decisions_path`, `output_dir`, `summary_path`,
+swept key), `run_id`, `hands_path`/`decisions_path`,
+`hands_files`/`decisions_files` (`FR-IO-006`), `output_dir`, `summary_path`,
 `manifest` and `points`. The GIL is released while simulating.
+`bjsim.columns(table, role=)` lists the columns of a table (`FR-IO-020`).
 
 **Acceptance:** Summary row counts and swept-value columns match the
 experiment; paths exist when rows were written and are `None` otherwise.
@@ -197,13 +206,15 @@ experiment; paths exist when rows were written and are `None` otherwise.
 
 `bjsim.Env(rules=, seats=, seed=, betting=, bankroll=)` seats exactly one `"agent"` among
 ordinary strategies. `reset()` deals until the agent has a decision and
-returns its observation (cards, total, soft/pair flags, dealer up-card, legal
+returns its observation (the kind of decision, cards, total, soft/pair flags, dealer up-card, legal
 actions, counts, shoe composition). `step(action)` takes a letter or code and
 returns `(obs, reward, done, info)`; `reward` is the agent's round net, given
 when `done`. It runs on the same state machine as the simulator (`FR-ENGINE-004`).
 
 **Constraints:**
 - The agent declines insurance and even money; only play decisions are exposed.
+- An early surrender offer is asked before the hand's first play, and marked by
+  its kind. Any play but surrender declines it.
 - Rounds that end before the agent acts are counted in `skipped_rounds` /
   `skipped_net`, not returned as episodes.
 - A strategy that sees the hole card or the shoe, on its own or as the base of
@@ -261,36 +272,55 @@ rule/chart mismatches (SPEC §10) and plays no rounds.
 
 ### FR-RUN-017 — Python offers a Gymnasium environment for playing decisions
 
-**Status:** draft
+**Status:** active
 
 A trainer that speaks the Gymnasium API can play one seat, choosing its plays
-and whether to take insurance. Bets are not the agent's to choose.
+and whether to take insurance (`bjsim.gym`). Bets are not the agent's to choose.
 
 **Constraints:**
 - It plays on the same engine and under the same limits as `FR-RUN-013`,
-  except that insurance is the agent's decision. `bjsim.Env` itself keeps
-  declining it.
+  except that insurance and even money are the agent's decisions. `bjsim.Env`
+  itself keeps declining them.
 - Every observation comes with a mask of the legal actions, and an
   illegal action raises an error.
+- Observations are the feature columns of the decisions table and actions are its
+  action codes (SPEC §9.2), so a model trained on recorded decisions can play
+  here. A null is shown as -1.
+- An early surrender offer is a decision of its own kind, with its own two
+  actions.
+- Nothing about the hole card or the cards to come is shown before the round
+  ends.
+- A round is an episode. The reward is its net per initial bet, given at the end.
+  Rounds that end before the agent is asked are reported at the next `reset`.
 - `gymnasium` is an optional extra: `bjsim` installs and runs without it.
 
 **Acceptance:**
 - The environment meets what Gymnasium's environment checker checks, tested
   with legal actions. The stock checker picks actions without looking at a
   mask, so it can hit the illegal-action error.
+- Given the answers a run recorded, it shows the run's rows and pays what they
+  paid.
+- Random legal plays return what the `random` strategy does.
 
-**Depends on:** `FR-RUN-013`
+**Notes:** `random` surrenders early as often as it picks any other play, not half
+the time, so the two differ under those rules.
+
+**Depends on:** `FR-RUN-013`, `FR-IO-020`
 
 ### FR-RUN-018 — An example Python notebook loads and explores a run's output
 
-**Status:** draft
+**Status:** active
 
-The notebook runs from a fresh install of the package with its optional
-extras: `pyarrow` to read Parquet, Jupyter to run it and `matplotlib` to draw.
+`notebooks/explore_a_run.ipynb` shows a run's results by strategy and by true
+count, and the bankroll through its sessions. It runs from a fresh install of the
+package with its optional extras (`notebook`): `pyarrow` to read Parquet, Jupyter
+to run it and `matplotlib` to draw. It is committed without output.
 
 It carries the first proof (`FR-IO-020`) by averaging outcomes per
 situation, without a trained model. It works back from the last play of a
 hand to the first, so that an early play is judged by the best later plays.
+The method is in `notebooks/discover_basic_strategy.py`, which also runs the
+proof at full size.
 
 **Depends on:** `FR-IO-019`, `FR-IO-020`
 
@@ -300,10 +330,18 @@ hitting look worse than it is.
 
 ### FR-RUN-019 — The manifest names the git commit of the simulator
 
-**Status:** draft
+**Status:** active
 
-The manifest records the git commit `bjsim` was built from (SPEC §8.4), or
-says that it is unknown.
+The manifest records the git commit `bjsim` was built from (SPEC §8.4), with
+`-dirty` if a tracked source file differed from it, or `unknown`.
+
+**Constraints:**
+- The commit is looked up when `bj-io` is built. Without git, outside a
+  repository, or for a copy of the sources inside another repository, the build
+  still works and the commit is `unknown`.
+
+**Acceptance:** A build from a commit names it, and a build from an exported
+copy says `unknown`.
 
 **Depends on:** `FR-RUN-007`
 

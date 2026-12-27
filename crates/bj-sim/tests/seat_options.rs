@@ -1,6 +1,7 @@
 //! What each `[[seats]]` option of SPEC §6.5 changes at the table.
 
 use bj_core::{Action, AllowedActions, Card, DecisionView};
+use bj_sim::rows::DecisionKind;
 use bj_sim::chunk::run_chunk;
 use bj_sim::excel_aggregator::{dealer_up_col, start_class_index};
 use bj_sim::resolve::resolve_seats;
@@ -53,7 +54,7 @@ const EVEN_MONEY: &str = "even_money_offered = true";
 
 /// `hit` / total over the plays that match `which`.
 fn share_hit(rows: &[DecisionRow], which: impl Fn(&DecisionRow) -> bool) -> f64 {
-    let plays: Vec<_> = rows.iter().filter(|r| r.allowed_mask != 0 && which(r)).collect();
+    let plays: Vec<_> = rows.iter().filter(|r| r.decision_kind == DecisionKind::Play && which(r)).collect();
     assert!(plays.len() > 50, "only {} plays", plays.len());
     plays.iter().filter(|r| r.action == HIT).count() as f64 / plays.len() as f64
 }
@@ -93,7 +94,7 @@ fn insurance_setting_works_on_the_shoe_oracle() {
     let without = decisions(1_500, "", seat);
     assert_eq!(share_taken(&with, 6), 1.0);
     let plays = |rows: &[DecisionRow]| -> Vec<_> {
-        rows.iter().filter(|r| r.allowed_mask != 0).map(|r| (r.round_in_chunk, r.action)).collect()
+        rows.iter().filter(|r| r.decision_kind == DecisionKind::Play).map(|r| (r.round_in_chunk, r.action)).collect()
     };
     assert_eq!(plays(&with), plays(&without));
 }
@@ -113,7 +114,7 @@ fn oracle_shoe_weighs_early_surrender_by_its_seats_insurance() {
             let mut collector = RoundCollector::new(0, refs, config.rules.shoe_size());
             let betting = Betting::from_config(&config).unwrap();
             run_chunk(
-                &config.rules, &strategies, &betting, config.seed, 0, 4_000, Some(&mut collector), 1, None,
+                &config.rules, &strategies, &betting, config.seed, 0, 8_000, Some(&mut collector), 1, None,
                 None,
             );
             let blackjacks: Vec<_> =
@@ -279,7 +280,7 @@ fn explore_first_decision_leaves_split_hands_to_the_base() {
     for scope in ["", "\nscope = \"first_decision\""] {
         let rows = decisions(20_000, "", &format!("strategy = \"explore\"\nbase = \"book_card\"{scope}"));
         let (mut on_split, mut off_book) = (0, 0);
-        for r in rows.iter().filter(|r| r.allowed_mask != 0) {
+        for r in rows.iter().filter(|r| r.decision_kind == DecisionKind::Play) {
             if r.is_split_hand {
                 on_split += 1;
             }
@@ -338,7 +339,7 @@ fn dealer_mimic_follows_the_table_on_soft_17() {
         let rules = format!("dealer_hits_soft_17 = {table}");
         let rows = decisions(10_000, &rules, &format!("strategy = \"dealer_mimic\"{param}"));
         assert_eq!(share_hit(&rows, soft_17), hits, "{rules} {param}");
-        assert!(rows.iter().filter(|r| r.allowed_mask != 0).all(|r| [HIT, STAND].contains(&r.action)));
+        assert!(rows.iter().filter(|r| r.decision_kind == DecisionKind::Play).all(|r| [HIT, STAND].contains(&r.action)));
     }
 }
 
@@ -400,7 +401,7 @@ fn strategies_answer_a_resplit_ace_offer_legally() {
         "strategy = \"oracle_hole\"",
         "strategy = \"oracle_hole\"\nmode = \"exact\"",
     ] {
-        let rows = decisions(4_000, "decks = 1\nresplit_aces = true", seat);
+        let rows = decisions(12_000, "decks = 1\nresplit_aces = true", seat);
         let offers: Vec<_> =
             rows.iter().filter(|d| d.is_split_hand && d.allowed_mask == 0b01010).collect();
         assert!(!offers.is_empty(), "{seat}");
@@ -417,7 +418,7 @@ fn illustrious_18_plays_the_computed_chart_between_deviations() {
     let mut charts_differ = 0;
     for rules in ["decks = 1\ndouble_after_split = false", "dealer_hits_soft_17 = false", "hole_card = \"enhc\""] {
         let rows = decisions(20_000, rules, "strategy = \"illustrious_18\"");
-        let plays = rows.iter().filter(|r| r.allowed_mask != 0 && (0.0..1.0).contains(&r.tc));
+        let plays = rows.iter().filter(|r| r.decision_kind == DecisionKind::Play && (0.0..1.0).contains(&r.tc));
         for r in plays.filter(|r| !(r.p_total == 16 && r.dealer_up == 10)) {
             assert_eq!(r.action, r.basic_action, "{rules}: {r:?}");
             charts_differ += (r.basic_action != r.book_action) as u32;

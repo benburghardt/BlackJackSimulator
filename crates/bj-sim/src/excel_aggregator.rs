@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::aggregator::WelfordAccumulator;
+use crate::aggregator::{PairAccumulator, WelfordAccumulator};
 
 /// Number of distinct start classes: H4–H20(17) + S13–S21(9) + P2–P10(9) + PA + BJ = 37
 pub const NUM_CLASSES: usize = 37;
@@ -22,6 +22,10 @@ pub const NUM_DEALER_UP: usize = 10;
 
 /// Number of action codes (Hit=0, Stand=1, Double=2, Split=3, Surrender=4).
 pub const NUM_ACTIONS: usize = 5;
+
+/// Index in a cell of `action_ev`, after the actions, of the rounds in which early
+/// surrender was declined, whatever followed. [FR-IO-012]
+pub const DECLINED: usize = NUM_ACTIONS;
 
 /// Start-class index encoding:
 ///   H4–H20  → 0–16  (17 classes)
@@ -73,15 +77,20 @@ pub fn dealer_up_label(col: usize) -> &'static str {
 /// Per-seat accumulator for Excel summary data. [FR-IO-008]
 #[derive(Debug, Clone)]
 pub struct ExcelAccumulator {
-    /// Mean seat-round net by (start_class, dealer_up). [FR-IO-011]
+    /// Mean seat-round net per initial bet by (start_class, dealer_up). [FR-IO-011]
     pub situation_net: Box<[[WelfordAccumulator; NUM_DEALER_UP]; NUM_CLASSES]>,
 
-    /// Return by integer true-count bucket. [FR-IO-013]
+    /// Net per initial bet by integer true-count bucket. [FR-IO-013]
     pub count_buckets: BTreeMap<i16, WelfordAccumulator>,
+    /// Initial bets by the same buckets. [FR-IO-021]
+    pub count_bets: BTreeMap<i16, WelfordAccumulator>,
+
+    /// This seat with each seat after it, in order. [FR-IO-010]
+    pub pairs: Vec<PairAccumulator>,
 
     /// Per-(situation, action) EV for explore seats. [FR-IO-012]
     /// None for non-explore seats.
-    pub action_ev: Option<Box<[[[WelfordAccumulator; NUM_ACTIONS]; NUM_DEALER_UP]; NUM_CLASSES]>>,
+    pub action_ev: Option<Box<[[[WelfordAccumulator; NUM_ACTIONS + 1]; NUM_DEALER_UP]; NUM_CLASSES]>>,
 }
 
 impl ExcelAccumulator {
@@ -91,6 +100,8 @@ impl ExcelAccumulator {
                 std::array::from_fn(|_| WelfordAccumulator::new())
             })),
             count_buckets: BTreeMap::new(),
+            count_bets: BTreeMap::new(),
+            pairs: Vec::new(),
             action_ev: if is_explore {
                 Some(Box::new(std::array::from_fn(|_| {
                     std::array::from_fn(|_| std::array::from_fn(|_| WelfordAccumulator::new()))
@@ -101,6 +112,33 @@ impl ExcelAccumulator {
         }
     }
 
+    /// EV of each action in a cell of `action_ev`, by action code.
+    ///
+    /// Early surrender is chosen before the peek, while a seat that declines it
+    /// only gets to play when the dealer has no blackjack. So that all are over the
+    /// same rounds, the plays' EVs there include their share of the rounds that a
+    /// blackjack ended. [FR-IO-012]
+    pub fn action_evs(&self, class: usize, dealer_up: usize) -> [Option<f64>; NUM_ACTIONS] {
+        let Some(cell) = self.action_ev.as_ref().map(|t| &t[class][dealer_up]) else {
+            return [None; NUM_ACTIONS];
+        };
+        const SURRENDER: usize = NUM_ACTIONS - 1;
+        let total = |acc: &WelfordAccumulator| acc.count as f64 * acc.mean;
+        let declined = &cell[DECLINED];
+        let ended = declined.count as f64 - cell[..SURRENDER].iter().map(|a| a.count as f64).sum::<f64>();
+        let ended_net = total(declined) - cell[..SURRENDER].iter().map(total).sum::<f64>();
+        std::array::from_fn(|action| {
+            let acc = &cell[action];
+            let ev = match declined.count {
+                n if n > 0 && action != SURRENDER => {
+                    (acc.mean * (n as f64 - ended) + ended_net) / n as f64
+                }
+                _ => acc.mean,
+            };
+            (acc.count > 0).then_some(ev)
+        })
+    }
+
     /// Merge another accumulator into this one.
     pub fn merge(&mut self, other: &ExcelAccumulator) {
         for (row_self, row_other) in self.situation_net.iter_mut().zip(other.situation_net.iter()) {
@@ -109,11 +147,18 @@ impl ExcelAccumulator {
             }
         }
 
-        for (&bucket, acc_other) in &other.count_buckets {
-            self.count_buckets
-                .entry(bucket)
-                .or_default()
-                .merge(acc_other);
+        for (mine, theirs) in [
+            (&mut self.count_buckets, &other.count_buckets),
+            (&mut self.count_bets, &other.count_bets),
+        ] {
+            for (&bucket, acc_other) in theirs {
+                mine.entry(bucket).or_default().merge(acc_other);
+            }
+        }
+
+        self.pairs.resize_with(self.pairs.len().max(other.pairs.len()), Default::default);
+        for (pair, other) in self.pairs.iter_mut().zip(&other.pairs) {
+            pair.merge(other);
         }
 
         if let (Some(ref mut self_ev), Some(ref other_ev)) = (&mut self.action_ev, &other.action_ev) {

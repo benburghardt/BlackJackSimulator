@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use rand::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +23,7 @@ use crate::chunk::wire_privileges;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::resolve::resolve_seats;
-use crate::seed::{derive_chunk_seed, derive_point_seed, splitmix64};
+use crate::seed::{chunk_rngs, derive_chunk_seed, derive_point_seed};
 
 /// One event and the round it belongs to. Also one line of an event log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,10 +83,7 @@ impl LiveTable {
         let betting = Betting::from_config(config)?;
 
         let seed = derive_chunk_seed(derive_point_seed(config.seed, config.config_id), chunk);
-        let seat_rngs = (0..strats.len())
-            .map(|i| Xoshiro256PlusPlus::seed_from_u64(splitmix64(seed.wrapping_add(i as u64 + 1))))
-            .collect();
-        let mut shoe_rng = Xoshiro256PlusPlus::seed_from_u64(seed);
+        let (mut shoe_rng, seat_rngs) = chunk_rngs(seed, strats.len());
 
         let mut queue = VecDeque::new();
         let mut table = Table::new(config.rules.clone());
