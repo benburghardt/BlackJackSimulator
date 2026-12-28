@@ -75,8 +75,9 @@ columns, their order and their roles are those of SPEC §9.2.
 
 **Status:** active
 
-`OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
-(format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
+`OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`,
+and `bets` (`FR-IO-030`; format: `"parquet"`/`"csv"`/`"both"`/`"none"`),
+`round_ev` (bool, default false, `FR-IO-030`), `sample_every` (default 1),
 `excel_summary` (bool, default false), `events_jsonl_rounds` (default 0,
 `FR-IO-016`), and `counter_ev` (bool, default false, `FR-IO-022`).
 
@@ -458,19 +459,30 @@ when checking that results are identical (`NFR-RUN-002`).
 
 ### FR-IO-030 — A bets table has one row per bet, recorded before the deal
 
-**Status:** draft
+**Status:** active
 
 With `bets` set in `[output]`, a run writes one row for each seat and round with
 what the seat knew when it bet: the unseen cards by value, the counts, its
-bankroll and the table limits, and then the bet and the round's result.
+bankroll and the table limits, and then the bet and the round's result. SPEC §9.5
+lists the columns.
 
 **Constraints:**
 - Rounds without a decision, such as a dealer blackjack, have a row too. The
   decisions table lacks them, so edges measured from it are biased.
+- A ruined seat places no bets, so it has no rows for the rest of its session. Its
+  last row shows the ruin: `bankroll_start` plus `net` is less than `min_bet`.
 - Columns have roles, and rows carry the same keys and `fold` as the other tables
   (`FR-IO-020`), so they can be joined.
-- An option adds the exact value of the round about to be dealt, for training
-  `FR-BET-012`. It is off by default because it is slow.
+- `round_ev = true` adds the exact value of the round about to be dealt, for
+  training `FR-BET-012`: what the perfect counter expects to win per initial bet,
+  insurance included, if it can pay for every double and split. It is off by
+  default because it is slow, about half a second of one core per row, so it goes
+  with a high `sample_every`. It needs `bets`, a dealer who checks for blackjack,
+  and no early surrender.
+
+**Acceptance:** Every row agrees with the rows of the other tables for its round,
+bets and results of all rows add up to the run's, and `round_ev` agrees with the
+perfect counter's results.
 
 **Depends on:** `FR-IO-019`
 
@@ -526,7 +538,7 @@ bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
                                                ←  bj-py
 ```
 
-- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
+- **bj-sim**: Row structs (`HandRow`, `DecisionRow`, `BetRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
 - **bj-io**: The tables' columns with their roles, Parquet writer (zstd), CSV writer, Excel summary writer
 - **bj-io** `run`: output directory setup, chunk writer callback, manifests, sweep layout, Excel writing — shared by the CLI and Python
 - **bj-cli**: argument parsing, printing

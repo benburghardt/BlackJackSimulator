@@ -24,9 +24,10 @@ Python chapters assume a little Python.
 14. [Python: run and analyze](#14-python-run-and-analyze)
 15. [Python: play a seat yourself, or train an agent](#15-python-play-a-seat-yourself-or-train-an-agent)
 16. [The notebook and the learning script](#16-the-notebook-and-the-learning-script)
-17. [The visualizer](#17-the-visualizer)
-18. [Troubleshooting](#18-troubleshooting)
-19. [What it does not do](#19-what-it-does-not-do)
+17. [Train a player and its bets](#17-train-a-player-and-its-bets)
+18. [The visualizer](#18-the-visualizer)
+19. [Troubleshooting](#19-troubleshooting)
+20. [What it does not do](#20-what-it-does-not-do)
 
 ## 1. Words used here
 
@@ -153,7 +154,7 @@ cargo install tauri-cli --version "^2" --locked
 npm --prefix crates/bj-viz/ui install
 ```
 
-[Chapter 17](#17-the-visualizer) says how to start it.
+[Chapter 18](#18-the-visualizer) says how to start it.
 
 ### Linux and macOS
 
@@ -228,6 +229,7 @@ included.
 | Does doubling after a loss work? | `experiments/betting/martingale.toml` |
 | How much could a player who sees every card win by betting on it? | `experiments/betting/oracle_chosen_bets.toml` |
 | Does a player trained by a program beat basic strategy? | `experiments/trained_player.toml` |
+| Can a program also learn when to bet more? | `experiments/betting/trained_bets.toml`, and [chapter 17](#17-train-a-player-and-its-bets) |
 | How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
 | Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
 
@@ -358,9 +360,11 @@ Without this section a run only prints its results.
 | `excel_summary` | false | Write `summary.xlsx` |
 | `hands` | `"none"` | One row per hand: `"parquet"`, `"csv"`, `"both"` or `"none"` |
 | `decisions` | `"none"` | One row per decision, same choices |
+| `bets` | `"none"` | One row per bet, same choices |
 | `sample_every` | 1 | Write only every Nth round to the tables. The summary always uses all rounds |
 | `events_jsonl_rounds` | 0 | Like `--events` |
 | `counter_ev` | false | Add what a perfect card counter expects from each action to `decisions`. Slow |
+| `round_ev` | false | Add what a perfect card counter expects of the round about to be dealt to `bets`. Very slow: use a `sample_every` of 20 or more |
 
 *Parquet* is a compact table format that Python reads quickly. *CSV* opens
 anywhere but is about ten times as large; [SPEC.md](../SPEC.md) §9.3 has sizes.
@@ -484,7 +488,8 @@ excel_summary = true
 
 Rules you leave out have their [defaults](#rules), which are the model's too. The
 number of seats is up to you. The model chooses plays and insurance. It does not
-choose bets: give the seat a [bettor](#bettors) for that. At flat bets it loses
+choose bets: give the seat a [bettor](#bettors) for that, such as the
+[trained one](#play-them) that comes with it. At flat bets it loses
 about 0.09% of a bet per round, where basic strategy loses 0.36%. In the rare hands it saw
 too little of in training, and in the last cards of a very deep shoe, it plays
 basic strategy.
@@ -638,6 +643,7 @@ seat per table.
 | `"spread"` | More when the true count is high. By default 1 unit, then 2, 4, 8 and 12 units from a true count of 2, 3, 4 and 5 |
 | `"kelly"` | A share of the bankroll that grows with the estimated edge. Needs `[bankroll]` |
 | `"martingale"` | Doubles after each loss, up to the table maximum, and starts over after a win |
+| `{ type = "trained", model = "FILE.json" }` | A share of the bankroll, as `kelly` does, but by the edge that a trained model expects of the next round. Needs `[bankroll]` and a model for the table's rules |
 
 A name alone uses the defaults. To change settings, use a table with `type`:
 
@@ -647,6 +653,9 @@ A name alone uses the defaults. To change settings, use a table with `type`:
 name = "my_bettors"
 rounds = 100_000
 seed = 1
+
+[rules]
+surrender = "late"
 
 [bankroll]
 units = 1000
@@ -666,6 +675,10 @@ bettor = { type = "kelly", fraction = 0.5, base_edge = -0.005, edge_per_count = 
 [[seats]]
 strategy = "basic_computed"
 bettor = { type = "martingale", units = 1 }
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 0.5 }
 ```
 
 - `units` is the bet to start from: the table minimum if left out. Bets are
@@ -679,6 +692,11 @@ bettor = { type = "martingale", units = 1 }
   are the defaults. `fraction` must be above 0 and `edge_per_count` not negative.
   With 200 units half Kelly
   hardly ever leaves the minimum bet; use about 1,000.
+- `trained` also bets `fraction` of the full Kelly bet, one half if left out. Its
+  model knows how many cards of each value are left, not only the count.
+  `strategies/trained_6d_s17_bets.json` comes with bjsim, for the same rules as
+  [the trained player](#a-trained-player). It assumes a player that plays about as
+  well as `perfect_counter`: with a weaker one it bets too much.
 
 The formulas and definitions are in [bet.md](spec/bet.md).
 
@@ -790,6 +808,7 @@ bjsim run experiments/example.toml --rounds 100000 --events 1000 --out runs/with
 | `manifest.json` | The whole experiment as it was run, version, seed, times, and the main results of each seat. Keep it: a round can be replayed from it |
 | `hands/`, `hands_csv/` | The hands table, one file per chunk |
 | `decisions/`, `decisions_csv/` | The decisions table, one file per chunk |
+| `bets/`, `bets_csv/` | The bets table, one file per chunk |
 | `events.jsonl` | The first rounds, event by event |
 | `point-NNN/`, `sweep.json` | For a sweep: each point's folder, and the list of points |
 
@@ -919,8 +938,10 @@ differs from the other points'. A single run has just its own row.
 ## 13. The hands and decisions tables
 
 `hands` has one row per player hand; a split hand gives several. `decisions` has
-one row per question a player was asked. [SPEC.md](../SPEC.md) §9.1 and §9.2
-describe every column. The ones you will use most:
+one row per question a player was asked. A third table, `bets`, has one row per
+player and round, with what was known before the deal: use it to study betting.
+[SPEC.md](../SPEC.md) §9.1, §9.2 and §9.5 describe every column. The ones you will
+use most:
 
 | Column | Table | Meaning |
 |---|---|---|
@@ -937,6 +958,11 @@ describe every column. The ones you will use most:
 | `action`, `action_prob` | `decisions` | What was done, and how likely the strategy was to do it |
 | `basic_action`, `book_action` | `decisions` | What the two charts would do |
 | `out_reward`, `out_return` | `decisions` | What the decision paid at once, and with everything after it, per initial bet |
+| `initial_bet`, `net` | `bets` | The bet, and what the round won or lost in all, insurance included |
+| `bankroll_start`, `rounds_left`, `remaining_by_rank`, `tc_start` | `bets` | What a bettor may go by: its money, the session's remaining rounds, the unseen cards, the true count |
+
+A ruined player has no rows in `bets` until the next session. The chunk, round and
+seat columns join the three tables.
 
 **A round's result is the sum of its rows:** add `net` and `insurance_net` over
 all rows with the same chunk, round and seat. Counting rows as rounds is wrong
@@ -1015,8 +1041,8 @@ or delete the folder, before you run an example again. For events, set
 | `points` | A dict for each point: `config_id`, `params`, `output_dir`, `manifest` |
 | `name`, `run_id`, `is_sweep`, `keys` | The experiment's name, the run's id, whether it was a sweep, and its swept keys |
 | `output_dir`, `summary_path` | The folder and the workbook, or `None` |
-| `hands_files`, `decisions_files` | Every file of a table, for all points |
-| `hands_path`, `decisions_path` | The table's folder; for a sweep, the folder of the whole run. `None` if it was not written |
+| `hands_files`, `decisions_files`, `bets_files` | Every file of a table, for all points |
+| `hands_path`, `decisions_path`, `bets_path` | The table's folder; for a sweep, the folder of the whole run. `None` if it was not written |
 
 The columns of `summary`, in units unless their name ends in `_dollars`:
 
@@ -1287,6 +1313,18 @@ pass.
 
 [FR-IO-020](spec/io.md) records the results of the full-size runs.
 
+## 17. Train a player and its bets
+
+This chapter makes a player that knows which cards are left, then a bettor that
+knows what the next round is worth, tests both, and plays them. Both come with
+bjsim already trained, so you can go straight to [playing them](#play-them).
+
+**What to expect.** The results here are simulated, under one fixed set of rules,
+with cards that are shuffled perfectly. The player and the bettor remember every
+card that was dealt and calculate with all of them each time. Nobody can do that in
+their head, and casinos do not allow a device that does it. Take the results as a
+measure of how much the cards tell, not as a way to earn money.
+
 ### Train a player
 
 `notebooks/train_player.py` makes a model like the one that comes with bjsim. Run
@@ -1329,7 +1367,109 @@ other rules, change `RULES` at the top of the script. SPEC
 [section 6.7](../SPEC.md) explains the file, and
 [FR-STRAT-031](spec/strat.md) has the shipped model's results.
 
-## 17. The visualizer
+### Train its bets
+
+Before each round `notebooks/train_bettor.py` counts the cards that are left and asks
+the perfect counter what the round is worth. From some thousands of such answers it
+learns to estimate that value, and from the results of millions of rounds how much
+they vary. It needs the shipped trained player, whose results it uses:
+
+```bash
+.venv/Scripts/python notebooks/train_bettor.py -o my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --exam my_bets.json
+```
+
+Each takes about five minutes on a fast computer. The last lines of the training say
+how much of the value's rise and fall the model explains on other shoes; the Hi-Lo
+true count explains about 89%.
+
+The test plays sessions of 500 rounds with 1,000 units and bets of 1 to 12:
+
+| Line | Meaning | Passes when |
+|---|---|---|
+| `edge explained` | The share of the variance of the next round's value that the model explains | At least 95% at a table of one, uncertainty included |
+| the table | Results of players and bettors, see below | |
+| `SCORE above the spread's` | The trained bets' SCORE minus the count spread's, with the same player | Above 0 by more than 3 standard errors |
+| `ruined sessions` | Shares of sessions that went broke, and in brackets how high the true share may be | At most 5% for the trained bets, uncertainty included |
+| `growth per session` | How much the bankroll grows in a typical session, against half Kelly on the count | The difference is more than 3 standard errors above 0 |
+| `lost by the trained player` | What the player gives up when money may run short | It never doubles or splits without the money |
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-o`, `--output FILE.json` | | Train, and write the model here |
+| `--name` | the file's name | The model's name in manifests: lower-case letters, digits, `_` and `-` |
+| `--exam FILE.json` | | Test this model instead |
+| `--full` | off | The size of the shipped model (10 minutes), or of its test (half an hour) |
+
+SPEC [section 6.8](../SPEC.md) explains the file.
+
+### Play them
+
+```toml
+# my_trained_bets.toml
+[experiment]
+name = "my_trained_bets"
+rounds = 10_000_000
+seed = 1
+
+[rules]
+decks = 6
+surrender = "late"
+
+[betting]
+min_bet = 1
+max_bet = 12
+
+[bankroll]
+units = 1000
+session_rounds = 500
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json" }
+
+[output]
+excel_summary = true
+```
+
+```bash
+bjsim run my_trained_bets.toml --out runs/my_trained_bets
+```
+
+Put your own files in their place to play those. `experiments/betting/trained_bets.toml`
+compares the same player with trained bets, the count spread and Kelly on the count.
+The [visualizer](#18-the-visualizer) plays such a table too.
+
+### Read the results
+
+These are the shipped models' results, per 1,000 rounds, from the full test:
+
+| Player | Bets | Net, units | Per unit bet | Average bet | SCORE | Average drawdown |
+|---|---|---|---|---|---|---|
+| Trained | Trained | +25.7 | +1.24% | 2.07 | 46 | 89 |
+| Trained | Count spread | +18.1 | +1.14% | 1.59 | 37 | 69 |
+| Trained | Half Kelly on the count | +14.5 | +0.96% | 1.51 | 31 | 61 |
+| `illustrious_18` | Count spread | +12.7 | +0.80% | 1.59 | 19 | 69 |
+| `basic_computed` | Count spread | +9.9 | +0.63% | 1.58 | 12 | 68 |
+| `basic_computed` | Flat | −3.5 | −0.35% | 1.00 | none | 31 |
+
+None of the 400,000 sessions of any of them went broke, so the risk of ruin in 500
+rounds with 1,000 units is below 0.001%.
+
+- **Compare SCORE, not the net.** A bettor can win more simply by betting more. SCORE
+  weighs the win against the swings. A million rounds are too few to compare two good
+  bettors: their intervals overlap, and either may come out ahead.
+- **Play and bets both matter.** With the same spread, trained play raises SCORE from 12 to
+  37. Trained bets raise it from there to 46.
+- **Money sets the bets.** Half Kelly bets a share of the bankroll, so with 200 units
+  the bets hardly leave the minimum, and the spread then wins more, at a small risk
+  of ruin.
+- **Luck still rules a session.** In 500 rounds the trained pair wins about 12 units on average,
+  but one session in 20 loses 120 units or more, and 45% of sessions lose something.
+
+[FR-BET-014](spec/bet.md) has the exact results with their intervals.
+
+## 18. The visualizer
 
 A window that shows a table being played, one event at a time. Start it from the
 repository's folder:
@@ -1385,7 +1525,7 @@ again**.
 
 Seats are numbered from 1 here.
 
-## 18. Troubleshooting
+## 19. Troubleshooting
 
 | Message or problem | What to do |
 |---|---|
@@ -1399,7 +1539,7 @@ Seats are numbered from 1 here.
 | `rules: unknown field ...`, `unknown option ... for ...` | A misspelled key, or one in the wrong section. The message lists the valid ones |
 | `cannot read chart file ...` | The path starts from the folder you are in, not from the experiment file |
 | `... is not a multiple of bankroll.session_rounds = ...` | Use the value it suggests. It can be about `rounds` or `chunk_rounds` |
-| `kelly bets a share of the bankroll, so it needs a [bankroll]` | Add a `[bankroll]` section |
+| `kelly bets a share of the bankroll, so it needs a [bankroll]` | Add a `[bankroll]` section. The same goes for `trained` |
 | `counter_ev adds columns to the decisions table, so it needs decisions` | Set `decisions = "parquet"` |
 | `needs a table it can predict` | `oracle_shoe` with `objective = "shoe"` cannot sit with `random`, `noisy` or `explore` |
 | `the [sweep] of this experiment varies rules....` | `strategy compute` and `diff` need one set of rules. Put it in a file of its own, such as one line `decks = 2`, and give that to `--rules` |
@@ -1415,11 +1555,12 @@ Seats are numbered from 1 here.
 | `Best Is Clear` says `Not ranked` | Use `explore` with `base = "basic_computed"` and without `scope = "all"` |
 | Two runs give the same numbers | They have the same seed. Change it with `--seed` |
 
-## 19. What it does not do
+## 20. What it does not do
 
 - `bjsim` itself does not train models: [scripts](#train-a-player) do, with its data.
   It plays only models of its own format, not neural networks from elsewhere.
-- Trained models and agents choose plays, not bets.
+- Agents in `bjsim.Env` and Gymnasium choose plays, not bets. A bet as an action is
+  a possible later addition. Trained bettors come from [a script](#train-its-bets).
 - It only knows the Hi-Lo count, and no continuous shuffling machines.
 - You cannot play by hand in the visualizer.
 

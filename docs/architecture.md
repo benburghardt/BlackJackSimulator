@@ -47,7 +47,7 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  runner (rayon parallel dispatch + merge)    │
 │  aggregator (Welford + Chan's parallel)      │
 │  manifest (JSON output)                      │
-│  rows (HandRow, DecisionRow)                 │
+│  rows (HandRow, DecisionRow, BetRow)         │
 │  collector (RoundCollector)                  │
 │  live, replay, event_log (one event at a     │
 │    time, for the viewer and bjsim replay)    │
@@ -65,7 +65,7 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 │  ev (EV calculator), computed, basic_computed│
 │  show (chart grid formatting)                │
 │  Bettor trait ─► Flat, Spread, Kelly,        │
-│                  Martingale                  │
+│                  Martingale, Trained         │
 └──────────┬───────────────────────────────────┘
            │
 ┌──────────▼───────────────────────────────────┐
@@ -116,6 +116,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `computed` | `compute_basic_chart()` from rules | `ev`, `chart`, `cell`, `bj-core::rules` | know about strategies or file I/O |
 | `basic_computed` | `BasicComputedStrategy` wrapping `ChartStrategy` | `computed`, `chart`, `strategy` | know about file I/O |
 | `counter_ev` | Exact action EVs from the unseen composition, splits included | `insurance`, `bj-core::{action, rules, view}` | share EV code with `ev` (ADR-0009) |
+| `round_ev` | `RoundEv`: what the next round is worth to the perfect counter before its deal | `counter_ev`, `bj-core::rules` | know about tables |
+| `trained_bettor` | `BetModel`: a bet model file's fields, checks and predictions; the `TrainedBettor` over it | `trained`, `bettor`, `bj-core::rules` | read files, know JSON, or know how hands are played |
 | `bettor` | `Bettor` trait, `BetView`, `BetLimits`, the flat, spread, Kelly and Martingale bettors | nothing | know how hands are played or cards still to come |
 | `illustrious` | `IllustriousStrategy`: the Illustrious 18 indices over a basic strategy chart | `chart`, `strategy`, `bj-core::{action, rules, view}` | ask for privileges, or read more of the shoe than the count |
 | `oracle_hole` | `OracleHoleStrategy`: the best play against the dealer's two cards | `ev`, `insurance`, `strategy`, `bj-core::{action, rules, view}` | read the order of the shoe |
@@ -132,7 +134,7 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `error` | `SimError` enum | `bj-core::BjError`, `bj-strategy::loader::ChartLoadError` | know about game state |
 | `config` | `ExperimentConfig`, TOML parsing, validation | `bj-core::Rules`, `bj-strategy::BetLimits`, `error` | resolve strategies, or know about the runner |
 | `resolve` | Strategy and bettor resolver: string+params → `Box<dyn Strategy>`, `Box<dyn Bettor>` | `bj-strategy::*`, `config`, `error` | know about chunks or aggregation |
-| `model_file` | Reads a trained model's JSON and takes the SHA-256 that identifies it | `bj-strategy::trained`, `error` | know about tables or play |
+| `model_file` | Reads the JSON of a trained model, of plays or bets, and takes the SHA-256 that identifies it | `bj-strategy::{trained, trained_bettor}`, `error` | know about tables or play |
 | `seed` | Seeds of points and chunks, a chunk's random streams, and folds | `bj-strategy::SeatRng` | know about game types |
 | `aggregator` | `WelfordAccumulator`, `SeatAccumulator`, merge, CI, betting results as `Estimate`s | nothing | know about game types |
 | `excel_aggregator` | `ExcelAccumulator`: per-situation, per-TC-bucket, per-action Welford accumulators | `aggregator` | know about I/O or CLI |
@@ -141,8 +143,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 | `runner` | `run_experiment()` rayon dispatch + merge | `chunk`, `config`, `resolve`, `aggregator`, `collector` | know about I/O or CLI |
 | `bench` | Times one strategy on one thread | `config`, `runner` | know about CLI |
 | `manifest` | `Manifest` struct, JSON serialization, stored config TOML | `config`, `runner`, `aggregator`, `seed` | mutate anything |
-| `rows` | `HandRow`, `DecisionRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
-| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `seed`, `bj-strategy::counter_ev`, `bj-core::{table, view}` | know about Parquet or file I/O |
+| `rows` | `HandRow`, `DecisionRow`, `BetRow`, helper fns | `bj-core::action`, `bj-core::event` | know about I/O formats |
+| `collector` | `RoundCollector`: accumulates rows per chunk | `rows`, `reference`, `seed`, `bj-strategy::{counter_ev, round_ev}`, `bj-core::{table, view}` | know about Parquet or file I/O |
 | `reference` | `ReferenceCharts`: what `book_card` and `basic_computed` would do | `bj-strategy::chart`, `resolve` | know about rows or aggregation |
 | `sweep` | Expands `[sweep]` into per-point TOML + `ExperimentConfig`; applies run overrides | `config`, `error` | run anything |
 | `env` | `AgentEnv`: one caller-driven seat, others played by their strategies | `bj-core::Table`, `betting`, `resolve`, `seed`, `collector`, `rows` | know about Python |
@@ -157,8 +159,8 @@ isolation. The `Observer` trait is passed as a parameter, not stored in
 |---|---|---|---|
 | `error` | `IoError` enum | `arrow`, `parquet`, `csv`, `std::io` | know about game types |
 | `schema` | Each table's columns: name, role, and how to read the value from a row | `bj-sim::rows`, `arrow` | write files |
-| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()` | `schema`, `arrow`, `parquet` | know about config or the runner |
-| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()` | `schema`, `csv` | know about Parquet |
+| `parquet_writer` | `write_hands_parquet()`, `write_decisions_parquet()`, `write_bets_parquet()` | `schema`, `arrow`, `parquet` | know about config or the runner |
+| `csv_writer` | `write_hands_csv()`, `write_decisions_csv()`, `write_bets_csv()` | `schema`, `csv` | know about Parquet |
 | `excel_writer` | `write_summary()`: Excel workbook of a run; `write_sweep_summary()` | `bj-sim::aggregator`, `bj-sim::excel_aggregator`, `bj-sim::manifest`, `rust_xlsxwriter` | know about config or the runner |
 | `run` | Check an experiment file, and run it end to end: expand, simulate each point, write rows/manifests/`sweep.json`/workbook | `bj-sim::{sweep, runner, manifest}`, writers above | parse CLI args or touch Python |
 
@@ -170,9 +172,10 @@ Rules and seats cross the boundary as JSON strings so no Python↔serde bridge
 crate is needed. `python/bjsim/gym.py` turns the features of `AgentEnv` into
 Gymnasium observations; nothing else imports `gymnasium`.
 
-Training is outside the package: `notebooks/train_player.py` uses it like any user
-and writes a model file. The model's terms are therefore calculated in two places,
-there and in `bj-strategy::trained`, and a test compares every decision of a run.
+Training is outside the package: `notebooks/train_player.py` and `train_bettor.py`
+use it like any user and write model files. The models' terms are therefore
+calculated in two places, the first of these and `bj-strategy::trained`, and tests
+compare every decision and every bet of a run.
 Changing a term means a new `feature_version` (SPEC §6.7).
 
 ### bj-viz
@@ -188,7 +191,7 @@ The webview hands over a file's name and text, never its location. That is why
 relative chart paths are searched for, from the app's folder upwards, or in a
 folder the user gives (`FR-VIZ-012`).
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0008](decisions/0008-bankroll-as-independent-sessions.md), [ADR-0009](decisions/0009-oracle-shoe-objective-and-counter-split-ev.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md), [ADR-0016](decisions/0016-trained-player-from-counter-evs.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0008](decisions/0008-bankroll-as-independent-sessions.md), [ADR-0009](decisions/0009-oracle-shoe-objective-and-counter-split-ev.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md), [ADR-0016](decisions/0016-trained-player-from-counter-evs.md), [ADR-0019](decisions/0019-bets-from-a-learned-edge-and-variance.md)
 
 ## Key flows
 

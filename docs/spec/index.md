@@ -132,7 +132,7 @@ What the system must do. For how to use it, see the
 | `FR-IO-022` | Decisions can carry the perfect counter's EV per action | active |
 | `FR-IO-023` | Hands and decisions rows carry run_id | active |
 | `FR-IO-024` | A run writes only to a directory that holds no other run | active |
-| `FR-IO-030` | A bets table has one row per bet, recorded before the deal | draft |
+| `FR-IO-030` | A bets table has one row per bet, recorded before the deal | active |
 | `FR-BET-001` | Each seat's bettor chooses its initial bet within the table limits | active |
 | `FR-BET-002` | Flat bettor bets the same amount every round | active |
 | `FR-BET-003` | Spread bettor sizes its bet by the count | active |
@@ -144,9 +144,9 @@ What the system must do. For how to use it, see the
 | `FR-BET-009` | Results report risk of ruin, drawdown and return per initial bet | active |
 | `FR-BET-010` | Money can be shown in dollars per unit | active |
 | `FR-BET-011` | The oracle can choose its own bets | active |
-| `FR-BET-012` | A model predicts the next round's edge before the deal | draft |
-| `FR-BET-013` | A trained bettor sizes its bet from the predicted edge | draft |
-| `FR-BET-014` | The trained player and bettor beat the count spread within a ruin limit | draft |
+| `FR-BET-012` | A model predicts the next round's edge before the deal | active |
+| `FR-BET-013` | A trained bettor sizes its bet from the predicted edge | active |
+| `FR-BET-014` | The trained player and bettor beat the count spread within a ruin limit | active |
 | `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | active |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | active |
 | `FR-VIZ-009` | Viewer shows bets and bankrolls | active |
@@ -170,4 +170,5 @@ What the system must do. For how to use it, see the
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions | `FR-RUN-017` |
 | `python notebooks/train_player.py -o MODEL` / `--exam MODEL` | Train a player, or test one | `FR-STRAT-027`, `FR-STRAT-031` |
+| `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` | Train a bettor, or test one | `FR-BET-012`, `FR-BET-014` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

@@ -25,7 +25,7 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 | **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | Built (M1–M8); corrections and missing options in M11–M12 |
 | 2 | Visual display (Tauri desktop app) that plays and replays rounds | Built (M9–M10, M15) |
 | 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Built (M13); workbook sheets and table columns in M14 |
-| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment built (M14); a trained player that plays is built, its bets are not (M16) |
+| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment built (M14); a trained player with trained bets built (M16) |
 
 ### 1.1 Phase 1 goals
 1. Simulate 10M–100M+ rounds per run on a normal desktop in minutes.
@@ -400,7 +400,9 @@ dir = "runs/{name}/{timestamp}"
 hands = "parquet"            # parquet | csv | both | none
 decisions = "parquet"        # parquet | csv | both | none
 sample_every = 1             # write 1 of every N rounds (aggregates always use all rounds)
+bets = "none"                # parquet | csv | both | none
 counter_ev = false           # add the perfect counter's EV of each action to decisions; slow
+round_ev = false             # add the perfect counter's EV of the next round to bets; very slow
 excel_summary = true
 events_jsonl_rounds = 0
 
@@ -651,7 +653,7 @@ The original design constraints on Phase 1, with what has since been built.
 
 **Phase 3: betting strategies.** Built as M13 (`docs/spec/bet.md`); count-based play deviations are in M12. The original outline: a new `BetStrategy` trait (`fn bet(&mut self, ctx: &BetContext) -> f32`) that receives the bankroll, counts and history. Count-based play deviations would also come here (the `on_event` hook already exists). Output adds bankroll paths, risk of ruin, N0, SCORE and Kelly fractions. Phase 1 requirement: the bet is a field on `Hand`, not hard-coded to 1 outside the default bettor, and counts are already recorded.
 
-**Phase 4: machine learning.** M14 delivers the data and a Gymnasium environment for playing decisions. The first proof is discovering basic strategy from outcomes; the owner's longer-term goal is to perform better than basic strategy. M16 trains a player on the perfect counter's EVs and plays it as a strategy ([ADR-0016](docs/decisions/0016-trained-player-from-counter-evs.md)); bet sizing by a model is its later part. The original outline: train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models (M16 chose the second). Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
+**Phase 4: machine learning.** M14 delivers the data and a Gymnasium environment for playing decisions. The first proof is discovering basic strategy from outcomes; the owner's longer-term goal is to perform better than basic strategy. M16 trains a player on the perfect counter's EVs and plays it as a strategy ([ADR-0016](docs/decisions/0016-trained-player-from-counter-evs.md)), and sizes its bets from a model of the next round's edge. The original outline: train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models (M16 chose the second). Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
 
 ---
 

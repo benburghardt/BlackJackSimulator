@@ -31,6 +31,7 @@ The other bettors, with every setting at its default:
 bettor = { type = "spread", units = 1, steps = [[2, 2], [3, 4], [4, 8], [5, 12]] }   # [true count, units]
 bettor = { type = "kelly", fraction = 0.5, base_edge = -0.005, edge_per_count = 0.005 }
 bettor = { type = "martingale", units = 1 }
+bettor = { type = "trained", model = "FILE.json", fraction = 0.5 }   # model has no default
 ```
 
 `units` is the bet to start from: the table minimum unless set. For `spread` it
@@ -321,40 +322,57 @@ still decides its insurance.
 
 ### FR-BET-012 — A model predicts the next round's edge before the deal
 
-**Status:** draft
+**Status:** active
 **Behavior:** From how many cards of each value are unseen, a trained model
-predicts what the next round is worth per unit bet to the player that will play it
-(`FR-STRAT-029`), before any card of it is dealt.
+predicts what the next round is worth per unit bet, and the variance of its result,
+before any card of it is dealt. `python notebooks/train_bettor.py -o FILE` trains
+one, and `strategies/trained_6d_s17_bets.json` comes with bjsim.
 
 **Constraints:**
-- Its inputs, rules check and file follow `FR-STRAT-028`.
-- It is learned from the exact value of the next round, not from results: one
-  round's result is far too noisy to learn an edge from.
+- Its inputs, rules check and header follow `FR-STRAT-028`. It is a file of its own
+  (SPEC §6.8), so any player with the same rules can bet by it.
+- The edge is learned from the exact value of the next round (`FR-IO-030`), not from
+  results: one round's result is far too noisy to learn an edge from.
+- That value assumes play and insurance as `perfect_counter`'s, with money for every
+  double and split. A player that plays worse has a smaller edge than predicted and
+  bets too much.
+- The variance is that of the shipped trained player's results, doubles, splits and
+  insurance included.
 
 **Acceptance:** It explains at least 95% of the variance of the exact values of
 5,000 round starts on held-out shoes, seed 169100001, at the lower end of the 95%
 interval. For information, the same is measured at a table of seven: 1,500 round
 starts, seed 169100007.
 
-**Notes:** A study before M16 explained 98.1% with a linear and 99.8% with a squared
-regression, against 88.8% for the true count.
+**Notes:** The shipped model (SHA-256 beginning `424654e4`) took the exam once, and
+passed (± is the 95% interval): it explains 99.78% ± 0.05% at a table of one, and
+99.83% ± 0.05% at a table of seven. A straight line in the true count explained 88.6%
+on development shoes.
 
 **Depends on:** `FR-IO-030`
-**Decision:** [ADR-0016](../decisions/0016-trained-player-from-counter-evs.md)
+**Decision:** [ADR-0016](../decisions/0016-trained-player-from-counter-evs.md), [ADR-0019](../decisions/0019-bets-from-a-learned-edge-and-variance.md)
 
 ---
 
 ### FR-BET-013 — A trained bettor sizes its bet from the predicted edge
 
-**Status:** draft
-**Behavior:** The bet is a configurable fraction, one half by default, of the Kelly
-bet for the predicted edge of `FR-BET-012` and the current bankroll.
+**Status:** active
+**Behavior:** `bettor = { type = "trained", model = FILE }` bets a configurable
+fraction, one half by default, of the Kelly bet for the edge and variance predicted
+by `FR-BET-012` and the current bankroll.
 
 **Constraints:**
-- As for `kelly` (`FR-BET-004`), it needs a bankroll, uses the same variance and
-  rounding, and never bets below the table minimum.
+- As for `kelly` (`FR-BET-004`), it needs a bankroll, rounds down to whole units and
+  never bets below the table minimum.
+- It bets the minimum when the predicted edge is not positive, and when fewer cards
+  are unseen than in all but the deepest shoes of its training.
 - It sees only the cards already shown (`FR-BET-001`). A table with other rules
   than its model's is refused.
+- The manifest records the model's name and SHA-256 for each seat, and a replay
+  refuses another file.
+
+**Acceptance:** Every bet of a run is the one the trainer script calculates from the
+bets table.
 
 **Depends on:** `FR-BET-012`
 
@@ -362,7 +380,7 @@ bet for the predicted edge of `FR-BET-012` and the current bankroll.
 
 ### FR-BET-014 — The trained player and bettor beat the count spread within a ruin limit
 
-**Status:** draft
+**Status:** active
 **Behavior:** At equal table limits and bankroll, the trained player with the
 trained bettor has a higher SCORE than the trained player with the default `spread`
 (`FR-BET-003`), and goes broke in at most 5% of sessions. Its bankroll grows faster than with half
@@ -391,7 +409,36 @@ For information, not to pass or fail:
 The bankroll, the session and the bet limits are proposed, not yet confirmed by the
 owner. The first two are those of the shipped half-Kelly experiment.
 
-A study with unlimited funds had SCORE 47 against 35. It did not test a bankroll.
+The shipped models (bets as in `FR-BET-012`, player as in `FR-STRAT-031`) took the
+exam once, and passed (± is the 95% interval):
+
+| | Result |
+|---|---|
+| SCORE | 46.3 ± 1.9, against 36.6 ± 1.7 with the spread: 9.7 better, 7.6 standard errors |
+| Risk of ruin | None of 400,000 sessions. At most 0.001% |
+| Growth per session | 0.926% ± 0.036%, against 0.565% ± 0.025% with `kelly`: 16.0 standard errors |
+| Doubles and splits the seat could not pay for | None. The trained bets never left it with less than 7 more bets at hand; the spread did for 1,341 decisions |
+
+All players of the exam, per 1,000 rounds:
+
+| Player | Bets | Net, units | Return per initial bet | Average bet | SD of a round | SCORE | Drawdown per session |
+|---|---|---|---|---|---|---|---|
+| Trained | Trained | +25.67 ± 0.52 | +1.238% ± 0.025% | 2.07 | 3.77 | 46.3 ± 1.9 | 89.2 ± 0.1 |
+| Trained | Spread | +18.09 ± 0.41 | +1.138% ± 0.026% | 1.59 | 2.99 | 36.6 ± 1.7 | 68.8 ± 0.1 |
+| Trained | `kelly` | +14.48 ± 0.36 | +0.959% ± 0.024% | 1.51 | 2.58 | 31.4 ± 1.6 | 60.8 ± 0.1 |
+| `basic_computed` | Flat | −3.51 ± 0.16 | −0.351% ± 0.016% | 1.00 | 1.14 | none | 31.4 |
+| `basic_computed` | Spread | +9.91 ± 0.39 | +0.625% ± 0.025% | 1.58 | 2.85 | 12.1 ± 1.0 | 67.7 ± 0.1 |
+| `illustrious_18` | Spread | +12.73 ± 0.41 | +0.803% ± 0.026% | 1.59 | 2.94 | 18.7 ± 1.2 | 68.9 ± 0.1 |
+| `perfect_counter` | Trained | +25.97 ± 1.66 | +1.249% ± 0.079% | 2.08 | 3.77 | 47.6 ± 6.1 | 89.1 ± 0.4 |
+
+No session of any of them was ruined. Against a perfect counter with the same money,
+the trained player gives up 0.000033 ± 0.000004 units per round with 1,000 units, all
+of it where money was not short. With 200 units and the spread it gives up
+0.000023 ± 0.000004, of which 0.0000006 where fewer than 7 more bets were at hand.
+
+**With 200 units half Kelly hardly leaves the minimum bet.** In 50 million development
+rounds with a quickly trained model, SCORE was 1.2 with the trained bets and 30.9 with the spread, which went broke
+in 0.54% of sessions. The trained bets are for a bankroll large against the minimum.
 
 **Depends on:** `FR-BET-013`, `FR-STRAT-031`
 

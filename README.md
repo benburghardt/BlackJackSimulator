@@ -8,7 +8,7 @@ Blackjack house edges for sensible strategies are 0.3–2%, and small difference
 10M–100M+ rounds in minutes, supports multiple strategies at the same table,
 and reports confidence intervals so noise isn't mistaken for signal.
 
-**Status:** M1–M15 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the computed and counting strategies, bets and bankrolls, and game history for training models. M16, a player trained on that history, is in progress: it plays by the cards it has not seen, but does not size its bets yet. See [SPEC.md](SPEC.md) §13.
+**Status:** M1–M16 are built: the simulator, the visualizer (live tables, and replay of finished runs and event logs), the computed and counting strategies, bets and bankrolls, game history for training models, and a trained player that plays and bets by the cards it has not seen. See [SPEC.md](SPEC.md) §13.
 **Owner:** Ben Burghardt
 
 **New here? Read [How to use bjsim](docs/how-to-use.md).** It covers installing,
@@ -40,8 +40,8 @@ This prints each seat's result with its confidence interval and writes
 | Write an experiment | [Write your own experiment](docs/how-to-use.md#5-write-your-own-experiment) |
 | Understand the output | [Read the results](docs/how-to-use.md#12-read-the-results) |
 | Analyze runs or train a model in Python | [Python: run and analyze](docs/how-to-use.md#14-python-run-and-analyze) |
-| Train a player that beats basic strategy | [Train a player](docs/how-to-use.md#train-a-player) |
-| Watch a table being played | [The visualizer](docs/how-to-use.md#17-the-visualizer) |
+| Train a player that beats basic strategy, and its bets | [Train a player and its bets](docs/how-to-use.md#17-train-a-player-and-its-bets) |
+| Watch a table being played | [The visualizer](docs/how-to-use.md#18-the-visualizer) |
 
 ### Verify
 

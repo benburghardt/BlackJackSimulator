@@ -1,0 +1,44 @@
+# Bets from a trained model of the next round, against the count spread and half
+# Kelly on the count. The trained player plays them all. [FR-BET-013]
+# Both models play only the rules below. With 200 units the trained bets would
+# hardly leave the minimum.
+
+[experiment]
+name = "trained_bets"
+rounds = 200_000_000
+seed = 20261231
+threads = 0
+chunk_rounds = 100_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[betting]
+min_bet = 1
+max_bet = 12
+
+[bankroll]
+units = 1000
+session_rounds = 500
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 0.5 }
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"seats[0].params.bettor" = [
+    { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 0.5 },
+    "spread",
+    "kelly",
+]
