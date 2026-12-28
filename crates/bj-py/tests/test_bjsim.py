@@ -114,6 +114,71 @@ excel_summary = true
         self.assertEqual(float(overview["W3"]), 1.0)
         self.assertTrue(0.85 < float(overview["X3"]) < 1.0, overview["X3"])
 
+    def test_rounds_sat_out_are_told_from_rounds_played(self):
+        """[FR-BET-016] [FR-IO-030]"""
+        text = """
+[experiment]
+name = "sit_out"
+rounds = 20000
+seed = 1
+chunk_rounds = 2000
+[betting]
+sit_out = %s
+dollars_per_unit = 10
+[bankroll]
+units = 100
+session_rounds = 200
+[[seats]]
+strategy = "basic_computed"
+bettor = "kelly"
+[[seats]]
+strategy = "basic_computed"
+[output]
+bets = "csv"
+excel_summary = true
+"""
+        near = self.assertAlmostEqual
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.toml"
+            path.write_text(text % "false")
+            res = bjsim.run(path, out=str(Path(tmp) / "off"))
+            self.assertNotIn("rounds_sat_out", res.summary)
+            self.assertNotIn("sit_out", res.manifest["seats"][0])
+            for sheet in ("Betting", "Count_buckets", "Overview"):
+                self.assertNotIn("Sat Out", " ".join(sheet_table(res.summary_path, sheet)[0]))
+
+            path.write_text(text % "true")
+            res = bjsim.run(path, out=str(Path(tmp) / "on"))
+            with open(Path(tmp) / "on/bets_csv/part-000000.csv", newline="") as f:
+                first = [r for r in csv.DictReader(f) if r["seat"] == "0"]
+            overview, betting, counts = (
+                sheet_table(res.summary_path, s) for s in ("Overview", "Betting", "Count_buckets")
+            )
+        self.assertEqual({float(r["net"]) for r in first if float(r["initial_bet"]) == 0}, {0.0})
+        self.assertGreater(sum(float(r["initial_bet"]) == 0 for r in first), 1000)
+
+        kelly, flat = (res.summary.iloc[i] for i in (0, 1))
+        seat = res.manifest["seats"][0]
+        self.assertEqual((flat["rounds_sat_out"], flat["rounds_played"]), (0, flat["rounds"]))
+        self.assertGreater(kelly["rounds_sat_out"], 10_000)
+        self.assertEqual(kelly["rounds_played"] + kelly["rounds_sat_out"], kelly["rounds"])
+        near(kelly["mean_net"] * kelly["rounds"], kelly["net_per_round_played"] * kelly["rounds_played"], 6)
+        self.assertLess(kelly["net_per_round_played_ci_95_lower"], kelly["net_per_round_played"])
+        self.assertEqual(seat["sit_out"]["rounds_sat_out"], kelly["rounds_sat_out"])
+        # The bets table has a row for every round at the table.
+        self.assertEqual(res.manifest["tables"]["bets"]["rows"], kelly["rounds"] + flat["rounds"])
+
+        self.assertEqual(float(overview[0]["Rounds"]), kelly["rounds"])
+        near(float(overview[0]["Mean Net"]), kelly["mean_net"], 9)
+        near(float(betting[0]["Mean Net ($)"]), 10 * kelly["mean_net"], 9)
+        self.assertEqual(float(betting[0]["Rounds"]), kelly["rounds"])
+        self.assertEqual(float(betting[0]["Rounds Played"]), kelly["rounds_played"])
+        self.assertEqual(float(betting[0]["Rounds Sat Out"]), kelly["rounds_sat_out"])
+        near(float(betting[0]["Share Played"]), kelly["rounds_played"] / kelly["rounds"], 9)
+        near(float(betting[0]["Net/Round Played"]), kelly["net_per_round_played"], 9)
+        self.assertEqual(sum(float(r["S0 N Sat Out"]) for r in counts), kelly["rounds_sat_out"])
+        self.assertEqual(sum(float(r["S1 N Sat Out"]) for r in counts), 0)
+
     def test_workbook_reports_betting(self):
         """[FR-IO-021] [FR-IO-010] [FR-IO-013] [FR-IO-015]"""
         text = """

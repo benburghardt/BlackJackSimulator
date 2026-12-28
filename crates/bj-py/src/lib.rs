@@ -233,6 +233,17 @@ impl NativeEnv {
     fn skipped_return(&self) -> f64 {
         self.inner.skipped_return
     }
+
+    /// [FR-RUN-022]
+    #[getter]
+    fn sat_out_rounds(&self) -> u64 {
+        self.inner.sat_out_rounds
+    }
+
+    #[getter]
+    fn allows_sitting_out(&self) -> bool {
+        self.inner.allows_sitting_out()
+    }
 }
 
 /// Turns an observation into the dict that Python gets.
@@ -320,6 +331,7 @@ fn offer_to_dict<'py>(py: Python<'py>, o: &BetOffer) -> PyResult<Bound<'py, PyDi
     d.set_item("remaining_by_rank", remaining_by_value_to_rank(&o.view.remaining_by_value).to_vec())?;
     d.set_item("rounds_left", o.rounds_left)?;
     d.set_item("highest", o.highest)?;
+    d.set_item("may_sit_out", o.may_sit_out)?;
     Ok(d)
 }
 

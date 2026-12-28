@@ -132,6 +132,12 @@ impl LiveTable {
         self.last_result.as_ref()
     }
 
+    /// Whether a seat sat out the round last begun, although it had money.
+    /// [FR-BET-016]
+    pub fn sat_out_by_choice(&self, seat: usize) -> bool {
+        self.betting.stakes()[seat].sits_out_by_choice()
+    }
+
     /// The chart each seat plays from, if it has one. [FR-VIZ-008]
     pub fn charts(&self) -> Vec<Option<CompiledChart>> {
         self.strats.iter().map(|s| s.chart().cloned()).collect()

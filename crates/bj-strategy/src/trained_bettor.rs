@@ -100,9 +100,13 @@ impl Bettor for TrainedBettor {
         match self.model.predict(&view.remaining_by_value) {
             Some(p) if p.edge > 0.0 && p.variance > 0.0 => {
                 // Whole units, rounded down as `KellyBettor` does.
-                (self.fraction * view.bankroll * p.edge / p.variance + 1e-9).floor() as u32
+                ((self.fraction * view.bankroll * p.edge / p.variance + 1e-9).floor() as u32).max(1)
             }
-            _ => 0, // the driver raises it to the minimum
+            _ => 0, // the driver sits the round out, or raises it to the minimum
         }
+    }
+
+    fn may_sit_out(&self) -> bool {
+        true
     }
 }

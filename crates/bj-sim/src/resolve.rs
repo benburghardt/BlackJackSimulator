@@ -84,7 +84,25 @@ pub fn resolve_seats(config: &ExperimentConfig) -> Result<Vec<Box<dyn Strategy>>
     if config.betting.bankroll.is_some() && strategies.iter().any(|s| s.needs_predictable_table()) {
         reject_unplannable_bankroll(config)?;
     }
+    if config.betting.sit_out && strategies.iter().any(|s| s.needs_predictable_table()) {
+        reject_unplannable_absence(config)?;
+    }
     Ok(strategies)
+}
+
+/// A whole-shoe oracle plans every later deal, so it must know who gets cards.
+/// [FR-BET-015]
+fn reject_unplannable_absence(config: &ExperimentConfig) -> Result<(), SimError> {
+    for (i, seat) in config.seats.iter().enumerate() {
+        if resolve_bettor(seat, &config.betting, &config.rules)?.may_sit_out() {
+            return Err(SimError::Config(format!(
+                "oracle_shoe with objective \"shoe\" needs a table it can predict, and with sit_out = true the \
+                 bettor of seat {i} may sit rounds out; give that seat a \"flat\" bettor, use objective \"round\", \
+                 or remove sit_out"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A whole-shoe oracle follows its own money through the shoe, if it plays alone
@@ -152,6 +170,13 @@ pub fn resolve_bettor(
     // The bet to start from: the table minimum unless `units` says otherwise.
     let units = || match params.get("units") {
         None => Ok(limits.min),
+        // [FR-BET-015]
+        Some(toml::Value::Integer(0)) if kind == "spread" && betting.sit_out => Ok(0),
+        Some(toml::Value::Integer(0)) if kind == "spread" => Err(bad(
+            "units = 0 sits rounds out below the first step, which the table must allow: set sit_out = true in \
+             [betting]"
+                .into(),
+        )),
         Some(toml::Value::Integer(n)) if (limits.min as i64..=limits.max as i64).contains(n) => Ok(*n as u32),
         Some(other) => Err(bad(format!(
             "units must be a whole number within the table limits, {} to {}, got {other}",
@@ -185,8 +210,11 @@ pub fn resolve_bettor(
                 })?,
             };
             let units = units()?;
+            if units == 0 && steps.is_empty() {
+                return Err(bad("a spread with units = 0 needs steps, or it never bets".into()));
+            }
             // Compared as they are bet, moved into the table limits.
-            let mut bet = units.clamp(limits.min, limits.max);
+            let mut bet = if units == 0 { 0 } else { units.clamp(limits.min, limits.max) };
             for &(count, step) in &steps {
                 let next = step.clamp(limits.min, limits.max);
                 if next < bet {

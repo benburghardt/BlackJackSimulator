@@ -47,6 +47,7 @@ impl ExperimentConfig {
         let limits = self.betting.limits;
         let mut betting = vec![("min_bet", limits.min.into()), ("max_bet", limits.max.into())];
         betting.extend(self.betting.dollars_per_unit.map(|d| ("dollars_per_unit", d.into())));
+        betting.push(("sit_out", self.betting.sit_out.into())); // [FR-BET-015]
         root.insert("betting".into(), table(betting));
         if let Some(b) = self.betting.bankroll {
             let bankroll = [("units", b.units.into()), ("session_rounds", int(b.session_rounds)?)];

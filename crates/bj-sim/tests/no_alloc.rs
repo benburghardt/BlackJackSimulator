@@ -37,6 +37,7 @@ fn rounds_with_output_off_allocate_nothing() {
         ("early surrender", config("early_all", "")),
         ("a bankroll", config("late", "[bankroll]\nunits = 20")),
         ("a trained model", trained_player()),
+        ("seats that sit out", sitting_out()), // [FR-BET-015]
     ];
     for (table, config) in tables {
         let strategies = resolve_seats(&config).unwrap();
@@ -49,6 +50,16 @@ fn rounds_with_output_off_allocate_nothing() {
         let setup = allocs(0);
         assert_eq!(allocs(20_000) - setup, 0, "{table}: beyond the {setup} that set up a chunk");
     }
+}
+
+fn sitting_out() -> ExperimentConfig {
+    let mut config = config("late", "[betting]\nsit_out = true\n[bankroll]\nunits = 50");
+    let bettor = "type = 'spread'\nunits = 0\nsteps = [[1, 1], [2, 4]]";
+    let bettor = toml::Value::Table(toml::from_str(bettor).unwrap());
+    for seat in &mut config.seats[1..4] {
+        seat.params.insert("bettor".into(), bettor.clone());
+    }
+    config
 }
 
 /// Its rules leave it no place at the table below. [FR-STRAT-029] [FR-BET-013]

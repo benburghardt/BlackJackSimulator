@@ -310,6 +310,7 @@ fn run(
                         params: &params[i],
                         strategy_ids: &ids[i],
                         seats: &p.seat_accumulators,
+                        sit_out: p.point.config.betting.sit_out,
                     })
                     .collect();
                 excel_writer::write_sweep_summary(&path, &outcome.keys, &sheet_points, text)?;

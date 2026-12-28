@@ -23,12 +23,14 @@ struct Session {
     net: f64,
     /// Total initial bets.
     bets: f64,
+    /// Rounds with a bet, and those sat out by choice.
     rounds: u64,
+    sat_out: u64,
 }
 
 impl Session {
     fn new(bankroll: f64) -> Self {
-        Session { bankroll, peak: bankroll, drawdown: 0.0, net: 0.0, bets: 0.0, rounds: 0 }
+        Session { bankroll, peak: bankroll, drawdown: 0.0, net: 0.0, bets: 0.0, rounds: 0, sat_out: 0 }
     }
 
     fn settle(&mut self, net: f64, bet: f64) {
@@ -56,6 +58,11 @@ pub(crate) fn bankroll_after(bankroll: f64, net: f64) -> f64 {
 pub struct Betting {
     bettors: Vec<Box<dyn Bettor>>,
     limits: BetLimits,
+    /// The table lets seats sit out. [FR-BET-015]
+    sit_out: bool,
+    /// Whether each seat may do so, by its bettor or its agent. The others always
+    /// play while they can pay for it.
+    may_sit_out: Vec<bool>,
     bankroll: Option<BankrollConfig>,
     sessions: Vec<Session>,
     stakes: Vec<Stake>,
@@ -71,7 +78,43 @@ impl Betting {
     pub fn new(config: BettingConfig, seats: &[SeatConfig], rules: &Rules) -> Result<Self, SimError> {
         let bettors =
             seats.iter().map(|s| resolve_bettor(s, &config, rules)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self::with_bettors(config, bettors))
+        let betting = Self::with_bettors(config, bettors);
+        betting.check_someone_plays()?;
+        Ok(betting)
+    }
+
+    /// With nobody betting there is no deal, the count stays as it is, and a seat
+    /// that waits for a better one would wait for ever. So one seat must always
+    /// play. [FR-BET-015]
+    fn check_someone_plays(&self) -> Result<(), SimError> {
+        match self.may_sit_out.iter().position(|&may| may) {
+            Some(seat) if !self.may_sit_out.contains(&false) => Err(SimError::Config(format!(
+                "betting: sit_out = true lets seat {seat} bet nothing, but no other seat always plays, so no \
+                 cards would be dealt while it waits. Add a seat that bets every round, such as strategy = \
+                 \"basic_computed\" with the \"flat\" bettor, or remove sit_out"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The caller chooses this seat's bets, and may choose none if the table lets it.
+    /// [FR-RUN-022]
+    pub(crate) fn hand_over_bets(&mut self, seat: usize) -> Result<(), SimError> {
+        self.may_sit_out[seat] = self.sit_out;
+        self.check_someone_plays()
+    }
+
+    pub fn allows_sitting_out(&self) -> bool {
+        self.sit_out
+    }
+
+    /// Whether a seat may sit out the next round: only while one that always plays
+    /// can pay for it. After that everyone with money must bet, or nothing would be
+    /// dealt until the session ends. [FR-BET-015]
+    #[inline]
+    pub(crate) fn may_sit_out_now(&self) -> bool {
+        let min = self.limits.min as f64;
+        self.sit_out && self.may_sit_out.iter().zip(&self.sessions).any(|(may, s)| !may && s.bankroll >= min)
     }
 
     /// Every seat bets one unit from unlimited funds.
@@ -84,6 +127,8 @@ impl Betting {
         let start = config.bankroll.map_or(f64::INFINITY, |b| b.units as f64);
         Betting {
             limits: config.limits,
+            sit_out: config.sit_out,
+            may_sit_out: bettors.iter().map(|b| config.sit_out && b.may_sit_out()).collect(),
             bankroll: config.bankroll,
             sessions: vec![Session::new(start); bettors.len()],
             stakes: vec![Stake::SIT_OUT; bettors.len()],
@@ -253,9 +298,10 @@ impl Betting {
     }
 
     /// Ask every bettor for its bet and deal. A seat that cannot cover the
-    /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006]
+    /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006] [FR-BET-015]
     pub fn begin_round(&mut self, table: &mut Table, obs: &mut dyn Observer) -> Step {
         let mut view = self.bet_view(table, 0.0);
+        let may_sit_out = self.may_sit_out_now();
         let seats = self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.chosen);
         for (((bettor, session), chosen), stake) in seats.zip(&mut self.stakes) {
             view.bankroll = session.bankroll;
@@ -263,8 +309,12 @@ impl Betting {
                 Stake::SIT_OUT
             } else {
                 let wanted = chosen.take().unwrap_or_else(|| bettor.bet(&view));
-                let wanted = wanted.clamp(self.limits.min, self.limits.max);
-                Stake { bet: (wanted as f64).min(session.bankroll.floor()), bankroll: session.bankroll }
+                if wanted == 0 && may_sit_out {
+                    Stake { bet: 0.0, bankroll: session.bankroll }
+                } else {
+                    let wanted = wanted.clamp(self.limits.min, self.limits.max);
+                    Stake { bet: (wanted as f64).min(session.bankroll.floor()), bankroll: session.bankroll }
+                }
             };
         }
         // [FR-VIZ-009]
@@ -281,8 +331,11 @@ impl Betting {
     /// length, or because every seat is ruined. [FR-BET-006]
     pub fn round_ended(&mut self, result: &RoundResult) -> bool {
         self.scheduled += 1;
-        for ((bettor, session), seat) in self.bettors.iter_mut().zip(&mut self.sessions).zip(&result.seats) {
-            if !seat.hands.is_empty() {
+        let seats = self.bettors.iter_mut().zip(&mut self.sessions).zip(&self.stakes);
+        for (((bettor, session), stake), seat) in seats.zip(&result.seats) {
+            if seat.hands.is_empty() {
+                session.sat_out += stake.sits_out_by_choice() as u64;
+            } else {
                 bettor.round_ended(seat.total_net);
                 if self.bankroll.is_some() {
                     session.settle(seat.total_net, seat.bet);
@@ -304,7 +357,10 @@ impl Betting {
     pub(crate) fn record_session(&self, seats: &mut [SeatAccumulator]) {
         for (acc, s) in seats.iter_mut().zip(&self.sessions) {
             acc.sessions.per_bet.push(s.net, s.bets);
-            acc.sessions.per_round.push(s.net, s.rounds as f64);
+            acc.sessions.per_round.push(s.net, (s.rounds + s.sat_out) as f64);
+            if self.sit_out {
+                acc.sessions.per_round_played.push(s.net, s.rounds as f64);
+            }
             acc.sessions.ruined += (s.bankroll < self.limits.min as f64) as u64;
             acc.sessions.drawdown.push(s.drawdown);
         }

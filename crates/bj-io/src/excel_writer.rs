@@ -56,6 +56,7 @@ pub fn write_summary(
         params: &[],
         strategy_ids: &strategy_ids,
         seats: seat_accumulators,
+        sit_out: allows_sitting_out(manifest),
     };
     write_sweep_sheet(&mut workbook, &[], std::slice::from_ref(&single))?;
     write_config_sheet(&mut workbook, Some(manifest), config_toml)?;
@@ -86,6 +87,23 @@ fn write_header_row(sheet: &mut Worksheet, row: u32, headers: &[&str]) -> Result
     let fmt = header_fmt();
     for (c, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(row, c as u16, *h, &fmt)?;
+    }
+    Ok(())
+}
+
+/// [FR-BET-016]
+fn allows_sitting_out(manifest: &Manifest) -> bool {
+    manifest.seats.iter().any(|s| s.sit_out.is_some())
+}
+
+/// Say on a header that its column is per round at the table. [FR-BET-016]
+fn note_table_rounds(sheet: &mut Worksheet, columns: &[u16]) -> Result<(), IoError> {
+    for &col in columns {
+        let note = Note::new(
+            "Of all rounds the seat was at the table with money, those it sat out by choice included. The \
+             Betting sheet has the rounds played and the net of those.",
+        );
+        sheet.insert_note(0, col, &note.set_width(260).set_height(80))?;
     }
     Ok(())
 }
@@ -132,6 +150,9 @@ fn write_overview_sheet(
         "Net/Shoe 95% CI Upper",
     ];
     write_header_row(sheet, 0, &headers)?;
+    if allows_sitting_out(manifest) {
+        note_table_rounds(sheet, &[2, 5, 8, 9, 10])?;
+    }
 
     let pct = pct_fmt();
     let d6 = dec6_fmt();
@@ -140,13 +161,14 @@ fn write_overview_sheet(
         let row = (i + 1) as u32;
         let ms = &manifest.seats[i];
         let total_hands = acc.total_hands.max(1) as f64;
+        let net = acc.table_net(); // [FR-BET-016]
 
         sheet.write_number(row, 0, i as f64)?;
         sheet.write_string(row, 1, &ms.strategy_id)?;
-        sheet.write_number(row, 2, acc.total_rounds as f64)?;
+        sheet.write_number(row, 2, acc.table_rounds() as f64)?;
         sheet.write_number(row, 3, acc.total_hands as f64)?;
         sheet.write_number_with_format(row, 4, acc.total_wagered, &dec4_fmt())?;
-        sheet.write_number_with_format(row, 5, acc.net.mean, &d6)?;
+        sheet.write_number_with_format(row, 5, net.mean, &d6)?;
 
         // Return/initial bet: total net / total initial bets [FR-BET-008]
         let return_per_bet = acc.net.mean / acc.mean_initial_bet();
@@ -160,10 +182,10 @@ fn write_overview_sheet(
         };
         sheet.write_number_with_format(row, 7, return_per_wagered, &d6)?;
 
-        sheet.write_number_with_format(row, 8, acc.net.std_dev(), &d6)?;
+        sheet.write_number_with_format(row, 8, net.std_dev(), &d6)?;
         let ci_half = acc.mean_net_ci_half();
-        sheet.write_number_with_format(row, 9, acc.net.mean - ci_half, &d6)?;
-        sheet.write_number_with_format(row, 10, acc.net.mean + ci_half, &d6)?;
+        sheet.write_number_with_format(row, 9, net.mean - ci_half, &d6)?;
+        sheet.write_number_with_format(row, 10, net.mean + ci_half, &d6)?;
 
         // Outcome rates (per hand)
         sheet.write_number_with_format(row, 11, acc.wins as f64 / total_hands, &pct)?;
@@ -228,7 +250,17 @@ fn write_betting_sheet(
         // [FR-BET-010]
         headers.extend(["Mean Net ($)", "Mean Initial Bet ($)", "Mean Drawdown ($)"].map(String::from));
     }
+    // [FR-BET-016]
+    let sit_out_col = headers.len() as u16;
+    let sit_out = allows_sitting_out(manifest);
+    if sit_out {
+        headers.extend(["Rounds Played", "Rounds Sat Out", "Share Played", "Net/Round Played"].map(String::from));
+        headers.extend(["Net/Round Played CI Lower", "Net/Round Played CI Upper"].map(String::from));
+    }
     write_header_row(sheet, 0, &headers.iter().map(String::as_str).collect::<Vec<_>>())?;
+    if sit_out {
+        note_table_rounds(sheet, &[2, 7, 10])?;
+    }
 
     let (d6, d4, pct) = (dec6_fmt(), dec4_fmt(), pct_fmt());
     for (i, acc) in seats.iter().enumerate() {
@@ -236,7 +268,7 @@ fn write_betting_sheet(
         let sessions = &acc.sessions;
         sheet.write_number(row, 0, i as f64)?;
         sheet.write_string(row, 1, &manifest.seats[i].strategy_id)?;
-        sheet.write_number(row, 2, acc.total_rounds as f64)?;
+        sheet.write_number(row, 2, acc.table_rounds() as f64)?;
         if acc.total_rounds > 0 {
             sheet.write_number_with_format(row, 3, acc.mean_initial_bet(), &d6)?;
         }
@@ -250,11 +282,18 @@ fn write_betting_sheet(
         write_estimate(sheet, row, 15, sessions.risk_of_ruin(), &pct)?;
         write_estimate(sheet, row, 18, sessions.mean_drawdown(), &d4)?;
         if let Some(per_unit) = dollars {
-            sheet.write_number_with_format(row, 21, acc.net.mean * per_unit, &d4)?;
+            sheet.write_number_with_format(row, 21, acc.table_net().mean * per_unit, &d4)?;
             sheet.write_number_with_format(row, 22, acc.mean_initial_bet() * per_unit, &d4)?;
             if let Some(drawdown) = sessions.mean_drawdown() {
                 sheet.write_number_with_format(row, 23, drawdown.value * per_unit, &d4)?;
             }
+        }
+        if sit_out {
+            let share = acc.total_rounds as f64 / acc.table_rounds().max(1) as f64;
+            sheet.write_number(row, sit_out_col, acc.total_rounds as f64)?;
+            sheet.write_number(row, sit_out_col + 1, acc.rounds_sat_out as f64)?;
+            sheet.write_number_with_format(row, sit_out_col + 2, share, &pct)?;
+            write_estimate(sheet, row, sit_out_col + 3, acc.net_per_round_played(), &d6)?;
         }
     }
     for c in 0..headers.len() as u16 {
@@ -521,13 +560,15 @@ fn write_action_ev_sheet(
 }
 
 /// Count_buckets sheet: return per initial bet, and the bets, by integer
-/// true-count bucket. [FR-IO-013] [FR-IO-021]
+/// true-count bucket, and where seats may sit out how often they did. [FR-IO-013]
+/// [FR-IO-021] [FR-BET-016]
 fn write_count_buckets_sheet(
     workbook: &mut Workbook,
     excel_accumulators: &[ExcelAccumulator],
     manifest: &Manifest,
 ) -> Result<(), IoError> {
-    const COLUMNS: usize = 4; // per seat
+    let sit_out = allows_sitting_out(manifest);
+    let columns = 4 + sit_out as usize; // per seat
     let sheet = workbook.add_worksheet();
     sheet.set_name("Count_buckets")?;
 
@@ -537,7 +578,7 @@ fn write_count_buckets_sheet(
     // Collect all unique TC buckets across all seats.
     let mut all_buckets: Vec<i16> = excel_accumulators
         .iter()
-        .flat_map(|ea| ea.count_buckets.keys().copied())
+        .flat_map(|ea| ea.count_buckets.keys().chain(ea.count_sat_out.keys()).copied())
         .collect();
     all_buckets.sort();
     all_buckets.dedup();
@@ -545,9 +586,9 @@ fn write_count_buckets_sheet(
     // Header
     sheet.write_string_with_format(0, 0, "TC Bucket", &hdr)?;
     for (i, ms) in manifest.seats.iter().enumerate() {
-        let mean_col = (1 + i * COLUMNS) as u16;
-        let ci_col = (2 + i * COLUMNS) as u16;
-        let n_col = (3 + i * COLUMNS) as u16;
+        let mean_col = (1 + i * columns) as u16;
+        let ci_col = (2 + i * columns) as u16;
+        let n_col = (3 + i * columns) as u16;
         sheet.write_string_with_format(
             0,
             mean_col,
@@ -562,6 +603,9 @@ fn write_count_buckets_sheet(
         )?;
         sheet.write_string_with_format(0, n_col, format!("S{} N", i), &hdr)?;
         sheet.write_string_with_format(0, n_col + 1, format!("S{} Mean Bet", i), &hdr)?;
+        if sit_out {
+            sheet.write_string_with_format(0, n_col + 2, format!("S{} N Sat Out", i), &hdr)?;
+        }
     }
 
     for (r, &bucket) in all_buckets.iter().enumerate() {
@@ -569,9 +613,9 @@ fn write_count_buckets_sheet(
         sheet.write_number(row, 0, bucket as f64)?;
 
         for (i, ea) in excel_accumulators.iter().enumerate() {
-            let mean_col = (1 + i * COLUMNS) as u16;
-            let ci_col = (2 + i * COLUMNS) as u16;
-            let n_col = (3 + i * COLUMNS) as u16;
+            let mean_col = (1 + i * columns) as u16;
+            let ci_col = (2 + i * columns) as u16;
+            let n_col = (3 + i * columns) as u16;
 
             if let Some(acc) = ea.count_buckets.get(&bucket) {
                 if acc.count > 0 {
@@ -581,14 +625,18 @@ fn write_count_buckets_sheet(
                     sheet.write_number_with_format(row, n_col + 1, ea.count_bets[&bucket].mean, &d6)?;
                 }
             }
+            if sit_out {
+                let rounds = ea.count_sat_out.get(&bucket).copied().unwrap_or(0);
+                sheet.write_number(row, n_col + 2, rounds as f64)?;
+            }
         }
     }
 
     // Set column widths
     sheet.set_column_width(0, 12)?;
     for i in 0..manifest.seats.len() {
-        for offset in 0..COLUMNS {
-            sheet.set_column_width((1 + i * COLUMNS + offset) as u16, 16)?;
+        for offset in 0..columns {
+            sheet.set_column_width((1 + i * columns + offset) as u16, 16)?;
         }
     }
 
@@ -602,6 +650,8 @@ pub struct SweepSheetPoint<'a> {
     pub params: &'a [(String, String)],
     pub strategy_ids: &'a [String],
     pub seats: &'a [SeatAccumulator],
+    /// The table lets seats sit out. [FR-BET-016]
+    pub sit_out: bool,
 }
 
 /// Write the workbook for a whole sweep: `Sweep` and `Config`. [FR-IO-015]
@@ -648,10 +698,17 @@ fn write_sweep_sheet(
         "Mean Drawdown",
     ];
     headers.extend(metrics);
+    let first_metric = 1 + keys.len() as u16;
+    let sit_out = points.iter().any(|p| p.sit_out);
+    if sit_out {
+        headers.push("Rounds Sat Out");
+    }
     write_header_row(sheet, 0, &headers)?;
+    if sit_out {
+        note_table_rounds(sheet, &[first_metric + 2, first_metric + 5, first_metric + 10])?;
+    }
 
     let d6 = dec6_fmt();
-    let first_metric = 1 + keys.len() as u16;
     let mut row = 1u32;
     for p in points {
         for (seat, acc) in p.seats.iter().enumerate() {
@@ -672,9 +729,12 @@ fn write_sweep_sheet(
             let value = |e: Option<Estimate>| e.map(|e| e.value);
             sheet.write_number(row, c, seat as f64)?;
             sheet.write_string(row, c + 1, &p.strategy_ids[seat])?;
-            sheet.write_number(row, c + 2, acc.total_rounds as f64)?;
+            sheet.write_number(row, c + 2, acc.table_rounds() as f64)?;
             sheet.write_number_with_format(row, c + 4, per_wagered, &d6)?;
-            sheet.write_number_with_format(row, c + 5, acc.net.std_dev(), &d6)?;
+            sheet.write_number_with_format(row, c + 5, acc.table_net().std_dev(), &d6)?;
+            if sit_out {
+                sheet.write_number(row, c + 13, acc.rounds_sat_out as f64)?;
+            }
             // The interval counts the spread of the bets as well as of the nets.
             // [FR-IO-021]
             let ret = acc.return_per_initial_bet();

@@ -44,6 +44,7 @@ fn fingerprint(result: &bj_sim::ExperimentResult) -> Vec<u64> {
         welford(&mut out, &a.net);
         out.extend([
             a.total_rounds,
+            a.rounds_sat_out,
             a.total_hands,
             a.total_wagered.to_bits(),
             a.wins,

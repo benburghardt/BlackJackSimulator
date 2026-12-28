@@ -77,7 +77,13 @@ pub struct Stake {
 impl Stake {
     /// One unit, from unlimited funds.
     pub const UNIT: Self = Stake { bet: 1.0, bankroll: f64::INFINITY };
+    /// A ruined seat's. One that sits out by choice keeps its bankroll.
     pub const SIT_OUT: Self = Stake { bet: 0.0, bankroll: 0.0 };
+
+    /// Whether the seat has money and still bets nothing. [FR-BET-015]
+    pub fn sits_out_by_choice(&self) -> bool {
+        self.bet == 0.0 && self.bankroll > 0.0
+    }
 }
 
 /// Result of a completed round.

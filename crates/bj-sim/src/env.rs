@@ -37,6 +37,8 @@ pub struct BetOffer {
     pub view: BetView,
     /// The most units the table and the bankroll allow; the least is the table's.
     pub highest: u32,
+    /// Whether a bet of 0 is legal too. [FR-RUN-022]
+    pub may_sit_out: bool,
     /// Rounds left of the session, this one included.
     pub rounds_left: u32,
 }
@@ -85,7 +87,14 @@ pub struct AgentEnv {
     pub skipped_net: f64,
     /// The same per initial bet of each round. [FR-RUN-017]
     pub skipped_return: f64,
+    /// Rounds the agent's bettor sat out by choice. Cumulative since `new`.
+    /// [FR-RUN-022]
+    pub sat_out_rounds: u64,
 }
+
+/// A bettor that has sat out so many rounds in a row waits for a count that does
+/// not come. [FR-RUN-022]
+const MAX_SAT_OUT_IN_A_ROW: u64 = 1_000_000;
 
 impl AgentEnv {
     /// Build an environment with the default table limits and unlimited funds.
@@ -175,6 +184,7 @@ impl AgentEnv {
             skipped_rounds: 0,
             skipped_net: 0.0,
             skipped_return: 0.0,
+            sat_out_rounds: 0,
         })
     }
 
@@ -205,8 +215,14 @@ impl AgentEnv {
                 bankroll.session_rounds
             )));
         }
+        self.betting.hand_over_bets(self.agent_seat)?;
         self.asks_bets = true;
         Ok(self)
+    }
+
+    /// Whether the table lets seats sit out rounds. [FR-RUN-022]
+    pub fn allows_sitting_out(&self) -> bool {
+        self.betting.allows_sitting_out()
     }
 
     /// The table's bet limits.
@@ -226,7 +242,8 @@ impl AgentEnv {
     ///
     /// A round in progress is abandoned: its bets go back to the seats' bankrolls
     /// and it does not count toward a session. Rounds the agent sits out, ruined,
-    /// are played without it until the session ends. [FR-BET-006]
+    /// are played without it until the session ends. So are those its bettor sits out
+    /// by choice, which are counted in `sat_out_rounds`. [FR-BET-006] [FR-RUN-022]
     ///
     /// Rounds that end without an agent
     /// decision are counted in `skipped_rounds` / `skipped_net`.
@@ -236,6 +253,7 @@ impl AgentEnv {
             return Err(SimError::Config("the agent chooses its bets; call start_session()".into()));
         }
         self.pending = None;
+        let mut sat_out = 0;
         loop {
             self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut ());
             let step = self.betting.begin_round(&mut self.table, &mut ());
@@ -246,6 +264,16 @@ impl AgentEnv {
                         self.skipped_rounds += 1;
                         self.skipped_net += reward;
                         self.skipped_return += reward / result.seats[self.agent_seat].bet;
+                        sat_out = 0;
+                    } else if self.betting.stakes()[self.agent_seat].sits_out_by_choice() {
+                        self.sat_out_rounds += 1;
+                        sat_out += 1;
+                        if sat_out == MAX_SAT_OUT_IN_A_ROW {
+                            return Err(SimError::Config(format!(
+                                "the agent's bettor sat out {sat_out} rounds in a row, so it may never bet; \
+                                 give it settings that find an edge at this table, or remove sit_out"
+                            )));
+                        }
                     }
                 }
             }
@@ -282,7 +310,8 @@ impl AgentEnv {
                 self.pending_bet = Some(highest);
                 let (_, round) = self.betting.session_position().expect("checked in asking_bets");
                 let rounds = self.betting.session_rounds().expect("checked in asking_bets");
-                return Ok(BetOffer { view, highest, rounds_left: rounds - round });
+                let may_sit_out = self.betting.may_sit_out_now();
+                return Ok(BetOffer { view, highest, may_sit_out, rounds_left: rounds - round });
             }
             let step = self.betting.begin_round(&mut self.table, &mut ());
             self.advance(step)?;
@@ -290,15 +319,22 @@ impl AgentEnv {
     }
 
     /// Place the bet asked for and deal. An illegal one leaves the question open.
-    /// The round can be over at once. [FR-RUN-021]
+    /// The round can be over at once. A bet of 0, where it is legal, sits the round
+    /// out: the others play it. [FR-RUN-021] [FR-RUN-022]
     pub fn bet(&mut self, units: u32) -> Result<EnvStep, SimError> {
         let highest = self.pending_bet.ok_or_else(|| {
             SimError::Config(format!("a bet of {units} is not legal now: no bet is asked for"))
         })?;
         let lowest = self.limits().min;
-        if !(lowest..=highest).contains(&units) {
+        let may_sit_out = self.betting.may_sit_out_now();
+        if !(lowest..=highest).contains(&units) && !(units == 0 && may_sit_out) {
+            let none = match (may_sit_out, self.betting.allows_sitting_out()) {
+                (true, _) => ", or 0 to sit out",
+                (false, true) => "; no other seat has the money to play on, so sitting out is not possible now",
+                (false, false) => "",
+            };
             return Err(SimError::Config(format!(
-                "a bet of {units} is not legal here; legal: {lowest} to {highest} units"
+                "a bet of {units} is not legal here; legal: {lowest} to {highest} units{none}"
             )));
         }
         self.pending_bet = None;
@@ -669,6 +705,76 @@ mod tests {
             // In mid-round.
             assert_eq!(shown(env.start_session().unwrap()), first, "a full shoe and bankroll");
         }
+    }
+
+    /// Betting 0 plays the round without the agent, and the session still ends.
+    /// [FR-RUN-022] [FR-BET-015]
+    #[test]
+    fn an_agent_may_sit_out_while_another_seat_plays() {
+        let bankroll = Some(crate::BankrollConfig { units: 20, session_rounds: 60 });
+        let config = BettingConfig { bankroll, sit_out: true, ..BettingConfig::default() };
+        let make = |others: &[SeatConfig], config| {
+            let seats = [&[seat("agent")], others].concat();
+            AgentEnv::with_betting(Rules::default(), seats.clone(), config, 4).and_then(|e| e.asking_bets(&seats))
+        };
+        let error = make(&[], config).err().unwrap().to_string();
+        assert!(error.contains("no other seat always plays"), "{error}");
+        make(&[], BettingConfig { sit_out: false, ..config }).unwrap();
+
+        let mut other = seat("random");
+        other.params.insert("bettor".into(), toml::from_str::<toml::Value>("type = 'flat'\nunits = 2").unwrap());
+        let mut env = make(&[other], config).unwrap();
+        let (mut watched, mut forced) = (0, 0);
+        for _ in 0..50 {
+            let mut offer = Some(env.start_session().unwrap());
+            let mut rounds = 0;
+            while let Some(shown) = offer {
+                rounds += 1;
+                let before = env.bankroll();
+                let step = if shown.may_sit_out {
+                    watched += 1;
+                    let EnvStep::Done { reward, result, .. } = env.bet(0).unwrap() else { panic!("asked for a play") };
+                    assert_eq!((reward, env.bankroll()), (0.0, before));
+                    assert!(result.seats[0].hands.is_empty() && !result.seats[1].hands.is_empty());
+                    assert!(result.dealer_cards.len() >= 2);
+                    None
+                } else {
+                    forced += 1;
+                    let error = env.bet(0).unwrap_err().to_string();
+                    assert!(error.contains("no other seat has the money"), "{error}");
+                    Some(env.bet(1).unwrap())
+                };
+                if let Some(mut step) = step {
+                    while let EnvStep::Decision(_) = step {
+                        step = env.step(Action::Stand).unwrap();
+                    }
+                }
+                offer = env.next_bet().unwrap();
+            }
+            assert!(rounds == 60 || env.bankroll() < 1.0);
+        }
+        assert!(watched > 100 && forced > 100, "{watched} watched, {forced} forced");
+    }
+
+    /// Without `asking_bets` the seat's own bettor may sit out. [FR-RUN-022]
+    #[test]
+    fn rounds_the_agents_bettor_sits_out_are_counted() {
+        let config = BettingConfig { sit_out: true, ..BettingConfig::default() };
+        let env = |first: i64| {
+            let mut agent = seat("agent");
+            let bettor = format!("type = 'spread'\nunits = 0\nsteps = [[{first}, 3]]");
+            agent.params.insert("bettor".into(), toml::from_str::<toml::Value>(&bettor).unwrap());
+            AgentEnv::with_betting(Rules::default(), vec![agent, seat("basic_computed")], config, 4).unwrap()
+        };
+        let mut patient = env(2);
+        for _ in 0..200 {
+            let obs = patient.reset().unwrap();
+            assert!(obs.features.initial_bet == 3.0);
+            while let EnvStep::Decision(_) = patient.step(Action::Stand).unwrap() {}
+        }
+        assert!(patient.sat_out_rounds > 400, "{}", patient.sat_out_rounds);
+        let error = env(1000).reset().err().unwrap().to_string();
+        assert!(error.contains("1000000 rounds in a row"), "{error}");
     }
 
     /// [FR-RUN-021]

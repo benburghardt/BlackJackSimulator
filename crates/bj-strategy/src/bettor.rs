@@ -53,8 +53,15 @@ impl Clone for Box<dyn Bettor> {
 /// the bets follow from what the bettor was told since then. [NFR-BET-001]
 pub trait Bettor: Send + CloneBettor {
     /// The bet for the next round, in units. The driver moves it into the table
-    /// limits, and down to what the bankroll covers.
+    /// limits, and down to what the bankroll covers. 0 sits the round out where
+    /// the table allows that, and is raised to the minimum elsewhere. [FR-BET-015]
     fn bet(&mut self, view: &BetView) -> u32;
+
+    /// Whether `bet` can be 0. Other seats rely on one that says no to keep the
+    /// cards coming. [FR-BET-015]
+    fn may_sit_out(&self) -> bool {
+        false
+    }
 
     /// The bet it wants every round, if that never changes. An oracle planning a
     /// bankroll must know its bets in advance (`FR-BET-011`).
@@ -96,7 +103,7 @@ impl Bettor for FlatBettor {
 /// Bets by the Hi-Lo true count. [FR-BET-003]
 #[derive(Debug, Clone)]
 pub struct SpreadBettor {
-    /// The bet below the first step.
+    /// The bet below the first step; 0 sits those rounds out. [FR-BET-015]
     base: u32,
     /// (true count, bet) from the lowest count up. A step holds from its count
     /// until the next one's.
@@ -117,6 +124,10 @@ impl Bettor for SpreadBettor {
     fn bet(&mut self, view: &BetView) -> u32 {
         let reached = self.steps.iter().rev().find(|(count, _)| view.true_count >= *count);
         reached.map_or(self.base, |&(_, units)| units)
+    }
+
+    fn may_sit_out(&self) -> bool {
+        self.base == 0
     }
 }
 
@@ -148,10 +159,17 @@ impl Bettor for KellyBettor {
             cards => view.running_count as f64 * 52.0 / cards as f64,
         };
         let edge = self.base_edge + self.edge_per_count * count;
+        if edge <= 0.0 {
+            return 0;
+        }
         let units = self.fraction * view.bankroll * edge / Self::VARIANCE;
-        // Float error must not take a unit off a bet that comes out whole. A
-        // negative bet becomes 0, which the driver raises to the minimum.
-        (units + 1e-9).floor() as u32
+        // Float error must not take a unit off a bet that comes out whole. A share
+        // below one unit is still a bet: only no edge is worth sitting out.
+        ((units + 1e-9).floor() as u32).max(1)
+    }
+
+    fn may_sit_out(&self) -> bool {
+        true
     }
 }
 
@@ -215,10 +233,19 @@ mod tests {
     }
 
     #[test]
+    fn fr_bet_015_only_bettors_that_can_bet_nothing_say_so() {
+        let mut from_one = SpreadBettor::new(0, vec![(1.0, 1), (2.0, 5)]);
+        assert_eq!([0.9, 1.0, 2.0].map(|count| from_one.bet(&view(100.0, count))), [0, 1, 5]);
+        assert!(from_one.may_sit_out() && KellyBettor::default().may_sit_out());
+        assert!(!SpreadBettor::new(1, vec![]).may_sit_out());
+        assert!(!FlatBettor::new(1).may_sit_out() && !MartingaleBettor::new(1, 12).may_sit_out());
+    }
+
+    #[test]
     fn fr_bet_004_kelly_bets_the_fraction_of_bankroll_times_edge_over_variance() {
         let mut half = KellyBettor::default();
         // 1000 x (-0.5% + 0.5% x count) / 1.32 / 2
-        for (half_count, bet) in [(-6, 0), (2, 0), (3, 0), (4, 1), (6, 3), (8, 5), (10, 7), (14, 11)] {
+        for (half_count, bet) in [(-6, 0), (2, 0), (3, 1), (4, 1), (6, 3), (8, 5), (10, 7), (14, 11)] {
             assert_eq!(half.bet(&counted(1000.0, half_count, 104)), bet, "true count {half_count} / 2");
         }
         // The note in FR-BET-004: at 200 units, no more than the minimum until about +7.

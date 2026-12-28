@@ -364,7 +364,14 @@ fn play_chunk(
                     // Accumulate per-seat results.
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         if seat_result.hands.is_empty() {
-                            continue; // sat out
+                            // Out by choice, not ruined. [FR-BET-016]
+                            if betting.stakes()[seat_idx].sits_out_by_choice() {
+                                accumulators[seat_idx].rounds_sat_out += 1;
+                                if let Some(ref mut ea) = excel_accumulators {
+                                    *ea[seat_idx].count_sat_out.entry(tc_bucket).or_default() += 1;
+                                }
+                            }
+                            continue;
                         }
                         let acc = &mut accumulators[seat_idx];
                         acc.net.push(seat_result.total_net);

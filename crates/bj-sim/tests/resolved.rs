@@ -146,7 +146,7 @@ fn every_section_is_complete() {
     let keys = |section: &str| table[section].as_table().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(keys("experiment"), ["chunk_rounds", "name", "rounds", "seed", "threads"]);
     assert_eq!(keys("rules").len(), Table::try_from(bj_core::Rules::default()).unwrap().len());
-    assert_eq!(keys("betting"), ["max_bet", "min_bet"]);
+    assert_eq!(keys("betting"), ["max_bet", "min_bet", "sit_out"]);
     assert_eq!(keys("bankroll"), ["session_rounds", "units"]);
     assert_eq!(
         keys("output"),
