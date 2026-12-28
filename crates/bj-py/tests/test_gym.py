@@ -1,7 +1,12 @@
-"""The Gymnasium environment. Skipped without the ``gym`` extra. [FR-RUN-017]"""
+"""The Gymnasium environment. Skipped without the ``gym`` extra. [FR-RUN-017] [FR-RUN-021]"""
 
+import contextlib
+import hashlib
 import importlib.util
+import io
 import math
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -211,6 +216,298 @@ class GymTests(unittest.TestCase):
             run = bjsim.run(path).summary.iloc[0]
         error = run["std_dev"] / math.sqrt(rounds)
         self.assertLess(abs(mean - run["mean_net"]), 4 * error, f"{mean} and {run['mean_net']}")
+
+    def test_without_choose_bets_nothing_changed(self):
+        """The hashes are those of commit 75cfe0b, before agents could bet: spaces,
+        observations, rewards and infos of 1,500 rounds each. [FR-RUN-021]"""
+        spread = {
+            "rules": EARLY,
+            "seats": [{"strategy": "book_card"}, {"strategy": "agent", "bettor": "spread"}],
+            "bankroll": {"units": 30, "session_rounds": 50},
+        }
+        for kwargs, expected in [
+            ({}, "0dffa39f9116200f733f0c75548f1ce940b1dccabfe4c4c889cab021c443d12c"),
+            (spread, "d9af1da5543809530e5a8bccb264df8d660940dc10ffb7d9f29adbebe3690636"),
+        ]:
+            self.assertEqual(self.digest(**kwargs), expected)
+            self.assertEqual(self.digest(**kwargs, choose_bets=False), expected)
+
+    @staticmethod
+    def digest(**kwargs):
+        env = gymnasium.make("bjsim/Blackjack-v0", **kwargs)
+        seen = hashlib.sha256()
+        for name, s in [*env.observation_space.items(), ("action", env.action_space)]:
+            limits = (int(s.n),) if hasattr(s, "n") else (s.shape, str(s.dtype), float(s.low.min()), float(s.high.max()))
+            seen.update(repr((name, limits)).encode())
+
+        def add(obs, *numbers, info):
+            for name in sorted(obs):
+                seen.update(name.encode() + np.asarray(obs[name]).tobytes())
+            info = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in info.items()}
+            seen.update(repr((numbers, sorted(info.items()))).encode())
+            return np.flatnonzero(info["action_mask"])
+
+        turn = 0
+        for i in range(1500):
+            obs, info = env.reset(seed=i if i % 500 == 0 else None)
+            legal, done = add(obs, info=info), False
+            while not done:
+                turn = turn * 31 % 1009 + 1
+                *result, info = env.step(int(legal[turn % len(legal)]))
+                legal, done = add(*result, info=info), result[2]
+        return seen.hexdigest()
+
+
+@unittest.skipUnless(HAS_GYM, "needs the gym extra")
+class ChooseBetsTests(unittest.TestCase):
+    """[FR-RUN-021]"""
+
+    BET_KIND = 4
+
+    def is_bet(self, obs):
+        return obs["decision_kind"] == self.BET_KIND
+
+    def test_passes_gymnasiums_checker_with_legal_actions(self):
+        gymnasium.register(id="bjsim-test/CheckedBets-v0", entry_point=Checked)
+        for kwargs in ({}, {"rules": EARLY, "betting": {"min_bet": 2, "max_bet": 40}, "bankroll": {"units": 20}}):
+            env = gymnasium.make("bjsim-test/CheckedBets-v0", choose_bets=True, **kwargs).unwrapped
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                check_env(env)
+
+    def test_random_sessions_add_up_and_end_as_they_should(self):
+        env = gymnasium.make(
+            "bjsim/Blackjack-v0", choose_bets=True, rules=EARLY, bankroll={"units": 40, "session_rounds": 60},
+            seats=[{"strategy": "random", "bettor": "spread"}, {"strategy": "agent"}],
+        )
+        env.action_space.seed(1)
+        ends = set()
+        for i in range(100):
+            obs, info = env.reset(seed=1 if i == 0 else None)
+            self.assertTrue(self.is_bet(obs))
+            self.assertEqual((obs["bankroll_start"][0], obs["rounds_left"][0], info["bankroll"]), (40, 60, 40))
+            total, rounds, done = 0.0, 0, False
+            while not done:
+                self.assertIn(obs, env.observation_space)
+                self.assertTrue((obs["allowed_mask"] == info["action_mask"]).all())
+                self.assertEqual((obs["min_bet"][0], obs["max_bet"][0]), (1, 12))
+                self.assertEqual(obs["rounds_left"][0], 60 - rounds)
+                legal = np.flatnonzero(info["action_mask"])
+                if self.is_bet(obs):
+                    self.assertEqual(list(legal), list(range(11, 11 + min(12, int(info["bankroll"])))))
+                else:
+                    self.assertLess(legal[-1], 11)
+                obs, reward, done, truncated, info = env.step(env.action_space.sample(info["action_mask"]))
+                self.assertFalse(truncated)
+                if "net" in info:
+                    rounds += 1
+                    total += reward
+                    self.assertEqual(reward, info["net"])
+                    self.assertAlmostEqual(info["bankroll"], 40 + total, 6)
+                else:
+                    self.assertEqual(reward, 0)
+                    self.assertEqual(list(info), ["action_mask", "bankroll"], "nothing about the cards before the end")
+            self.assertEqual(info["ruined"], info["bankroll"] < 1)
+            self.assertTrue(info["ruined"] or rounds == 60)
+            self.assertFalse(info["action_mask"].any())
+            ends.add(info["ruined"])
+            with self.assertRaises(ValueError):
+                env.step(11)
+        self.assertEqual(ends, {True, False})
+
+    def test_illegal_actions_raise_and_leave_the_decision_open(self):
+        env = bjsim.gym.BlackjackEnv(choose_bets=True, betting={"min_bet": 2}, bankroll={"units": 7})
+        with self.assertRaises(gymnasium.error.ResetNeeded):
+            env.step(12)
+        _, info = env.reset(seed=5)
+        kinds = set()
+        for _ in range(3):
+            self.assertEqual(len(info["action_mask"]), env.action_space.n)
+            for action in [-1, env.action_space.n, *np.flatnonzero(info["action_mask"] == 0)]:
+                with self.assertRaises(ValueError):
+                    env.step(action)
+            action = np.flatnonzero(info["action_mask"])[0]
+            kinds.add(action > bjsim.gym.BET)
+            _, _, _, _, info = env.step(action)
+        self.assertEqual(kinds, {True, False})
+
+    def test_an_action_must_be_an_integer(self):
+        env = bjsim.gym.BlackjackEnv(choose_bets=True)
+        env.reset(seed=1)
+        for action in (12.9, 12.0, np.float64(12), "12", None, [12]):
+            with self.assertRaisesRegex(TypeError, "not an integer"):
+                env.step(action)
+        for action in (12, np.int64(12), np.uint8(12)):
+            env.reset(seed=1)
+            obs, _, _, _, info = env.step(action)
+            # In `info` if the round ended with the deal.
+            self.assertEqual(info.get("initial_bet", obs["initial_bet"][0]), 2)
+
+    def test_the_options_that_make_no_sense_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "bettor"):
+            bjsim.gym.BlackjackEnv(choose_bets=True, seats=[{"strategy": "agent", "bettor": "spread"}])
+        with self.assertRaisesRegex(ValueError, "hole card"):
+            bjsim.gym.BlackjackEnv(choose_bets=True, seats=[{"strategy": "agent"}, {"strategy": "oracle_hole"}])
+
+    def test_a_bet_is_asked_for_knowing_only_the_cards_shown(self):
+        """At a table of its own the agent has seen every card that left the shoe, so
+        each bet's observation can be worked out from those and the money alone."""
+        env = bjsim.gym.BlackjackEnv(choose_bets=True, bankroll={"units": 100_000, "session_rounds": 400})
+        full = np.array([24] * 9 + [96])
+        rng = np.random.default_rng(3)
+        firsts, shuffles = set(), 0
+        for seed in range(10):
+            obs, info = env.reset(seed=seed)
+            firsts.add(b"".join(np.asarray(obs[name]).tobytes() for name in sorted(obs)))
+            unseen, done, rounds, dealt = full.copy(), False, 0, 0
+            while not done:
+                if self.is_bet(obs):
+                    if obs["cards_remaining"][0] > dealt and rounds:
+                        unseen = full.copy()
+                        shuffles += 1
+                    dealt = obs["cards_remaining"][0]
+                    high, low = unseen[[0, 9]].sum(), unseen[1:6].sum()
+                    rc = int(high - low)
+                    left = float(dealt)
+                    expected = {
+                        **env._zeros(),
+                        "decision_kind": 4,
+                        "bankroll_start": info["bankroll"],
+                        "rc": rc,
+                        "tc": np.float32(rc) / (np.float32(left) / np.float32(52)),
+                        "cards_remaining": left,
+                        "remaining_by_rank": unseen,
+                        "min_bet": 1,
+                        "max_bet": 12,
+                        "rounds_left": 400 - rounds,
+                    }
+                    expected["allowed_mask"][11:] = 1
+                    # The burned card is unseen too, so only the cards left tell of it.
+                    self.assertEqual(unseen.sum() - left, 1)
+                    for name, value in obs.items():
+                        np.testing.assert_allclose(value.ravel(), np.ravel(expected[name]), 1e-6, err_msg=name)
+                obs, _, done, _, info = env.step(rng.choice(np.flatnonzero(info["action_mask"])))
+                if "net" in info:
+                    rounds += 1
+                    for card in [*info["dealer_cards"], *(c for h in info["hands"] for c in h["cards"])]:
+                        unseen[card - 1] -= 1
+        self.assertEqual(len(firsts), 1, "nothing tells one shuffled shoe from another")
+        self.assertGreater(shuffles, 50)
+
+    def test_reset_in_mid_session_starts_a_new_one(self):
+        env = bjsim.gym.BlackjackEnv(choose_bets=True)
+        env.reset(seed=1)
+        for steps in range(8):
+            _, info = env.reset()
+            for _ in range(steps):
+                _, _, _, _, info = env.step(np.flatnonzero(info["action_mask"])[-1])
+            obs, info = env.reset()
+            self.assertTrue(self.is_bet(obs))
+            self.assertEqual((info["bankroll"], obs["rounds_left"][0], obs["remaining_by_rank"].sum()), (200, 500, 312))
+
+    def test_vector_environments_restart_sessions_on_their_own(self):
+        kwargs = {"choose_bets": True, "bankroll": {"units": 12, "session_rounds": 10}}
+        for mode in ("sync", "async"):
+            envs = gymnasium.make_vec("bjsim/Blackjack-v0", 3, vectorization_mode=mode, **kwargs)
+            self.addCleanup(envs.close)
+            singles = [bjsim.gym.BlackjackEnv(**kwargs) for _ in range(3)]
+            obs, _ = envs.reset(seed=7)
+            for i, env in enumerate(singles):
+                env.reset(seed=7 + i)
+            over, ends = np.zeros(3, bool), 0
+            for _ in range(200):
+                # The step after an end only resets, whatever the action.
+                actions = [np.flatnonzero(m)[-1] if m.any() else 0 for m in obs["allowed_mask"]]
+                obs, rewards, terminated, truncated, _ = envs.step(np.array(actions))
+                for i, env in enumerate(singles):
+                    if over[i]:
+                        (one, _), reward, done = env.reset(), 0, False
+                    else:
+                        one, reward, done, _, _ = env.step(actions[i])
+                    self.assertEqual((rewards[i], terminated[i]), (reward, done))
+                    for name in one:
+                        np.testing.assert_array_equal(obs[name][i], one[name], err_msg=name)
+                self.assertFalse(truncated.any())
+                over = terminated
+                ends += terminated.sum()
+            self.assertGreater(ends, 10)
+
+    @unittest.skipUnless(HAS_PARQUET, "needs the parquet extra")
+    def test_the_bets_and_plays_of_a_run_give_its_results(self):
+        """The same seed, bets and answers show what the bets and decisions tables
+        record, and pay the same, through ruins and at a table with another seat."""
+        import pandas as pd
+
+        text = (
+            '[experiment]\nname = "t"\nrounds = 3000\nseed = 78\nchunk_rounds = 3000\n'
+            '[rules]\nsurrender = "early_all"\neven_money_offered = true\nresplit_aces = true\n'
+            '[betting]\nmin_bet = 2\nmax_bet = 9\n[bankroll]\nunits = 30\nsession_rounds = 50\n'
+            '[[seats]]\nstrategy = "random"\nbettor = "martingale"\n[[seats]]\nstrategy = "book_card"\n'
+            '[output]\ndecisions = "parquet"\nbets = "parquet"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.toml"
+            path.write_text(text)
+            bjsim.run(path, out=str(Path(tmp) / "out"))
+            bets = pd.read_parquet(Path(tmp) / "out/bets")
+            rows = pd.read_parquet(Path(tmp) / "out/decisions")
+        bets, rows = bets[bets["seat"] == 0], rows[rows["seat"] == 0]
+        shown, played = bjsim.gym.observations(rows), 0
+        env = bjsim.gym.BlackjackEnv(
+            rules=EARLY, choose_bets=True, seats=[{"strategy": "agent"}, {"strategy": "book_card"}],
+            betting={"min_bet": 2, "max_bet": 9}, bankroll={"units": 30, "session_rounds": 50},
+        )
+        ruined = 0
+        for session, its_bets in bets.groupby("session_in_chunk"):
+            obs, _ = env.reset(seed=78 if session == 0 else None)
+            done = False
+            for bet in its_bets.itertuples():
+                self.assertFalse(done)
+                self.assertTrue(self.is_bet(obs))
+                for name in ("min_bet", "max_bet", "bankroll_start", "rounds_left", "remaining_by_rank"):
+                    np.testing.assert_array_equal(obs[name], np.float32(getattr(bet, name)).ravel(), err_msg=name)
+                for name in ("rc", "tc", "cards_remaining"):
+                    self.assertEqual(obs[name][0], np.float32(getattr(bet, f"{name}_start")), name)
+                obs, reward, done, _, info = env.step(bjsim.gym.BET + int(bet.initial_bet))
+                while "net" not in info:
+                    self.assertFalse(obs["allowed_mask"][11:].any(), "no bets")
+                    for name, values in shown.items():
+                        seen = obs[name][:11] if name == "allowed_mask" else obs[name]
+                        np.testing.assert_array_equal(seen, values[played], err_msg=name)
+                    obs, reward, done, _, info = env.step(rows["action"].iloc[played])
+                    played += 1
+                self.assertAlmostEqual(reward, bet.net, 5)
+            self.assertTrue(done)
+            ruined += info["ruined"]
+        self.assertEqual((session, played), (59, len(rows)))
+        self.assertTrue(5 < ruined < 60, ruined)
+
+    def test_the_guides_example_gives_what_the_simulator_does(self):
+        guide = (Path(__file__).resolve().parents[3] / "docs/how-to-use.md").read_text(encoding="utf-8")
+        section = guide.split("### Let the agent choose its bets")[1].split("\n## ")[0]
+        blocks = [re.sub("(?m)^  ", "", b) if b.startswith("  ") else b
+                  for b in re.findall(r"```python\n(.*?)```", section, re.S)]
+        self.assertEqual(len(blocks), 3)
+        scope, out, folder = {}, io.StringIO(), os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+            os.chdir(tmp)
+            try:
+                for block in blocks:
+                    exec(block, scope)
+            finally:
+                os.chdir(folder)
+        mine, simulators = out.getvalue().splitlines()
+        self.assertEqual(mine, simulators)
+        self.assertRegex(mine, r"^-?\d+\.\d units in 100 sessions")
+
+        env = scope["LogGrowth"](gymnasium.make("bjsim/Blackjack-v0", choose_bets=True, bankroll={"units": 50}))
+        for seed in range(5):
+            obs, info = env.reset(seed=seed)
+            growth, done = 0.0, False
+            while not done:
+                obs, reward, done, _, info = env.step(scope["policy"](obs, info["action_mask"]))
+                growth += reward
+            self.assertAlmostEqual(growth, math.log(max(info["bankroll"], 0.1) / 50), 9)
 
 
 if __name__ == "__main__":

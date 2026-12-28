@@ -34,7 +34,7 @@ pub use collector::RoundCollector;
 pub use reference::{FirstPlays, ReferenceCharts};
 pub use excel_aggregator::ExcelAccumulator;
 pub use sweep::{expand_sweep, Expansion, RunOverrides, SweepPoint};
-pub use env::{AgentEnv, AgentObs, EnvStep};
+pub use env::{AgentEnv, AgentObs, BetOffer, EnvStep};
 pub use balance::{BalanceChart, BalanceStretch};
 pub use live::{ChartPlay, LiveEvent, LiveTable, SessionView, TableView};
 pub use replay::{Frame, Player, RunReplay, SeatChart, SeatInfo};

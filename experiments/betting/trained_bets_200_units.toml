@@ -1,0 +1,46 @@
+# Trained bets from a small bankroll: 200 units. Half Kelly hardly leaves the minimum
+# bet, so a larger fraction is set against it and the count spread. The trained player
+# plays them all. [FR-BET-013]
+# Both models play only the rules below: six decks, dealer stands on soft 17, late
+# surrender (the simulator's default is none). A fraction this large suits only a bankroll
+# this small, played for one session: see chapter 8 of docs/how-to-use.md.
+
+[experiment]
+name = "trained_bets_200_units"
+rounds = 200_000_000
+seed = 20261232
+threads = 0
+chunk_rounds = 100_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[betting]
+min_bet = 1
+max_bet = 12
+
+[bankroll]
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 2.5 }
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"seats[0].params.bettor" = [
+    { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 2.5 },
+    { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 0.5 },
+    "spread",
+]

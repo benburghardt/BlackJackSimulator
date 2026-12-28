@@ -69,7 +69,8 @@ minimum, 1 unit by default.
 - An unknown bettor or setting is rejected at load. So is a flat bet outside
   the table limits.
 - The simulator, the viewer and `bjsim.Env` place the same bets. In `Env` the
-  agent only plays: its seat's bettor sets its bets.
+  agent only plays: its seat's bettor sets its bets. In Gymnasium it can choose them
+  itself (`FR-RUN-021`).
 
 ---
 
@@ -233,6 +234,8 @@ Definitions:
 **Constraints:**
 - Estimates carry confidence intervals (SPEC §1.3). For sessions, the
   independent sample is the session, not the round.
+- Mean net, and so N0 and SCORE, is per round played. Rounds that a session misses after
+  ruin do not count, so none of the three shows what ruin costs.
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
 - N0 and SCORE are left blank when the mean net is not positive, a mean of
@@ -374,6 +377,7 @@ by `FR-BET-012` and the current bankroll.
 bets table.
 
 **Depends on:** `FR-BET-012`
+**Decision:** [ADR-0021](../decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
 
 ---
 
@@ -417,7 +421,8 @@ exam once, and passed (± is the 95% interval):
 | Growth per session | 0.926% ± 0.036%, against 0.565% ± 0.025% with `kelly`: 16.0 standard errors |
 | Doubles and splits the seat could not pay for | None. The trained bets never left it with less than 7 more bets at hand; the spread did for 1,341 decisions |
 
-All players of the exam, per 1,000 rounds:
+All players of the exam, per 1,000 rounds, with 1,000 units and by the shipped models'
+rules (six decks, dealer stands on soft 17, late surrender):
 
 | Player | Bets | Net, units | Return per initial bet | Average bet | SD of a round | SCORE | Drawdown per session |
 |---|---|---|---|---|---|---|---|
@@ -448,7 +453,7 @@ there is nothing to pass:
 | SCORE and the other results | 1,000,000,000 | 170200001 to 170200005 |
 | Growth | 500,000,000 | From 170210000, 170211000 and so on to 170214000, one for each 10,000,000 |
 
-It was run once. Per 1,000 rounds, with 95% intervals:
+It was run once, by the exam's rules and bankroll. Per 1,000 rounds, with 95% intervals:
 
 | Bets | Net, units | Return per initial bet | Average bet | SCORE | Growth per session | SCORE of the trained bets above it | Their growth above it |
 |---|---|---|---|---|---|---|---|
@@ -467,9 +472,35 @@ probably flattered the spread.
 
 **With 200 units half Kelly hardly leaves the minimum bet.** In 50 million development
 rounds with a quickly trained model, SCORE was 1.2 with the trained bets and 30.9 with the spread, which went broke
-in 0.54% of sessions. The trained bets are for a bankroll large against the minimum.
+in 0.54% of sessions. That is a matter of the fraction, not of the trained bets: a
+larger one suits a smaller bankroll. `python notebooks/train_bettor.py --fractions FILE
+--full` measures some with the trained player alone at the table, under the models' rules
+(six decks, dealer stands on soft 17, late surrender), bets of 1 to 12 units and sessions
+of 500 rounds. Sizes and seeds were fixed before the runs, and there is nothing to pass:
+
+| Each of the eight settings | Rounds | Seed |
+|---|---|---|
+| SCORE, risk of ruin and the other results | 1,000,000,000 | 180200001 to 180200008 |
+| Losing sessions | 100,000,000 | From 180210000, 180211000 and so on to 180217000, one for each 10,000,000 |
+
+It was run once. Net is per 1,000 rounds, with 95% intervals:
+
+| Units | `fraction` | Net, units | Average bet | SCORE | Ruined sessions (upper end) | Losing sessions |
+|---|---|---|---|---|---|---|
+| 100 | 0.5 | −0.68 ± 0.07 | 1.01 | none | 0.0097% (0.0111%) | 50.47% ± 0.22% |
+| 100 | 3 | +14.61 ± 0.17 | 1.56 | 30.2 ± 0.7 | 0.7245% (0.7363%) | 52.66% ± 0.22% |
+| 200 | 0.5 | +1.45 ± 0.08 | 1.06 | 1.3 ± 0.1 | 0.0000% (0.0002%) | 49.49% ± 0.22% |
+| 200 | 2.5 | +25.07 ± 0.24 | 2.07 | 44.0 ± 0.8 | 0.0143% (0.0161%) | 48.88% ± 0.22% |
+| 500 | 1 | +25.75 ± 0.24 | 2.08 | 46.4 ± 0.8 | 0.0000% (0.0002%) | 45.57% ± 0.22% |
+| 500 | 1.5 | +33.22 ± 0.30 | 2.59 | 48.4 ± 0.9 | 0.0000% (0.0002%) | 45.45% ± 0.22% |
+| 1,000 | 0.5 | +25.88 ± 0.23 | 2.07 | 47.1 ± 0.9 | 0.0000% (0.0002%) | 44.55% ± 0.22% |
+| 1,000 | 0.7 | +31.97 ± 0.29 | 2.50 | 48.2 ± 0.9 | 0.0000% (0.0002%) | 44.52% ± 0.22% |
+
+A fraction above 1 bets more than is best for the growth of the bankroll. The guide says
+[what that risks](../how-to-use.md#which-fraction-for-which-bankroll).
 
 **Depends on:** `FR-BET-013`, `FR-STRAT-031`
+**Decision:** [ADR-0021](../decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
 
 ---
 

@@ -1,7 +1,7 @@
 # Bets from a trained model of the next round, against the count spread and half
 # Kelly on the count. The trained player plays them all. [FR-BET-013]
-# Both models play only the rules below. With 200 units the trained bets would
-# hardly leave the minimum.
+# Both models play only the rules below. With 200 units, see
+# trained_bets_200_units.toml.
 
 [experiment]
 name = "trained_bets"

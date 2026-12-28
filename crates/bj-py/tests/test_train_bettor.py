@@ -93,6 +93,9 @@ class TrainBettorTests(unittest.TestCase):
             add(sizes["seed"])
             for i in range(5):
                 add(sizes["seed"] + 200_001 + i), add(sizes["seed"] + 210_000 + 1_000 * i, sizes["growth_rounds"])
+        for sizes in (t.FRACTION_RUNS, t.FULL_FRACTION_RUNS):
+            for i in range(len(t.FRACTIONS)):
+                add(sizes["seed"] + 200_001 + i), add(sizes["seed"] + 210_000 + 1_000 * i, sizes["session_rounds"])
         self.assertEqual(len(runs), len(set(runs)))
 
     def test_the_tuned_count_bets_follow_the_edge(self):
@@ -107,6 +110,17 @@ class TrainBettorTests(unittest.TestCase):
             t.tuned(SHIPPED, starts=60, seed=700, rounds=500_000, growth_rounds=500_000)
         for bettor in ("tuned kelly", "early spread", "kelly", "spread"):
             self.assertIn(f"  over {bettor}", out.getvalue())
+
+    def test_a_larger_fraction_leaves_the_minimum_with_little_money(self):
+        """[FR-BET-014]"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.t.fractions(SHIPPED, rounds=200_000, session_rounds=100_000, seed=900)
+        rows = [line.split() for line in out.getvalue().splitlines()[2:]]
+        self.assertEqual([(int(r[0].replace(",", "")), float(r[1])) for r in rows], self.t.FRACTIONS)
+        bet = {(r[0], r[1]): float(r[5]) for r in rows}
+        self.assertLess(bet["200", "0.5"], 1.2)
+        self.assertGreater(bet["200", "2.5"], 1.7)
 
     def test_the_shipped_model_says_where_it_comes_from(self):
         model = json.loads(SHIPPED.read_text(encoding="utf-8"))

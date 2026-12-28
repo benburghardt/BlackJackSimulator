@@ -285,7 +285,8 @@ rule/chart mismatches (SPEC §10) and plays no rounds.
 **Status:** active
 
 A trainer that speaks the Gymnasium API can play one seat, choosing its plays
-and whether to take insurance (`bjsim.gym`). Bets are not the agent's to choose.
+and whether to take insurance (`bjsim.gym`). Its seat's bettor sets the bets, unless
+the agent is to choose them (`FR-RUN-021`).
 
 **Constraints:**
 - It plays on the same engine and under the same limits as `FR-RUN-013`,
@@ -316,6 +317,47 @@ and whether to take insurance (`bjsim.gym`). Bets are not the agent's to choose.
 the time, so the two differ under those rules.
 
 **Depends on:** `FR-RUN-013`, `FR-IO-020`
+
+### FR-RUN-021 — A Gymnasium agent can choose its bets
+
+**Status:** active
+
+With `choose_bets=True`, off by default, the environment of `FR-RUN-017` asks the
+agent for a bet before every deal, and then for its plays as before.
+
+**Constraints:**
+- With the option off, the environment is what it was without it.
+- A bet is a whole number of units within the table limits and the bankroll. The mask
+  covers bets and plays, and an illegal bet raises an error. So does an action that is
+  not an integer.
+- At a bet the agent sees what a bettor may know (`FR-BET-001`), the session's
+  remaining rounds and the limits. Nothing tells of the round to come.
+- Money and sessions are the simulator's own (`FR-BET-006`..`008`). The option turns
+  a bankroll on, with the default size and session length unless they are given, and
+  the seat cannot have a bettor too.
+- An episode is a session. A step's reward is the net, in units, of the round it
+  ends, so an episode's rewards add up to the session's net. Every round is in it,
+  also those without a play decision.
+- The session's last round and ruin both terminate the episode; it is never
+  truncated. `info` tells them apart, and has the bankroll at every step.
+- Consecutive episodes of one seed are the sessions of a run's chunk 0, as long as
+  none is given up halfway.
+
+**Acceptance:**
+- It meets Gymnasium's environment checker as `FR-RUN-017` does, and runs in
+  vectorized environments.
+- Given the bets and answers a run recorded, it shows the rows of the run's bets and
+  decisions tables and pays exactly what they paid, ruins and a second seat included.
+- Spaces, observations, rewards and infos without the option match those recorded
+  before it existed.
+
+**Notes:** On 2026-12-27 the owner confirmed that the session's last round terminates
+the episode, and that the reward is in plain units, with log growth left to a wrapper.
+The other constraints follow ADR-0020's recommendations under the owner's general
+go-ahead; they were not put to the owner one by one.
+
+**Depends on:** `FR-RUN-017`, `FR-BET-006`, `FR-IO-030`
+**Decision:** [ADR-0020](../decisions/0020-a-session-is-the-episode-when-an-agent-bets.md)
 
 ### FR-RUN-018 — An example Python notebook loads and explores a run's output
 

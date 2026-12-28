@@ -12,7 +12,8 @@ use pyo3::types::{PyDict, PyList};
 use bj_core::{Action, Rules};
 use bj_io::schema::FeatureValue;
 use bj_sim::config::{flatten_seat_params, SeatConfig};
-use bj_sim::{AgentEnv, AgentObs, BettingConfig, EnvStep, RunOverrides};
+use bj_sim::rows::remaining_by_value_to_rank;
+use bj_sim::{AgentEnv, AgentObs, BetOffer, BettingConfig, EnvStep, RunOverrides};
 
 /// Action codes as in the `decisions` table: H=0, S=1, D=2, P=3, R=4.
 const ACTION_LETTERS: [char; 5] = ['H', 'S', 'D', 'P', 'R'];
@@ -132,21 +133,25 @@ impl NativeEnv {
     /// `betting_json`: object with the `[betting]` and `[bankroll]` tables of an
     /// experiment file, both optional. [FR-BET-001] [FR-BET-006]
     #[new]
-    #[pyo3(signature = (rules_json, seats_json, betting_json, seed, asks_insurance=false))]
+    #[pyo3(signature = (rules_json, seats_json, betting_json, seed, asks_insurance=false, asks_bets=false))]
     fn new(
         rules_json: &str,
         seats_json: &str,
         betting_json: &str,
         seed: u64,
         asks_insurance: bool,
+        asks_bets: bool,
     ) -> PyResult<Self> {
         let rules = parse_rules(rules_json)?;
         let seats = parse_seats(seats_json)?;
         let warnings = bj_sim::resolve::chart_warnings(&seats, &rules).map_err(value_error)?;
         let betting = BettingConfig::from_json(betting_json).map_err(value_error)?;
-        let mut inner = AgentEnv::with_betting(rules, seats, betting, seed).map_err(value_error)?;
+        let mut inner = AgentEnv::with_betting(rules, seats.clone(), betting, seed).map_err(value_error)?;
         if asks_insurance {
             inner = inner.asking_insurance();
+        }
+        if asks_bets {
+            inner = inner.asking_bets(&seats).map_err(value_error)?;
         }
         Ok(NativeEnv { inner, warnings })
     }
@@ -177,6 +182,36 @@ impl NativeEnv {
     fn answer<'py>(&mut self, py: Python<'py>, code: u8) -> PyResult<StepTuple<'py>> {
         let step = self.inner.answer(code);
         self.step_tuple(py, step, features_to_dict)
+    }
+
+    /// Start a session. Returns what is known before its first bet. [FR-RUN-021]
+    fn start_session<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let offer = self.inner.start_session().map_err(value_error)?;
+        offer_to_dict(py, &offer)
+    }
+
+    /// The same before the next bet, or `None` if the session is over. [FR-RUN-021]
+    fn next_bet<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let offer = self.inner.next_bet().map_err(value_error)?;
+        offer.map(|o| offer_to_dict(py, &o)).transpose()
+    }
+
+    /// Bet this many units. Returns what `answer` does. [FR-RUN-021]
+    fn bet<'py>(&mut self, py: Python<'py>, units: u32) -> PyResult<StepTuple<'py>> {
+        let step = self.inner.bet(units);
+        self.step_tuple(py, step, features_to_dict)
+    }
+
+    #[getter]
+    fn bankroll(&self) -> f64 {
+        self.inner.bankroll()
+    }
+
+    /// `(min_bet, max_bet)`
+    #[getter]
+    fn limits(&self) -> (u32, u32) {
+        let limits = self.inner.limits();
+        (limits.min, limits.max)
     }
 
     #[getter]
@@ -272,6 +307,19 @@ fn features_to_dict<'py>(py: Python<'py>, o: &AgentObs) -> PyResult<Bound<'py, P
             FeatureValue::List(x) => d.set_item(name, x)?,
         }
     }
+    Ok(d)
+}
+
+/// What is known before a bet, under the names it has at a play. [FR-RUN-021]
+fn offer_to_dict<'py>(py: Python<'py>, o: &BetOffer) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("bankroll_start", o.view.bankroll)?;
+    d.set_item("rc", o.view.running_count)?;
+    d.set_item("tc", o.view.true_count)?;
+    d.set_item("cards_remaining", o.view.cards_remaining)?;
+    d.set_item("remaining_by_rank", remaining_by_value_to_rank(&o.view.remaining_by_value).to_vec())?;
+    d.set_item("rounds_left", o.rounds_left)?;
+    d.set_item("highest", o.highest)?;
     Ok(d)
 }
 

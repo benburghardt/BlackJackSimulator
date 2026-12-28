@@ -241,6 +241,7 @@ included.
 | How much could a player who sees every card win by betting on it? | `experiments/betting/oracle_chosen_bets.toml` |
 | Does a player trained by a program beat basic strategy? | `experiments/trained_player.toml` |
 | Can a program also learn when to bet more? | `experiments/betting/trained_bets.toml`, and [chapter 17](#17-train-a-player-and-its-bets) |
+| How should I bet with a small bankroll? | `experiments/betting/trained_bets_200_units.toml`, and [which fraction to use](#which-fraction-for-which-bankroll) |
 | How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
 | Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
 
@@ -701,15 +702,56 @@ bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", frac
 - `kelly` takes the edge to be `base_edge` plus `edge_per_count` for each true
   count, and bets `fraction` of the full Kelly bet, rounded down. The values above
   are the defaults. `fraction` must be above 0 and `edge_per_count` not negative.
-  With 200 units half Kelly
-  hardly ever leaves the minimum bet; use about 1,000.
-- `trained` also bets `fraction` of the full Kelly bet, one half if left out. Its
+  With 200 units half Kelly hardly ever leaves the minimum bet.
+- `trained` also bets `fraction` of the full Kelly bet, one half if left out.
+  [Choose it by the bankroll](#which-fraction-for-which-bankroll). Its
   model knows how many cards of each value are left, not only the count.
   `strategies/trained_6d_s17_bets.json` comes with bjsim, for the same rules as
   [the trained player](#a-trained-player). It assumes a player that plays about as
   well as `perfect_counter`: with a weaker one it bets too much.
 
 The formulas and definitions are in [bet.md](spec/bet.md).
+
+### Which fraction for which bankroll
+
+One half suits about 1,000 units. With 100 or 200, half Kelly nearly always bets the
+minimum, so the trained bets need a larger `fraction`. The trained player, alone at a
+table with six decks, late surrender and a dealer who stands on soft 17, bets of 1 to 12
+units, sessions of 500 rounds:
+
+| Starting units | `fraction` | Net per 1,000 rounds | SCORE | Ruined sessions | Losing sessions |
+|---|---|---|---|---|---|
+| 100 | 0.5 | −0.7 | none | 0.01% | 50% |
+| 100 | **3** | +14.6 | 30.2 | 0.72% | 53% |
+| 200 | 0.5 | +1.4 | 1.3 | none seen | 49% |
+| 200 | **2.5** | +25.1 | 44.0 | 0.01% | 49% |
+| 500 | **1** | +25.8 | 46.4 | none seen | 46% |
+| 500 | 1.5 | +33.2 | 48.4 | none seen | 45% |
+| 1,000 | **0.5** | +25.9 | 47.1 | none seen | 45% |
+| 1,000 | 0.7 | +32.0 | 48.2 | none seen | 45% |
+
+The fractions in bold are the ones to start with. The other two of 500 and 1,000 units win
+more units at larger swings. [FR-BET-014](spec/bet.md) has the intervals.
+
+Net is per 1,000 rounds played: rounds that a session misses after ruin do not count.
+SCORE leaves ruin out too, so [read it beside the ruined sessions](#with-a-bankroll).
+
+**These numbers fit only** those rules, limits, one seat and that length of session. They
+are simulated, and no way to earn money: see [chapter 17](#17-train-a-player-and-its-bets).
+
+- **A fraction above 1 is risky on purpose.** Full Kelly, a fraction of 1, is about what
+  makes a bankroll grow fastest. More than that wins more units in one session, with
+  larger swings, and makes the bankroll grow more slowly or shrink in the long run.
+- **Do not take a fraction to a larger bankroll.** 2.5 is for 200 units. With 1,000 it is
+  far too bold.
+- **Playing on with the same money raises the risk of ruin quickly.** The table is for
+  one session. With `fraction = 2.5`, 200 units and the same rules, 0.01% of bankrolls
+  were ruined after 500 rounds. In runs with longer sessions it was 0.28% (95% interval
+  0.25% to 0.31%) after 1,000, 2.90% (2.76% to 3.05%) after 2,000 and 12.62% (12.21% to
+  13.03%) after 4,000.
+
+`experiments/betting/trained_bets_200_units.toml` plays 200 units with two fractions and
+with the count spread.
 
 ## 9. Sweeps: one experiment, many settings
 
@@ -1078,7 +1120,7 @@ The columns of `summary`, in units unless their name ends in `_dollars`:
 |---|---|
 | `config_id`, the swept keys, `seat`, `strategy_id` | Which result it is |
 | `rounds`, `hands`, `shoes`, `sessions` | How much was played |
-| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round. The two plain `ci_95` columns belong to `mean_net` only |
+| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round played: rounds missed after ruin do not count. The two plain `ci_95` columns belong to `mean_net` only |
 | `mean_net_per_shoe`, `mean_initial_bet` | As in the workbook |
 | `return_per_initial_bet`, `n0`, `score`, `risk_of_ruin`, `mean_drawdown` | Each with an interval of its own, such as `n0_ci_95_lower` and `n0_ci_95_upper`. Missing as in the [Betting sheet](#the-workbook-sheet-by-sheet) |
 | `mean_net_dollars`, `mean_initial_bet_dollars`, `mean_drawdown_dollars` | Only with `dollars_per_unit` |
@@ -1273,7 +1315,7 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
 
 [Gymnasium](https://gymnasium.farama.org/) is the common interface for
 reinforcement learning. `bjsim.gym` offers the same seat through it, and here
-the agent also answers insurance and even money.
+the agent also answers insurance and even money, and can choose its bets.
 
 ```python
 import gymnasium
@@ -1308,7 +1350,124 @@ print(total / rounds)
   round is an episode. At its end `info` has what it has in `bjsim.Env`, and `net`
   in units and `initial_bet`. The last observation is all zeros.
 - `seats`, `betting` and `bankroll` work as for `bjsim.Env`.
-- Bets are made by the seat's `bettor`; the agent cannot choose them.
+- Bets are made by the seat's `bettor`, unless you let the agent choose them.
+
+### Let the agent choose its bets
+
+With `choose_bets=True` the agent is asked for a bet before every deal, and then
+plays the hand as before. An episode is a whole session ([chapter 8](#8-bets-and-bankrolls)):
+by default 200 units, bets of 1 to 12 and at most 500 rounds. Change that with
+`bankroll=` and `betting=`.
+
+This agent bets more when the true count is high, and plays basic strategy: of the
+legal plays, the one with the highest EV in the computed chart.
+
+```python
+import gymnasium
+import numpy as np
+import bjsim.gym
+
+SESSIONS = 100
+env = gymnasium.make("bjsim/Blackjack-v0", choose_bets=True)
+SITUATION = ["p_total", "p_soft", "p_pair", "dealer_up"]
+chart = bjsim.chart_evs().set_index(SITUATION).fillna(-9)   # never legal: never best
+chart = {tuple(map(int, row.Index)): np.array(row[1:]) for row in chart.itertuples()}
+
+def policy(obs, mask):
+    kind = bjsim.gym.DECISION_KINDS[obs["decision_kind"]]
+    if kind == "bet":
+        units = 1
+        for count, more in [(2, 2), (3, 4), (4, 8), (5, 12)]:
+            if obs["tc"][0] >= count:
+                units = more
+        most = np.flatnonzero(mask)[-1]               # what the bankroll still covers
+        return min(bjsim.gym.BET + units, most)
+    if kind == "insurance":
+        return 5                                      # decline
+    evs = chart[tuple(int(obs[name][0]) for name in SITUATION)]
+    return np.argmax(np.where(mask[:5], evs, -10))    # the codes of H, S, D, P, R
+
+total, ruined = 0.0, 0
+for i in range(SESSIONS):
+    obs, info = env.reset(seed=1 if i == 0 else None)
+    done = False
+    while not done:
+        obs, reward, done, truncated, info = env.step(policy(obs, info["action_mask"]))
+        total += reward
+    ruined += info["ruined"]
+print(f"{total:.1f} units in {SESSIONS} sessions, {ruined} ruined")
+```
+
+The simulator has the same player, `basic_computed` with the `spread` bettor. With
+the same seed, and all sessions in one chunk, it plays the same cards, so both
+print the same line:
+
+```python
+from pathlib import Path
+
+Path("same_player.toml").write_text(f"""
+[experiment]
+name = "same_player"
+rounds = {SESSIONS * 500}
+chunk_rounds = {SESSIONS * 500}
+seed = 1
+[bankroll]
+[[seats]]
+strategy = "basic_computed"
+bettor = "spread"
+""")
+run = bjsim.run("same_player.toml").summary.iloc[0]
+print(f"{run['mean_net'] * run['rounds']:.1f} units in {run['sessions']} sessions, "
+      f"{run['risk_of_ruin'] * run['sessions']:.0f} ruined")
+```
+
+A hundred sessions show that the two agree, not how good the player is: with other
+seeds the total is often a loss. Over 20 million rounds this player wins about 7 units
+per 1,000 rounds, and with flat bets of 1 unit it loses about 4. That is with the
+default rules, which have no surrender, and 200 units.
+[Chapter 17](#17-train-a-player-and-its-bets) has better results for the same player
+because its rules allow late surrender.
+
+- Action `bjsim.gym.BET + n` (10 + n) bets n units; the other actions keep their
+  codes. The mask covers both, and marks only bets within the table limits and the
+  bankroll.
+- At a bet, `decision_kind` is 4 and the features of the hand are 0. The agent sees
+  what a card counter could: the unseen cards, the counts, and `bankroll_start`.
+  All observations also have `min_bet`, `max_bet` and `rounds_left`, which counts
+  the round in play.
+- An action must be an integer: 12.0 raises `TypeError`.
+- The reward comes when a round ends and is its net **in units**, not per bet, so
+  the rewards of an episode add up to what the session won. The observation is then
+  that of the next bet, and `info` has the finished round's `hands`, `net` and so on.
+  A round can end right at the bet, on a dealer blackjack for example, so no rounds
+  are skipped.
+- `terminated` is true when the session is over: after its last round, or when the
+  money no longer covers the smallest bet. `info["ruined"]` then says which.
+  `truncated` is always false.
+- `info["bankroll"]` is the money after the last finished round. To train for the
+  growth of the bankroll instead of units, wrap the environment:
+
+  ```python
+  import math
+
+  class LogGrowth(gymnasium.Wrapper):
+      """Rewards add up to the logarithm of the last bankroll over the first."""
+
+      def reset(self, **kwargs):
+          obs, info = self.env.reset(**kwargs)
+          self.bankroll = info["bankroll"]
+          return obs, info
+
+      def step(self, action):
+          obs, _, terminated, truncated, info = self.env.step(action)
+          before, self.bankroll = self.bankroll, max(info["bankroll"], 0.1)  # 0 has no logarithm
+          return obs, math.log(self.bankroll / before), terminated, truncated, info
+  ```
+- `reset()` in the middle of a session gives it up and starts the next. The seat
+  cannot also have a `bettor`.
+- To judge an agent's bets with 200 units under the trained models' rules, compare them
+  with the `trained` bettor at `fraction = 2.5`, not at one half
+  ([why](#which-fraction-for-which-bankroll)).
 
 ## 16. The notebook and the learning script
 
@@ -1406,6 +1565,7 @@ they vary. It needs the shipped trained player, whose results it uses:
 .venv/Scripts/python notebooks/train_bettor.py -o my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --exam my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --tuned my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --fractions my_bets.json
 ```
 
 Each takes about five minutes on a fast computer. The last lines of the training say
@@ -1429,7 +1589,8 @@ The test plays sessions of 500 rounds with 1,000 units and bets of 1 to 12:
 | `--name` | the file's name | The model's name in manifests: lower-case letters, digits, `_` and `-` |
 | `--exam FILE.json` | | Test this model instead |
 | `--tuned FILE.json` | | Compare this model with count bets tuned to its rules instead. Nothing to pass |
-| `--full` | off | The size of the shipped model (10 minutes), of its test or of the comparison (half an hour each) |
+| `--fractions FILE.json` | | Try this model with [other fractions and bankrolls](#which-fraction-for-which-bankroll) instead. Nothing to pass |
+| `--full` | off | The size of the shipped model (10 minutes), of its test or of a comparison (half an hour or more each) |
 
 SPEC [section 6.8](../SPEC.md) explains the file.
 
@@ -1473,7 +1634,8 @@ The [visualizer](#18-the-visualizer) plays such a table too.
 
 ### Read the results
 
-These are the shipped models' results, per 1,000 rounds, from the full test:
+These are the shipped models' results, per 1,000 rounds, from the full test. Its rules
+and its 1,000 units are those of the file above, late surrender included:
 
 | Player | Bets | Net, units | Per unit bet | Average bet | SCORE | Average drawdown |
 |---|---|---|---|---|---|---|
@@ -1509,7 +1671,7 @@ rounds with 1,000 units is below 0.001%.
   not the 13 to 15 that the defaults suggest.
 - **Money sets the bets.** Half Kelly bets a share of the bankroll, so with 200 units
   the bets hardly leave the minimum, and the spread then wins more, at a small risk
-  of ruin.
+  of ruin. A [larger fraction](#which-fraction-for-which-bankroll) mends that.
 - **Luck still rules a session.** In 500 rounds the trained pair wins about 12 units on average,
   but one session in 20 loses 120 units or more, and 45% of sessions lose something.
 
@@ -1608,8 +1770,9 @@ Seats are numbered from 1 here.
 
 - `bjsim` itself does not train models: [scripts](#train-a-player) do, with its data.
   It plays only models of its own format, not neural networks from elsewhere.
-- Agents in `bjsim.Env` and Gymnasium choose plays, not bets. A bet as an action is
-  a possible later addition. Trained bettors come from [a script](#train-its-bets).
+- Agents in `bjsim.Env` choose plays, not bets. In Gymnasium they can choose
+  [both](#let-the-agent-choose-its-bets). An agent trained there does not become a
+  bettor for `bjsim run`: trained bettors come from [a script](#train-its-bets).
 - It only knows the Hi-Lo count, and no continuous shuffling machines.
 - You cannot play by hand in the visualizer.
 

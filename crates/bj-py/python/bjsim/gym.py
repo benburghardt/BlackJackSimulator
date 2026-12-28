@@ -1,10 +1,12 @@
-"""A Gymnasium environment for playing decisions. [FR-RUN-017]
+"""A Gymnasium environment for playing decisions, and bets. [FR-RUN-017] [FR-RUN-021]
 
     import gymnasium, bjsim.gym
     env = gymnasium.make("bjsim/Blackjack-v0", rules={"decks": 6})
     obs, info = env.reset(seed=1)
     action = env.action_space.sample(info["action_mask"])
     obs, reward, terminated, truncated, info = env.step(action)
+
+With ``choose_bets=True`` the agent also bets, and an episode is a session.
 
 Needs the ``gym`` extra: ``pip install -e "crates/bj-py[gym]"``, from the
 repository root.
@@ -13,6 +15,7 @@ repository root.
 from __future__ import annotations
 
 import json
+import operator
 from typing import Any, Optional
 
 import numpy as np
@@ -28,11 +31,16 @@ except ImportError as e:
 from . import _bjsim, _warn
 
 #: What each value of the ``decision_kind`` observation stands for.
-DECISION_KINDS = ("play", "insurance", "even_money", "early_surrender")
+#: ``bet`` is only asked with ``choose_bets``.
+DECISION_KINDS = ("play", "insurance", "even_money", "early_surrender", "bet")
 
 #: Actions are the ``action`` codes of the decisions table (SPEC section 9.2).
 #: Code 9 is never legal.
 NUM_ACTIONS = 11
+
+#: With ``choose_bets``, action ``BET + n`` bets n units. ``BET`` itself is the
+#: last of the other actions: a bet is at least 1. [FR-RUN-021]
+BET = NUM_ACTIONS - 1
 
 #: Stands for a missing value, such as the bankroll when there is none.
 MISSING = -1.0
@@ -60,15 +68,23 @@ _NUMBERS = {
 }
 #: Length and highest value of the features that are lists, padded with 0.
 _LISTS = {"p_cards": (22, 10), "remaining_by_rank": (10, 8 * 16)}
+#: What an agent that bets sees besides, named as in the bets table. [FR-RUN-021]
+_SESSION = {"min_bet": (0, 2.0**32), "max_bet": (0, 2.0**32), "rounds_left": (0, 2.0**32)}
 
 
-def observation_space() -> spaces.Dict:
-    """One entry per feature column of the decisions table, under its name."""
+def observation_space(max_bet: Optional[int] = None) -> spaces.Dict:
+    """One entry per feature column of the decisions table, under its name.
+
+    With the table's ``max_bet``, the space of an environment with ``choose_bets``.
+    """
+    bets = max_bet is not None
+    kinds = len(DECISION_KINDS) if bets else _KIND_INDEX["bet"]
+    numbers = {**_NUMBERS, **_SESSION} if bets else _NUMBERS
     return spaces.Dict(
         {
-            "decision_kind": spaces.Discrete(len(DECISION_KINDS)),
-            "allowed_mask": spaces.Box(0, 1, (NUM_ACTIONS,), np.int8),
-            **{k: spaces.Box(low, high, (1,), np.float32) for k, (low, high) in _NUMBERS.items()},
+            "decision_kind": spaces.Discrete(kinds),
+            "allowed_mask": spaces.Box(0, 1, (NUM_ACTIONS + (max_bet or 0),), np.int8),
+            **{k: spaces.Box(low, high, (1,), np.float32) for k, (low, high) in numbers.items()},
             **{k: spaces.Box(0, high, (n,), np.float32) for k, (n, high) in _LISTS.items()},
         }
     )
@@ -110,7 +126,8 @@ def _observation(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 class BlackjackEnv(gymnasium.Env):
-    """One seat's plays and insurance answers; a round is an episode.
+    """One seat's plays and insurance answers, and its bets if it is to choose them.
+    A round is an episode, or with ``choose_bets`` a session.
 
     The observation has the feature columns of the decisions table (SPEC section
     9.2), and the actions are its action codes. ``decision_kind`` tells which
@@ -134,6 +151,22 @@ class BlackjackEnv(gymnasium.Env):
     ``rules``, ``seats``, ``betting`` and ``bankroll`` are those of `bjsim.Env`.
     ``reset(seed=s)`` starts a table that deals the rounds of chunk 0 of a run
     with that seed; ``reset()`` goes on at the same table.
+
+    With ``choose_bets=True`` [FR-RUN-021]:
+
+    - Each round begins with a decision of the kind ``bet``, which shows what a
+      bettor may know (FR-BET-001). Action ``BET + n`` bets n units. The features of
+      the hand are 0 there. Every observation also has ``min_bet``, ``max_bet`` and
+      ``rounds_left``, this round included.
+    - An episode is a session (FR-BET-006), with the default bankroll if none is
+      given. It is ``terminated`` after its last round or when the bankroll does not
+      cover the minimum bet, which ``info["ruined"]`` tells apart. It is never
+      ``truncated``.
+    - The reward is the round's net in units, at the step that ends the round, so an
+      episode's rewards add up to what the session won. The observation is then the
+      next bet's, and ``info`` has the finished round's cards. No round is skipped.
+    - ``info["bankroll"]`` is what the seat had after its last finished round.
+    - ``reset()`` in mid-session gives that session up and starts the next.
     """
 
     metadata: dict[str, Any] = {"render_modes": []}
@@ -144,20 +177,28 @@ class BlackjackEnv(gymnasium.Env):
         seats: Optional[list[dict[str, Any]]] = None,
         betting: Optional[dict[str, Any]] = None,
         bankroll: Optional[dict[str, Any]] = None,
+        choose_bets: bool = False,
     ):
+        if choose_bets and bankroll is None:
+            bankroll = {}
         self._config = (
             json.dumps(rules or {}),
             json.dumps([{"strategy": "agent"}] if seats is None else seats),
             json.dumps({"betting": betting, "bankroll": bankroll}),
         )
-        self.observation_space = observation_space()
-        self.action_space = spaces.Discrete(NUM_ACTIONS)
+        self._choose_bets = choose_bets
+        table = self._new_table(0)
+        min_bet, max_bet = table.limits
+        self.observation_space = observation_space(max_bet if choose_bets else None)
+        self.action_space = spaces.Discrete(NUM_ACTIONS + (max_bet if choose_bets else 0))
         self._table: Optional[_bjsim.NativeEnv] = None
         self._initial_bet = 1.0
-        _warn(self._new_table(0).warnings)
+        #: The entries of `_SESSION`, the same for a whole round.
+        self._session = {"min_bet": min_bet, "max_bet": max_bet}
+        _warn(table.warnings)
 
     def _new_table(self, seed: int) -> _bjsim.NativeEnv:
-        return _bjsim.NativeEnv(*self._config, seed, asks_insurance=True)
+        return _bjsim.NativeEnv(*self._config, seed, asks_insurance=True, asks_bets=self._choose_bets)
 
     def reset(self, *, seed: Optional[int] = None, options: Optional[dict[str, Any]] = None):
         super().reset(seed=seed)
@@ -166,6 +207,9 @@ class BlackjackEnv(gymnasium.Env):
         elif self._table is None:
             self._table = self._new_table(int(self.np_random.integers(2**63)))
         table = self._table
+        if self._choose_bets:
+            obs = self._bet_observation(table.start_session())
+            return obs, self._bet_info(obs)
         before = (table.skipped_rounds, table.skipped_net, table.skipped_return)
         raw = table.reset_features()
         self._initial_bet = raw["initial_bet"]
@@ -180,6 +224,8 @@ class BlackjackEnv(gymnasium.Env):
     def step(self, action):
         if self._table is None:
             raise gymnasium.error.ResetNeeded("call reset() before step()")
+        if self._choose_bets:
+            return self._session_step(action)
         action = int(action)
         if not 0 <= action < NUM_ACTIONS:
             raise ValueError(f"action {action} is not a code from 0 to {NUM_ACTIONS - 1}")
@@ -187,13 +233,59 @@ class BlackjackEnv(gymnasium.Env):
         if not done:
             obs = _observation(raw)
             return obs, 0.0, False, False, {"action_mask": obs["allowed_mask"].copy()}
-        # No decision is left to show.
-        obs = {
+        obs = self._zeros()  # no decision is left to show
+        info.update(action_mask=obs["allowed_mask"].copy(), net=net, initial_bet=self._initial_bet)
+        return obs, net / self._initial_bet, True, False, info
+
+    def _zeros(self) -> dict[str, Any]:
+        return {
             name: np.int64(0) if isinstance(space, spaces.Discrete) else np.zeros(space.shape, space.dtype)
             for name, space in self.observation_space.items()
         }
-        info.update(action_mask=obs["allowed_mask"].copy(), net=net, initial_bet=self._initial_bet)
-        return obs, net / self._initial_bet, True, False, info
+
+    def _session_step(self, action):
+        """[FR-RUN-021]"""
+        try:
+            action = operator.index(action)  # `int` would make a bet of 2.9 units one of 2
+        except TypeError:
+            raise TypeError(f"action {action!r} is not an integer") from None
+        if not 0 <= action < self.action_space.n:
+            raise ValueError(f"action {action} is not a code from 0 to {self.action_space.n - 1}")
+        table = self._table
+        if action > BET:
+            raw, net, done, info = table.bet(action - BET)
+            self._initial_bet = float(action - BET)
+        else:
+            raw, net, done, info = table.answer(action)
+        if not done:
+            obs = _observation(raw)
+            obs["allowed_mask"] = np.pad(obs["allowed_mask"], (0, self._session["max_bet"]))
+            self._add_session(obs)
+            return obs, 0.0, False, False, self._bet_info(obs)
+        offer = table.next_bet()
+        obs = self._zeros() if offer is None else self._bet_observation(offer)
+        info.update(self._bet_info(obs), net=net, initial_bet=self._initial_bet)
+        if offer is None:
+            info["ruined"] = table.bankroll < self._session["min_bet"]
+        return obs, net, offer is None, False, info
+
+    def _bet_observation(self, offer: dict[str, Any]) -> dict[str, Any]:
+        self._session["rounds_left"] = offer.pop("rounds_left")
+        highest = offer.pop("highest")
+        obs = self._zeros()
+        obs["decision_kind"] = np.int64(_KIND_INDEX["bet"])
+        obs["allowed_mask"][BET + self._session["min_bet"] : BET + highest + 1] = 1
+        for name, value in offer.items():
+            obs[name][:] = value
+        self._add_session(obs)
+        return obs
+
+    def _add_session(self, obs: dict[str, Any]) -> None:
+        for name, value in self._session.items():
+            obs[name] = np.array([value], np.float32)
+
+    def _bet_info(self, obs: dict[str, Any]) -> dict[str, Any]:
+        return {"action_mask": obs["allowed_mask"].copy(), "bankroll": self._table.bankroll}
 
 
 gymnasium.register(id="bjsim/Blackjack-v0", entry_point=BlackjackEnv)
