@@ -96,6 +96,9 @@ class TrainBettorTests(unittest.TestCase):
         for sizes in (t.FRACTION_RUNS, t.FULL_FRACTION_RUNS):
             for i in range(len(t.FRACTIONS)):
                 add(sizes["seed"] + 200_001 + i), add(sizes["seed"] + 210_000 + 1_000 * i, sizes["session_rounds"])
+        for sizes in (t.SIT_OUT_RUNS, t.FULL_SIT_OUT_RUNS):
+            for i in range(2 * len(t.SIT_OUT)):
+                add(sizes["seed"] + 200_001 + i), add(sizes["seed"] + 210_000 + 1_000 * i, sizes["session_rounds"])
         self.assertEqual(len(runs), len(set(runs)))
 
     def test_the_tuned_count_bets_follow_the_edge(self):
@@ -121,6 +124,18 @@ class TrainBettorTests(unittest.TestCase):
         bet = {(r[0], r[1]): float(r[5]) for r in rows}
         self.assertLess(bet["200", "0.5"], 1.2)
         self.assertGreater(bet["200", "2.5"], 1.7)
+
+    def test_sitting_out_is_compared_per_round_at_the_table(self):
+        """[FR-BET-016]"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.t.sitting_out(SHIPPED, rounds=200_000, session_rounds=100_000, seed=950)
+        rows = [line.split("fraction = ")[1].split() for line in out.getvalue().splitlines() if "fraction = " in line]
+        self.assertEqual(len(rows), sum(case is not None for _, _, *both in self.t.SIT_OUT for case in both))
+        for _, sits_out, net, _, _, net_played, _, _, played, *_ in rows:
+            played = float(played.rstrip("%")) / 100
+            self.assertAlmostEqual(float(net), float(net_played) * played, delta=0.05)
+            self.assertTrue(played == 1 if sits_out == "no" else 0.2 < played < 0.4, played)
 
     def test_the_shipped_model_says_where_it_comes_from(self):
         model = json.loads(SHIPPED.read_text(encoding="utf-8"))

@@ -10,6 +10,7 @@ share of its bankroll by them. Run it from the repository's folder. [FR-BET-012]
     python notebooks/train_bettor.py --exam my_bettor.json      # how good is it?
     python notebooks/train_bettor.py --tuned my_bettor.json     # and against tuned count bets?
     python notebooks/train_bettor.py --fractions my_bettor.json # which fraction for which bankroll?
+    python notebooks/train_bettor.py --sit-out my_bettor.json   # what is sitting out worth?
 
 Both are least-squares fits on the terms of `train_player.py`. SPEC.md section 6.8
 explains the file.
@@ -57,6 +58,26 @@ EARLY_SPREAD = '{ type = "spread", steps = [[1, 2], [2, 4], [3, 8], [4, 12]] }'
 FRACTIONS = [(100, 0.5), (100, 3.0), (200, 0.5), (200, 2.5), (500, 1.0), (500, 1.5), (1000, 0.5), (1000, 0.7)]
 FRACTION_RUNS = {"rounds": 50_000_000, "session_rounds": 20_000_000, "seed": 175_000_000}
 FULL_FRACTION_RUNS = {"rounds": 1_000_000_000, "session_rounds": 100_000_000, "seed": 180_000_000}
+
+#: The seat beside the bettor whenever sitting out is measured: it always plays.
+BESIDE = 'strategy = "basic_computed"\nbettor = "flat"'
+#: The line `edge_by_count` found, as docs/spec/bet.md records it.
+TUNED_COUNT = "base_edge = -0.0027, edge_per_count = 0.0067"
+#: Bettors to compare with and without `sit_out`: a bankroll, a bettor and its
+#: settings in each case, `None` where that case is left out. The fractions are the
+#: guide's, and for sitting out also those that did best in development runs.
+SIT_OUT = [
+    (200, "trained", "fraction = 2.5", "fraction = 2.5"),
+    (200, "trained", None, "fraction = 1.5"),
+    (200, "trained", "fraction = 0.5", "fraction = 0.5"),
+    (1000, "trained", "fraction = 0.5", "fraction = 0.5"),
+    (1000, "trained", None, "fraction = 0.3"),
+    (200, "kelly", f"{TUNED_COUNT}, fraction = 2.5", f"{TUNED_COUNT}, fraction = 2.5"),
+    (1000, "kelly", f"{TUNED_COUNT}, fraction = 0.5", f"{TUNED_COUNT}, fraction = 0.5"),
+]
+#: The size and first seed of their runs.
+SIT_OUT_RUNS = {"rounds": 50_000_000, "session_rounds": 20_000_000, "seed": 185_000_000}
+FULL_SIT_OUT_RUNS = {"rounds": 1_000_000_000, "session_rounds": 200_000_000, "seed": 190_000_000}
 
 #: What FR-BET-012 and FR-BET-014 ask for.
 MIN_EXPLAINED, MAX_RUIN, MIN_ERRORS = 0.95, 0.05, 3
@@ -147,20 +168,22 @@ def write(model: dict, path: Path, name: str, training: dict) -> None:
     path.write_text(text + "\n}\n", encoding="utf-8", newline="\n")
 
 
-def bankroll(units: int = UNITS) -> str:
-    return f"[betting]\nmin_bet = {MIN_BET}\nmax_bet = {MAX_BET}\n[bankroll]\nunits = {units}\nsession_rounds = {SESSION}\n"
+def bankroll(units: int = UNITS, sit_out: bool = False) -> str:
+    option = "sit_out = true\n" if sit_out else ""
+    return f"[betting]\nmin_bet = {MIN_BET}\nmax_bet = {MAX_BET}\n{option}[bankroll]\nunits = {units}\nsession_rounds = {SESSION}\n"
 
 
 def error_of(interval: dict) -> float:
     return (interval["ci_95_upper"] - interval["ci_95_lower"]) / 2 / 1.96
 
 
-def session_nets(bettor: str, rounds: int, seed: int, units: int = UNITS) -> np.ndarray:
-    """What each session won or lost, in units."""
+def session_nets(bettor: str, rounds: int, seed: int, units: int = UNITS, beside: list[str] | None = None, sit_out: bool = False) -> np.ndarray:
+    """What each session of the first seat won or lost, in units."""
     nets = []
-    columns = ["chunk_id", "session_in_chunk", "bankroll_start", "net"]
-    for t in bets(seats(1, PLAYER, bettor), rounds, seed, columns, bankroll(units), chunk=100_000):
-        chunk, session, start, net = (t[c].to_numpy() for c in columns)
+    columns = ["chunk_id", "session_in_chunk", "bankroll_start", "net", "seat"]
+    for t in bets(seats(1, PLAYER, bettor) + (beside or []), rounds, seed, columns, bankroll(units, sit_out), chunk=100_000):
+        mine = t["seat"].to_numpy() == 0
+        chunk, session, start, net = (t[c].to_numpy()[mine] for c in columns[:4])
         first = np.flatnonzero(np.r_[True, (np.diff(session.astype(np.int64)) != 0) | (np.diff(chunk.astype(np.int64)) != 0)])
         last = np.r_[first[1:], len(session)] - 1
         nets.append(start[last] + net[last] - start[first])
@@ -234,6 +257,44 @@ def fractions(model: Path, rounds: int, session_rounds: int, seed: int) -> None:
         print(f"{units:>6,}{fraction:>10}{1000 * r['mean_net']:>+9.2f} ± {1960 * error_of(r):.2f}{r['mean_initial_bet']:>6.2f}{score:>14}"
               f"{ruin['value']:>10.4%} ({ruin['ci_95_lower']:.4%} to {ruin['ci_95_upper']:.4%})"
               f"{lost.mean():>10.2%} ± {1.96 * lost.std(ddof=1) / len(lost) ** 0.5:.2%}", flush=True)
+
+
+def sitting_out(model: Path, rounds: int, session_rounds: int, seed: int) -> None:
+    """The same bettors when they must bet every round and when they may sit out, with
+    the trained player beside a seat that always plays. For information: nothing to
+    pass. [FR-BET-016]"""
+    print(f"sessions of {SESSION} rounds, bets of {MIN_BET} to {MAX_BET}, beside a basic_computed seat. With 95% intervals:")
+    print(f"{'units':>6} {'bettor':28}{'sits out':>9}{'net / 1,000 at table':>22}{'net / 1,000 played':>21}{'played':>9}{'bet':>6}{'SCORE':>14}"
+          f"{'ruined sessions':>32}{'losing sessions':>18}")
+    for i, (units, kind, *settings) in enumerate(SIT_OUT):
+        found = []
+        for sit_out, setting in enumerate(settings):
+            if setting is None:
+                continue
+            run = 2 * i + sit_out
+            name = f"{kind}, {setting}".replace(f"kelly, {TUNED_COUNT}", "tuned kelly")
+            path = f"model = {json.dumps(model.resolve().as_posix())}, " if kind == "trained" else ""
+            bettor = f'{{ type = "{kind}", {path}{setting} }}'
+            with tempfile.TemporaryDirectory() as tmp:
+                table = seats(1, PLAYER, bettor) + [BESIDE]
+                r = simulate(Path(tmp), table, rounds, seed + 200_001 + run, bankroll(units, bool(sit_out)), 100_000).manifest["seats"][0]
+            lost = session_nets(bettor, session_rounds, seed + 210_000 + 1_000 * run, units, [BESIDE], bool(sit_out)) < 0
+            net, net_error = 1000 * r["mean_net"], 1960 * error_of(r)
+            split = r.get("sit_out")
+            played = split["rounds_played"] / r["total_rounds"] if split else 1.0
+            per = split["net_per_round_played"] if split else None
+            per_played, per_error = (1000 * per["value"], 1960 * error_of(per)) if per else (net, net_error)
+            ruin = r["sessions"]["risk_of_ruin"]
+            score = f"{r['score']['value']:.1f} ± {1.96 * error_of(r['score']):.1f}" if r["score"] else "none"
+            print(f"{units:>6,} {name:28}{'yes' if sit_out else 'no':>9}{f'{net:+.2f} ± {net_error:.2f}':>22}"
+                  f"{f'{per_played:+.2f} ± {per_error:.2f}':>21}{played:>9.2%}{r['mean_initial_bet']:>6.2f}{score:>14}"
+                  f"{ruin['value']:>10.4%} ({ruin['ci_95_lower']:.4%} to {ruin['ci_95_upper']:.4%})"
+                  f"{lost.mean():>10.2%} ± {1.96 * lost.std(ddof=1) / len(lost) ** 0.5:.2%}", flush=True)
+            found.append((net, net_error, r["score"]))
+        if len(found) == 2 and all(s for _, _, s in found):
+            (net, error, score), (net2, error2, score2) = found
+            print(f"{'':7}sitting out gains {net2 - net:+.2f} ± {np.hypot(error, error2):.2f} per 1,000 rounds at the table and "
+                  f"{score2['value'] - score['value']:+.1f} ± {1.96 * np.hypot(error_of(score), error_of(score2)):.1f} SCORE", flush=True)
 
 
 def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> dict:
@@ -329,14 +390,17 @@ def main() -> None:
     parser.add_argument("--exam", type=Path, metavar="MODEL", help="test this model file")
     parser.add_argument("--tuned", type=Path, metavar="MODEL", help="compare this model file with count bets tuned to its rules")
     parser.add_argument("--fractions", type=Path, metavar="MODEL", help="try this model file with other Kelly fractions and bankrolls")
+    parser.add_argument("--sit-out", type=Path, metavar="MODEL", help="compare this model file and count bets with and without sitting out")
     parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, of its exam or of the comparison")
     args = parser.parse_args()
-    if sum(path is not None for path in (args.output, args.exam, args.tuned, args.fractions)) != 1:
-        parser.error("give one of -o to train, --exam to test, --tuned to compare and --fractions to try bankrolls")
+    if sum(path is not None for path in (args.output, args.exam, args.tuned, args.fractions, args.sit_out)) != 1:
+        parser.error("give one of -o to train, --exam to test, --tuned to compare, --fractions to try bankrolls and --sit-out to try that")
     if args.tuned:
         return tuned(args.tuned, **(FULL_TUNED if args.full else TUNED))
     if args.fractions:
         return fractions(args.fractions, **(FULL_FRACTION_RUNS if args.full else FRACTION_RUNS))
+    if args.sit_out:
+        return sitting_out(args.sit_out, **(FULL_SIT_OUT_RUNS if args.full else SIT_OUT_RUNS))
     if args.exam:
         raise SystemExit(0 if exam(args.exam, **(FULL_EXAM if args.full else EXAM)) else 1)
 
