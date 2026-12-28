@@ -69,7 +69,8 @@ minimum, 1 unit by default.
 - An unknown bettor or setting is rejected at load. So is a flat bet outside
   the table limits.
 - The simulator, the viewer and `bjsim.Env` place the same bets. In `Env` the
-  agent only plays: its seat's bettor sets its bets.
+  agent only plays: its seat's bettor sets its bets. In Gymnasium it can choose them
+  itself (`FR-RUN-021`).
 
 ---
 

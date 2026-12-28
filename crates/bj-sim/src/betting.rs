@@ -59,7 +59,8 @@ pub struct Betting {
     bankroll: Option<BankrollConfig>,
     sessions: Vec<Session>,
     stakes: Vec<Stake>,
-    /// The next bet of each seat whose strategy chose it. [FR-BET-011]
+    /// The next bet of each seat that chose it itself, not by its bettor: an
+    /// oracle, or an agent. [FR-BET-011] [FR-RUN-021]
     chosen: Vec<Option<u32>>,
     scheduled: u64,
     session_over: bool,
@@ -134,6 +135,11 @@ impl Betting {
         self.bankroll.is_some()
     }
 
+    /// What a seat had after the last round.
+    pub(crate) fn bankroll(&self, seat: usize) -> f64 {
+        self.sessions[seat].bankroll
+    }
+
     /// What each seat had after the last round.
     #[cfg(test)]
     pub(crate) fn bankrolls(&self) -> Vec<f64> {
@@ -206,18 +212,46 @@ impl Betting {
         self.chosen[seat] = strats[seat].plan_round(ctx, &money);
     }
 
-    /// Ask every bettor for its bet and deal. A seat that cannot cover the
-    /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006]
-    pub fn begin_round(&mut self, table: &mut Table, obs: &mut dyn Observer) -> Step {
+    /// What a seat with this much money knows before the deal. [FR-BET-001]
+    fn bet_view(&self, table: &Table, bankroll: f64) -> BetView {
         let cards_remaining = table.shoe().cards_remaining();
-        let mut view = BetView {
-            bankroll: 0.0,
+        BetView {
+            bankroll,
             limits: self.limits,
             running_count: table.counter().running_count(),
             true_count: table.counter().true_count(cards_remaining),
             cards_remaining,
             remaining_by_value: *table.shoe().remaining_by_value(),
-        };
+        }
+    }
+
+    /// What a bettor at this seat would be shown now, and the most it may bet.
+    /// `None` for a ruined seat, which sits out. [FR-RUN-021]
+    pub(crate) fn offer(&self, table: &Table, seat: usize) -> Option<(BetView, u32)> {
+        let bankroll = self.sessions[seat].bankroll;
+        let highest = (self.limits.max as f64).min(bankroll.floor()) as u32;
+        (bankroll >= self.limits.min as f64).then(|| (self.bet_view(table, bankroll), highest))
+    }
+
+    /// Bet this in the next round instead of what the seat's bettor would.
+    /// [FR-RUN-021]
+    pub(crate) fn choose(&mut self, seat: usize, units: u32) {
+        self.chosen[seat] = Some(units);
+    }
+
+    /// Give up the session being played: the next shuffle starts a new one.
+    /// [FR-RUN-021]
+    pub(crate) fn abandon_session(&mut self) {
+        if let Some(b) = self.bankroll {
+            self.scheduled = self.scheduled.next_multiple_of(b.session_rounds);
+            self.session_over = true;
+        }
+    }
+
+    /// Ask every bettor for its bet and deal. A seat that cannot cover the
+    /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006]
+    pub fn begin_round(&mut self, table: &mut Table, obs: &mut dyn Observer) -> Step {
+        let mut view = self.bet_view(table, 0.0);
         let seats = self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.chosen);
         for (((bettor, session), chosen), stake) in seats.zip(&mut self.stakes) {
             view.bankroll = session.bankroll;

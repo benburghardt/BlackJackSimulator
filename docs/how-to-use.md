@@ -1273,7 +1273,7 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
 
 [Gymnasium](https://gymnasium.farama.org/) is the common interface for
 reinforcement learning. `bjsim.gym` offers the same seat through it, and here
-the agent also answers insurance and even money.
+the agent also answers insurance and even money, and can choose its bets.
 
 ```python
 import gymnasium
@@ -1308,7 +1308,108 @@ print(total / rounds)
   round is an episode. At its end `info` has what it has in `bjsim.Env`, and `net`
   in units and `initial_bet`. The last observation is all zeros.
 - `seats`, `betting` and `bankroll` work as for `bjsim.Env`.
-- Bets are made by the seat's `bettor`; the agent cannot choose them.
+- Bets are made by the seat's `bettor`, unless you let the agent choose them.
+
+### Let the agent choose its bets
+
+With `choose_bets=True` the agent is asked for a bet before every deal, and then
+plays the hand as before. An episode is a whole session ([chapter 8](#8-bets-and-bankrolls)):
+by default 200 units, bets of 1 to 12 and at most 500 rounds. Change that with
+`bankroll=` and `betting=`.
+
+This agent bets more when the true count is high, and plays like the dealer:
+
+```python
+import gymnasium
+import numpy as np
+import bjsim.gym
+
+SESSIONS = 100
+env = gymnasium.make("bjsim/Blackjack-v0", choose_bets=True)
+
+def policy(obs, mask):
+    kind = bjsim.gym.DECISION_KINDS[obs["decision_kind"]]
+    if kind == "bet":
+        units = 1
+        for count, more in [(2, 2), (3, 4), (4, 8), (5, 12)]:
+            if obs["tc"][0] >= count:
+                units = more
+        most = np.flatnonzero(mask)[-1]               # what the bankroll still covers
+        return min(bjsim.gym.BET + units, most)
+    if kind == "insurance":
+        return 5                                      # decline
+    return 0 if obs["p_total"][0] < 17 else 1         # hit or stand
+
+total, ruined = 0.0, 0
+for i in range(SESSIONS):
+    obs, info = env.reset(seed=1 if i == 0 else None)
+    done = False
+    while not done:
+        obs, reward, done, truncated, info = env.step(policy(obs, info["action_mask"]))
+        total += reward
+    ruined += info["ruined"]
+print(f"{total:.1f} units in {SESSIONS} sessions, {ruined} ruined")
+```
+
+The simulator has the same player, `dealer_mimic` with the `spread` bettor. With
+the same seed, and all sessions in one chunk, it plays the same cards, so both
+print the same line:
+
+```python
+from pathlib import Path
+
+Path("same_player.toml").write_text(f"""
+[experiment]
+name = "same_player"
+rounds = {SESSIONS * 500}
+chunk_rounds = {SESSIONS * 500}
+seed = 1
+[bankroll]
+[[seats]]
+strategy = "dealer_mimic"
+bettor = "spread"
+""")
+run = bjsim.run("same_player.toml").summary.iloc[0]
+print(f"{run['mean_net'] * run['rounds']:.1f} units in {run['sessions']} sessions, "
+      f"{run['risk_of_ruin'] * run['sessions']:.0f} ruined")
+```
+
+- Action `bjsim.gym.BET + n` (10 + n) bets n units; the other actions keep their
+  codes. The mask covers both, and marks only bets within the table limits and the
+  bankroll.
+- At a bet, `decision_kind` is 4 and the features of the hand are 0. The agent sees
+  what a card counter could: the unseen cards, the counts, and `bankroll_start`.
+  All observations also have `min_bet`, `max_bet` and `rounds_left`, which counts
+  the round in play.
+- The reward comes when a round ends and is its net **in units**, not per bet, so
+  the rewards of an episode add up to what the session won. The observation is then
+  that of the next bet, and `info` has the finished round's `hands`, `net` and so on.
+  A round can end right at the bet, on a dealer blackjack for example, so no rounds
+  are skipped.
+- `terminated` is true when the session is over: after its last round, or when the
+  money no longer covers the smallest bet. `info["ruined"]` then says which.
+  `truncated` is always false.
+- `info["bankroll"]` is the money after the last finished round. To train for the
+  growth of the bankroll instead of units, wrap the environment:
+
+  ```python
+  import math
+
+  class LogGrowth(gymnasium.Wrapper):
+      """Rewards add up to the logarithm of the last bankroll over the first."""
+
+      def reset(self, **kwargs):
+          obs, info = self.env.reset(**kwargs)
+          self.bankroll = info["bankroll"]
+          return obs, info
+
+      def step(self, action):
+          obs, _, terminated, truncated, info = self.env.step(action)
+          before, self.bankroll = self.bankroll, max(info["bankroll"], 0.1)  # 0 has no logarithm
+          return obs, math.log(self.bankroll / before), terminated, truncated, info
+  ```
+- `reset()` in the middle of a session gives it up and starts the next. The seat
+  cannot also have a `bettor`.
 
 ## 16. The notebook and the learning script
 
@@ -1608,8 +1709,9 @@ Seats are numbered from 1 here.
 
 - `bjsim` itself does not train models: [scripts](#train-a-player) do, with its data.
   It plays only models of its own format, not neural networks from elsewhere.
-- Agents in `bjsim.Env` and Gymnasium choose plays, not bets. A bet as an action is
-  a possible later addition. Trained bettors come from [a script](#train-its-bets).
+- Agents in `bjsim.Env` choose plays, not bets. In Gymnasium they can choose
+  [both](#let-the-agent-choose-its-bets). An agent trained there does not become a
+  bettor for `bjsim run`: trained bettors come from [a script](#train-its-bets).
 - It only knows the Hi-Lo count, and no continuous shuffling machines.
 - You cannot play by hand in the visualizer.
 

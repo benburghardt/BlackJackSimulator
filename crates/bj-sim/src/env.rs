@@ -7,7 +7,7 @@
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, AllowedActions, Decision, RoundResult, Rules, Step, Table};
-use bj_strategy::{check_play, Privileges, SeatRng, Strategy};
+use bj_strategy::{check_play, BetLimits, BetView, Privileges, SeatRng, Strategy};
 
 use crate::betting::Betting;
 use crate::config::{BettingConfig, SeatConfig};
@@ -29,6 +29,16 @@ pub struct AgentObs {
     /// Plays that `step` takes. At an early surrender offer, any but `Surrender`
     /// declines, and the hand's first play is asked for afterwards.
     pub plays: AllowedActions,
+}
+
+/// What the agent sees when it must bet: what a bettor would. [FR-RUN-021]
+#[derive(Debug, Clone, Copy)]
+pub struct BetOffer {
+    pub view: BetView,
+    /// The most units the table and the bankroll allow; the least is the table's.
+    pub highest: u32,
+    /// Rounds left of the session, this one included.
+    pub rounds_left: u32,
 }
 
 /// The question the table is waiting for the agent to answer.
@@ -64,6 +74,11 @@ pub struct AgentEnv {
     /// The agent decision currently awaiting `step`.
     pending: Option<Pending>,
     asks_insurance: bool,
+    asks_bets: bool,
+    /// The most the agent may bet, while its bet is awaited. [FR-RUN-021]
+    pending_bet: Option<u32>,
+    /// Whether the agent has bet in this session and can still play on in it.
+    in_session: bool,
     /// Rounds that ended before the agent had any decision (a blackjack on
     /// either side), and their summed agent net. Cumulative since `new`.
     pub skipped_rounds: u64,
@@ -154,6 +169,9 @@ impl AgentEnv {
             agent_seat,
             pending: None,
             asks_insurance: false,
+            asks_bets: false,
+            pending_bet: None,
+            in_session: false,
             skipped_rounds: 0,
             skipped_net: 0.0,
             skipped_return: 0.0,
@@ -165,6 +183,27 @@ impl AgentEnv {
     pub fn asking_insurance(mut self) -> Self {
         self.asks_insurance = true;
         self
+    }
+
+    /// Leave the agent's bets to it too. It then plays sessions, by `start_session`,
+    /// `bet` and `next_bet`, and not `reset`. It needs a bankroll, and a seat
+    /// without a bettor. [FR-RUN-021]
+    pub fn asking_bets(mut self, seats: &[SeatConfig]) -> Result<Self, SimError> {
+        if seats[self.agent_seat].params.contains_key("bettor") {
+            return Err(SimError::Config(
+                "the agent chooses its bets, so its seat cannot have a 'bettor' as well".into(),
+            ));
+        }
+        if !self.betting.has_bankroll() {
+            return Err(SimError::Config("an agent that chooses its bets needs a bankroll".into()));
+        }
+        self.asks_bets = true;
+        Ok(self)
+    }
+
+    /// The table's bet limits.
+    pub fn limits(&self) -> BetLimits {
+        self.betting.limits()
     }
 
     pub fn agent_seat(&self) -> usize {
@@ -185,6 +224,9 @@ impl AgentEnv {
     /// decision are counted in `skipped_rounds` / `skipped_net`.
     /// An illegal play by another seat is an error. [FR-ENGINE-012]
     pub fn reset(&mut self) -> Result<AgentObs, SimError> {
+        if self.asks_bets {
+            return Err(SimError::Config("the agent chooses its bets; call start_session()".into()));
+        }
         self.pending = None;
         loop {
             self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut ());
@@ -200,6 +242,67 @@ impl AgentEnv {
                 }
             }
         }
+    }
+
+    /// Start a session and ask for its first bet. A session begun and not finished
+    /// is given up. One that the agent left ruined is first played out by the other
+    /// seats, so that sessions follow each other as in a run. [FR-RUN-021]
+    pub fn start_session(&mut self) -> Result<BetOffer, SimError> {
+        if !self.asks_bets {
+            return Err(SimError::Config("the seat's bettor sets the bets; call reset()".into()));
+        }
+        self.pending = None;
+        if std::mem::take(&mut self.in_session) {
+            self.betting.abandon_session();
+        }
+        self.ask_bet()
+    }
+
+    /// Ask for the next round's bet, or return `None` if the session is over for
+    /// the agent. Call it when a round is done. [FR-RUN-021]
+    pub fn next_bet(&mut self) -> Result<Option<BetOffer>, SimError> {
+        if self.pending.is_some() {
+            return Err(SimError::Config("the round is not over".into()));
+        }
+        if self.in_session { self.ask_bet().map(Some) } else { Ok(None) }
+    }
+
+    fn ask_bet(&mut self) -> Result<BetOffer, SimError> {
+        loop {
+            self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut ());
+            if let Some((view, highest)) = self.betting.offer(&self.table, self.agent_seat) {
+                self.pending_bet = Some(highest);
+                let (_, round) = self.betting.session_position().expect("checked in asking_bets");
+                let rounds = self.betting.session_rounds().expect("checked in asking_bets");
+                return Ok(BetOffer { view, highest, rounds_left: rounds - round });
+            }
+            let step = self.betting.begin_round(&mut self.table, &mut ());
+            self.advance(step)?;
+        }
+    }
+
+    /// Place the bet asked for and deal. An illegal one leaves the question open.
+    /// The round can be over at once. [FR-RUN-021]
+    pub fn bet(&mut self, units: u32) -> Result<EnvStep, SimError> {
+        let highest = self.pending_bet.ok_or_else(|| {
+            SimError::Config(format!("a bet of {units} is not legal now: no bet is asked for"))
+        })?;
+        let lowest = self.limits().min;
+        if !(lowest..=highest).contains(&units) {
+            return Err(SimError::Config(format!(
+                "a bet of {units} is not legal here; legal: {lowest} to {highest} units"
+            )));
+        }
+        self.pending_bet = None;
+        self.in_session = true;
+        self.betting.choose(self.agent_seat, units);
+        let step = self.betting.begin_round(&mut self.table, &mut ());
+        self.advance(step)
+    }
+
+    /// The agent's money after the last finished round; infinite without a bankroll.
+    pub fn bankroll(&self) -> f64 {
+        self.betting.bankroll(self.agent_seat)
     }
 
     /// Apply the agent's play to its pending decision.
@@ -241,7 +344,12 @@ impl AgentEnv {
     }
 
     fn pending(&self) -> Result<Pending, SimError> {
-        self.pending.ok_or_else(|| SimError::Config("no pending decision; call reset()".into()))
+        self.pending.ok_or_else(|| {
+            SimError::Config(match self.pending_bet {
+                Some(_) => "not legal here: a bet is asked for".into(),
+                None => "no pending decision; call reset()".into(),
+            })
+        })
     }
 
     fn apply(&mut self, decision: Decision) -> Result<EnvStep, SimError> {
@@ -299,7 +407,9 @@ impl AgentEnv {
                     self.table.apply(Decision::EvenMoney(take), &mut ())
                 }
                 Step::RoundComplete(result) => {
-                    self.betting.round_ended(&result);
+                    let session_over = self.betting.round_ended(&result);
+                    let ruined = self.bankroll() < self.limits().min as f64;
+                    self.in_session &= !(session_over || ruined);
                     let reward = result.seats[self.agent_seat].total_net;
                     return Ok(EnvStep::Done { reward, result });
                 }
@@ -459,6 +569,114 @@ mod tests {
             }
             assert_eq!(kinds.len(), 4, "{kinds:?}");
         }
+    }
+
+    /// Drive the environment with the bets and answers a run recorded, at a table
+    /// where both seats go broke at times. Every session must be the run's: what is
+    /// shown before each bet, what each round pays, and when it ends.
+    /// [FR-RUN-021] [FR-BET-006] [FR-BET-007]
+    #[test]
+    fn an_agent_that_bets_plays_the_sessions_of_a_run() {
+        use crate::chunk::run_chunk;
+        use crate::rows::remaining_by_value_to_rank;
+        use crate::{ExperimentConfig, ReferenceCharts, RoundCollector};
+        let text = "[experiment]\nname = \"env\"\nrounds = 4000\nseed = 8\n[rules]\nsurrender = \"early_all\"\n\
+                    even_money_offered = true\n[betting]\nmin_bet = 2\n[bankroll]\nunits = 30\nsession_rounds = 40\n\
+                    [[seats]]\nstrategy = \"book_card\"\nbettor = \"martingale\"\n\
+                    [[seats]]\nstrategy = \"random\"\nbettor = \"spread\"\n";
+        let config = ExperimentConfig::from_toml(text).unwrap();
+        let refs = ReferenceCharts::for_rules(&config.rules);
+        let mut rows = RoundCollector::new(0, refs, config.rules.shoe_size()).with_bets(None);
+        let strategies = crate::resolve::resolve_seats(&config).unwrap();
+        let betting = Betting::from_config(&config).unwrap();
+        run_chunk(
+            &config.rules, &strategies, &betting, config.seed, 0, config.rounds, Some(&mut rows), 1, None, None,
+        );
+        let mut answers = rows.decision_rows.iter().filter(|d| d.seat == 1).map(|d| d.action);
+        let mut bets = rows.bet_rows.iter().filter(|b| b.seat == 1).peekable();
+
+        let mut seats = config.seats.clone();
+        seats[1] = seat(AGENT_STRATEGY);
+        let mut env = AgentEnv::with_betting(config.rules.clone(), seats.clone(), config.betting, config.seed)
+            .unwrap()
+            .asking_insurance()
+            .asking_bets(&seats)
+            .unwrap();
+        let (mut session, mut ruined) = (0, 0);
+        while bets.peek().is_some() {
+            let mut offer = Some(env.start_session().unwrap());
+            while let Some(shown) = offer {
+                let row = bets.next().expect("the run bet no more");
+                assert_eq!(row.session_in_chunk, Some(session));
+                assert_eq!(row.rounds_left, Some(shown.rounds_left));
+                assert_eq!(row.bankroll_start, Some(shown.view.bankroll));
+                assert_eq!((row.rc_start, row.tc_start), (shown.view.running_count, shown.view.true_count));
+                assert_eq!(row.cards_remaining_start as usize, shown.view.cards_remaining);
+                assert_eq!(row.remaining_by_rank, remaining_by_value_to_rank(&shown.view.remaining_by_value));
+                assert_eq!(shown.highest, 12.min(shown.view.bankroll as u32));
+                for illegal in [0, 1, shown.highest + 1] {
+                    assert!(env.bet(illegal).is_err());
+                }
+                assert!(env.answer(1).is_err(), "a play in place of a bet");
+                let mut step = env.bet(row.initial_bet as u32).unwrap();
+                while let EnvStep::Decision(_) = step {
+                    assert!(env.bet(2).is_err() && env.next_bet().is_err(), "a bet in place of a play");
+                    step = env.answer(answers.next().unwrap()).unwrap();
+                }
+                let EnvStep::Done { reward, .. } = step else { unreachable!() };
+                assert_eq!(reward as f32, row.net);
+                offer = env.next_bet().unwrap();
+                assert_eq!(offer.is_none(), env.bankroll() < 2.0 || shown.rounds_left == 1);
+            }
+            ruined += (env.bankroll() < 2.0) as u32;
+            session += 1;
+        }
+        assert_eq!((session, answers.next()), (100, None));
+        assert!((10..90).contains(&ruined), "{ruined} ruined");
+    }
+
+    /// [FR-RUN-021]
+    #[test]
+    fn starting_a_session_gives_up_the_one_in_play() {
+        let bankroll = Some(crate::BankrollConfig::default());
+        let config = BettingConfig { bankroll, ..BettingConfig::default() };
+        let seats = vec![seat("agent")];
+        let env = || AgentEnv::with_betting(Rules::default(), seats.clone(), config, 4).unwrap();
+        let mut env = env().asking_bets(&seats).unwrap();
+        assert!(env.reset().is_err());
+        let shown = |o: BetOffer| format!("{o:?}");
+        let first = shown(env.start_session().unwrap());
+        assert_eq!(shown(env.start_session().unwrap()), first, "nothing was dealt in between");
+        for rounds in [0, 3] {
+            for _ in 0..rounds {
+                let mut step = env.bet(12).unwrap();
+                while let EnvStep::Decision(_) = step {
+                    step = env.step(Action::Stand).unwrap();
+                }
+                env.next_bet().unwrap().unwrap();
+            }
+            while let EnvStep::Done { .. } = env.bet(12).unwrap() {
+                env.next_bet().unwrap().unwrap();
+            }
+            // In mid-round.
+            assert_eq!(shown(env.start_session().unwrap()), first, "a full shoe and bankroll");
+        }
+    }
+
+    /// [FR-RUN-021]
+    #[test]
+    fn choosing_bets_needs_a_bankroll_and_no_bettor() {
+        let with = |params: &[(&str, &str)], bankroll| {
+            let mut agent = seat("agent");
+            agent.params.extend(params.iter().map(|(k, v)| (k.to_string(), toml::Value::String(v.to_string()))));
+            let config = BettingConfig { bankroll, ..BettingConfig::default() };
+            let seats = vec![agent];
+            AgentEnv::with_betting(Rules::default(), seats.clone(), config, 1).unwrap().asking_bets(&seats).err()
+        };
+        let bankroll = Some(crate::BankrollConfig::default());
+        assert!(with(&[], bankroll).is_none());
+        assert!(with(&[], None).unwrap().to_string().contains("bankroll"));
+        assert!(with(&[("bettor", "spread")], bankroll).unwrap().to_string().contains("bettor"));
     }
 
     #[test]
