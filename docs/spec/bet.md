@@ -375,6 +375,7 @@ by `FR-BET-012` and the current bankroll.
 bets table.
 
 **Depends on:** `FR-BET-012`
+**Decision:** [ADR-0021](../decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
 
 ---
 
@@ -468,9 +469,35 @@ probably flattered the spread.
 
 **With 200 units half Kelly hardly leaves the minimum bet.** In 50 million development
 rounds with a quickly trained model, SCORE was 1.2 with the trained bets and 30.9 with the spread, which went broke
-in 0.54% of sessions. The trained bets are for a bankroll large against the minimum.
+in 0.54% of sessions. That is a matter of the fraction, not of the trained bets: a
+larger one suits a smaller bankroll. `python notebooks/train_bettor.py --fractions FILE
+--full` measures some with the trained player alone at the table, under the models' rules
+(six decks, dealer stands on soft 17, late surrender), bets of 1 to 12 units and sessions
+of 500 rounds. Sizes and seeds were fixed before the runs, and there is nothing to pass:
+
+| Each of the eight settings | Rounds | Seed |
+|---|---|---|
+| SCORE, risk of ruin and the other results | 1,000,000,000 | 180200001 to 180200008 |
+| Losing sessions | 100,000,000 | From 180210000, 180211000 and so on to 180217000, one for each 10,000,000 |
+
+It was run once. Net is per 1,000 rounds, with 95% intervals:
+
+| Units | `fraction` | Net, units | Average bet | SCORE | Ruined sessions (upper end) | Losing sessions |
+|---|---|---|---|---|---|---|
+| 100 | 0.5 | −0.68 ± 0.07 | 1.01 | none | 0.0097% (0.0111%) | 50.47% ± 0.22% |
+| 100 | 3 | +14.61 ± 0.17 | 1.56 | 30.2 ± 0.7 | 0.7245% (0.7363%) | 52.66% ± 0.22% |
+| 200 | 0.5 | +1.45 ± 0.08 | 1.06 | 1.3 ± 0.1 | 0.0000% (0.0002%) | 49.49% ± 0.22% |
+| 200 | 2.5 | +25.07 ± 0.24 | 2.07 | 44.0 ± 0.8 | 0.0143% (0.0161%) | 48.88% ± 0.22% |
+| 500 | 1 | +25.75 ± 0.24 | 2.08 | 46.4 ± 0.8 | 0.0000% (0.0002%) | 45.57% ± 0.22% |
+| 500 | 1.5 | +33.22 ± 0.30 | 2.59 | 48.4 ± 0.9 | 0.0000% (0.0002%) | 45.45% ± 0.22% |
+| 1,000 | 0.5 | +25.88 ± 0.23 | 2.07 | 47.1 ± 0.9 | 0.0000% (0.0002%) | 44.55% ± 0.22% |
+| 1,000 | 0.7 | +31.97 ± 0.29 | 2.50 | 48.2 ± 0.9 | 0.0000% (0.0002%) | 44.52% ± 0.22% |
+
+A fraction above 1 bets more than is best for the growth of the bankroll. The guide says
+[what that risks](../how-to-use.md#which-fraction-for-which-bankroll).
 
 **Depends on:** `FR-BET-013`, `FR-STRAT-031`
+**Decision:** [ADR-0021](../decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
 
 ---
 

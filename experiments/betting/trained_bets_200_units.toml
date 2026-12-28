@@ -1,7 +1,8 @@
 # Trained bets from a small bankroll: 200 units. Half Kelly hardly leaves the minimum
 # bet, so a larger fraction is set against it and the count spread. The trained player
 # plays them all. [FR-BET-013]
-# Both models play only the rules below. A fraction this large suits only a bankroll
+# Both models play only the rules below: six decks, dealer stands on soft 17, late
+# surrender (the simulator's default is none). A fraction this large suits only a bankroll
 # this small, played for one session: see chapter 8 of docs/how-to-use.md.
 
 [experiment]

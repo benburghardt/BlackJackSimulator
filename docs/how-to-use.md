@@ -241,6 +241,7 @@ included.
 | How much could a player who sees every card win by betting on it? | `experiments/betting/oracle_chosen_bets.toml` |
 | Does a player trained by a program beat basic strategy? | `experiments/trained_player.toml` |
 | Can a program also learn when to bet more? | `experiments/betting/trained_bets.toml`, and [chapter 17](#17-train-a-player-and-its-bets) |
+| How should I bet with a small bankroll? | `experiments/betting/trained_bets_200_units.toml`, and [which fraction to use](#which-fraction-for-which-bankroll) |
 | How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
 | Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
 
@@ -701,15 +702,52 @@ bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", frac
 - `kelly` takes the edge to be `base_edge` plus `edge_per_count` for each true
   count, and bets `fraction` of the full Kelly bet, rounded down. The values above
   are the defaults. `fraction` must be above 0 and `edge_per_count` not negative.
-  With 200 units half Kelly
-  hardly ever leaves the minimum bet; use about 1,000.
-- `trained` also bets `fraction` of the full Kelly bet, one half if left out. Its
+  With 200 units half Kelly hardly ever leaves the minimum bet.
+- `trained` also bets `fraction` of the full Kelly bet, one half if left out.
+  [Choose it by the bankroll](#which-fraction-for-which-bankroll). Its
   model knows how many cards of each value are left, not only the count.
   `strategies/trained_6d_s17_bets.json` comes with bjsim, for the same rules as
   [the trained player](#a-trained-player). It assumes a player that plays about as
   well as `perfect_counter`: with a weaker one it bets too much.
 
 The formulas and definitions are in [bet.md](spec/bet.md).
+
+### Which fraction for which bankroll
+
+One half suits about 1,000 units. With less money, half Kelly nearly always bets the
+minimum, so the trained bets need a larger `fraction`. The trained player, alone at a
+table with six decks, late surrender and a dealer who stands on soft 17, bets of 1 to 12
+units, sessions of 500 rounds:
+
+| Starting units | `fraction` | Net per 1,000 rounds | SCORE | Ruined sessions | Losing sessions |
+|---|---|---|---|---|---|
+| 100 | 0.5 | −0.7 | none | 0.01% | 50% |
+| 100 | **3** | +14.6 | 30.2 | 0.72% | 53% |
+| 200 | 0.5 | +1.4 | 1.3 | none seen | 49% |
+| 200 | **2.5** | +25.1 | 44.0 | 0.01% | 49% |
+| 500 | **1** | +25.8 | 46.4 | none seen | 46% |
+| 500 | 1.5 | +33.2 | 48.4 | none seen | 45% |
+| 1,000 | **0.5** | +25.9 | 47.1 | none seen | 45% |
+| 1,000 | 0.7 | +32.0 | 48.2 | none seen | 45% |
+
+The fractions in bold are the ones to start with. The other two of 500 and 1,000 units win
+more units at larger swings. [FR-BET-014](spec/bet.md) has the intervals.
+
+**These numbers fit only** those rules, limits, one seat and that length of session. They
+are simulated, and no way to earn money: see [chapter 17](#17-train-a-player-and-its-bets).
+
+- **A fraction above 1 is risky on purpose.** Full Kelly, a fraction of 1, is about what
+  makes a bankroll grow fastest. More than that wins more units in one session, with
+  larger swings, and makes the bankroll grow more slowly or shrink in the long run.
+- **Do not take a fraction to a larger bankroll.** 2.5 is for 200 units. With 1,000 it is
+  far too bold.
+- **Playing on with the same money raises the risk of ruin quickly.** The table is for
+  one session. With `fraction = 2.5`, 200 units and the same rules, 0.01% of bankrolls
+  were ruined after 500 rounds, 0.2% after 1,000, 2.8% after 2,000 and 12.6% after 4,000.
+  This is from 25,000 bankrolls replayed on development data, not from a separate test.
+
+`experiments/betting/trained_bets_200_units.toml` plays 200 units with two fractions and
+with the count spread.
 
 ## 9. Sweeps: one experiment, many settings
 
@@ -1419,6 +1457,9 @@ per 1,000 rounds, and with flat bets of 1 unit it loses about 4.
   ```
 - `reset()` in the middle of a session gives it up and starts the next. The seat
   cannot also have a `bettor`.
+- To judge an agent's bets with 200 units under the trained models' rules, compare them
+  with the `trained` bettor at `fraction = 2.5`, not at one half
+  ([why](#which-fraction-for-which-bankroll)).
 
 ## 16. The notebook and the learning script
 
@@ -1516,6 +1557,7 @@ they vary. It needs the shipped trained player, whose results it uses:
 .venv/Scripts/python notebooks/train_bettor.py -o my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --exam my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --tuned my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --fractions my_bets.json
 ```
 
 Each takes about five minutes on a fast computer. The last lines of the training say
@@ -1539,7 +1581,8 @@ The test plays sessions of 500 rounds with 1,000 units and bets of 1 to 12:
 | `--name` | the file's name | The model's name in manifests: lower-case letters, digits, `_` and `-` |
 | `--exam FILE.json` | | Test this model instead |
 | `--tuned FILE.json` | | Compare this model with count bets tuned to its rules instead. Nothing to pass |
-| `--full` | off | The size of the shipped model (10 minutes), of its test or of the comparison (half an hour each) |
+| `--fractions FILE.json` | | Try this model with [other fractions and bankrolls](#which-fraction-for-which-bankroll) instead. Nothing to pass |
+| `--full` | off | The size of the shipped model (10 minutes), of its test or of a comparison (half an hour or more each) |
 
 SPEC [section 6.8](../SPEC.md) explains the file.
 
@@ -1619,7 +1662,7 @@ rounds with 1,000 units is below 0.001%.
   not the 13 to 15 that the defaults suggest.
 - **Money sets the bets.** Half Kelly bets a share of the bankroll, so with 200 units
   the bets hardly leave the minimum, and the spread then wins more, at a small risk
-  of ruin.
+  of ruin. A [larger fraction](#which-fraction-for-which-bankroll) mends that.
 - **Luck still rules a session.** In 500 rounds the trained pair wins about 12 units on average,
   but one session in 20 loses 120 units or more, and 45% of sessions lose something.
 
