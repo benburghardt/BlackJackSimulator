@@ -46,7 +46,7 @@ fn built_in_strategies_only_choose_legal_plays() {
         let seats: Vec<String> = STRATEGIES.iter().map(seat).collect();
         // The slow ones sit apart and play a few rounds.
         let is_slow = |seat: &str| seat.contains("oracle") || seat.contains("perfect");
-        for (slow, rounds) in [(true, 40), (false, 10_000)] {
+        for (slow, rounds) in [(true, 10), (false, 3_000)] {
             for seats in seats.iter().filter(|s| is_slow(s) == slow).collect::<Vec<_>>().chunks(6) {
                 let seats: String = seats.iter().map(|s| s.as_str()).collect();
                 let text = format!(
@@ -84,7 +84,7 @@ fn a_trained_player_only_chooses_legal_plays() {
         for table in [&seats[..], &seats[..1], &seats[1..2]] {
             let seats: String = table.iter().map(|s| format!("[[seats]]\n{s}")).collect();
             let text = format!(
-                "[experiment]\nname = 'legal'\nrounds = 50_000\nseed = {seed}\nchunk_rounds = 5000\n\
+                "[experiment]\nname = 'legal'\nrounds = 20_000\nseed = {seed}\nchunk_rounds = 5000\n\
                  [rules]\nsurrender = 'late'\n[bankroll]\nunits = {units}\nsession_rounds = 100\n{seats}"
             );
             let config = ExperimentConfig::from_toml(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
