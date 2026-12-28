@@ -7,7 +7,7 @@
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 use bj_core::{Action, AllowedActions, Decision, RoundResult, Rules, Step, Table};
-use bj_strategy::{Privileges, SeatRng, Strategy};
+use bj_strategy::{check_play, Privileges, SeatRng, Strategy};
 
 use crate::betting::Betting;
 use crate::config::{BettingConfig, SeatConfig};
@@ -183,13 +183,14 @@ impl AgentEnv {
     ///
     /// Rounds that end without an agent
     /// decision are counted in `skipped_rounds` / `skipped_net`.
-    pub fn reset(&mut self) -> AgentObs {
+    /// An illegal play by another seat is an error. [FR-ENGINE-012]
+    pub fn reset(&mut self) -> Result<AgentObs, SimError> {
         self.pending = None;
         loop {
             self.betting.shuffle_if_due(&mut self.table, &mut self.shoe_rng, &mut ());
             let step = self.betting.begin_round(&mut self.table, &mut ());
-            match self.advance(step) {
-                EnvStep::Decision(obs) => return obs,
+            match self.advance(step)? {
+                EnvStep::Decision(obs) => return Ok(obs),
                 EnvStep::Done { reward, result } => {
                     if !result.seats[self.agent_seat].hands.is_empty() {
                         self.skipped_rounds += 1;
@@ -210,7 +211,7 @@ impl AgentEnv {
                 pending.plays.bits()
             )));
         }
-        Ok(self.apply(Decision::Play(action)))
+        self.apply(Decision::Play(action))
     }
 
     /// Answer the pending decision, whatever its kind, by the action codes of the
@@ -225,7 +226,7 @@ impl AgentEnv {
             )));
         }
         let taken = code == 6 || code == 8;
-        Ok(self.apply(match pending.kind {
+        self.apply(match pending.kind {
             DecisionKind::Insurance => Decision::Insurance(taken),
             DecisionKind::EvenMoney => Decision::EvenMoney(taken),
             // Any play but surrender declines, and standing is always legal.
@@ -236,14 +237,14 @@ impl AgentEnv {
                 let action = Action::ALL.into_iter().find(|a| action_to_u8(*a) == code);
                 Decision::Play(action.expect("the mask has only known codes"))
             }
-        }))
+        })
     }
 
     fn pending(&self) -> Result<Pending, SimError> {
         self.pending.ok_or_else(|| SimError::Config("no pending decision; call reset()".into()))
     }
 
-    fn apply(&mut self, decision: Decision) -> EnvStep {
+    fn apply(&mut self, decision: Decision) -> Result<EnvStep, SimError> {
         self.pending = None;
         let step = self.table.apply(decision, &mut ());
         self.advance(step)
@@ -260,23 +261,25 @@ impl AgentEnv {
     }
 
     /// Drive the state machine until the agent must act or the round ends.
-    fn advance(&mut self, mut step: Step) -> EnvStep {
+    fn advance(&mut self, mut step: Step) -> Result<EnvStep, SimError> {
         loop {
             step = match step {
                 Step::NeedDecision { seat, hand_idx, view } => {
                     if seat == self.agent_seat {
                         let early = self.table.is_early_surrender_offer();
                         let stake = self.betting.stakes()[seat];
-                        return self.ask(play_features(hand_idx, &view, early, stake), view.allowed);
+                        return Ok(self.ask(play_features(hand_idx, &view, early, stake), view.allowed));
                     }
                     let strat = self.strategies[seat].as_mut().expect("non-agent seat has a strategy");
                     let a = strat.decide(&view, &mut self.seat_rngs[seat]);
+                    check_play(&**strat, &self.table, seat, hand_idx, &view, a)
+                        .map_err(|play| SimError::IllegalPlay { play, place: String::new() })?;
                     self.table.apply(Decision::Play(a), &mut ())
                 }
                 Step::NeedInsurance { seat, view } => {
                     if seat == self.agent_seat && self.asks_insurance {
                         let stake = self.betting.stakes()[seat];
-                        return self.ask(insurance_features(&view, false, stake), AllowedActions::EMPTY);
+                        return Ok(self.ask(insurance_features(&view, false, stake), AllowedActions::EMPTY));
                     }
                     let take = match self.strategies[seat].as_mut() {
                         None => false,
@@ -287,7 +290,7 @@ impl AgentEnv {
                 Step::NeedEvenMoney { seat, view } => {
                     if seat == self.agent_seat && self.asks_insurance {
                         let stake = self.betting.stakes()[seat];
-                        return self.ask(insurance_features(&view, true, stake), AllowedActions::EMPTY);
+                        return Ok(self.ask(insurance_features(&view, true, stake), AllowedActions::EMPTY));
                     }
                     let take = match self.strategies[seat].as_mut() {
                         None => false,
@@ -298,7 +301,7 @@ impl AgentEnv {
                 Step::RoundComplete(result) => {
                     self.betting.round_ended(&result);
                     let reward = result.seats[self.agent_seat].total_net;
-                    return EnvStep::Done { reward, result };
+                    return Ok(EnvStep::Done { reward, result });
                 }
             };
         }
@@ -319,6 +322,25 @@ mod tests {
             .into_iter()
             .find(|a| mask & bj_core::AllowedActions::flag_for(*a) != 0)
             .unwrap()
+    }
+
+    /// [FR-ENGINE-012]
+    #[test]
+    fn an_illegal_play_by_another_seat_is_an_error() {
+        #[derive(Clone)]
+        struct Surrenders;
+        impl Strategy for Surrenders {
+            fn id(&self) -> &str {
+                "surrenders"
+            }
+            fn decide(&mut self, _: &bj_core::DecisionView, _: &mut SeatRng) -> Action {
+                Action::Surrender
+            }
+        }
+        let mut env = AgentEnv::new(Rules::default(), vec![seat("book_card"), seat("agent")], 1).unwrap();
+        env.strategies[0] = Some(Box::new(Surrenders));
+        let error = env.reset().unwrap_err().to_string();
+        assert!(error.contains("strategy surrenders at seat 0") && error.contains("chose Surrender"), "{error}");
     }
 
     #[test]
@@ -396,7 +418,7 @@ mod tests {
                 .asking_insurance();
             let mut kinds = std::collections::HashSet::new();
             while expected.peek().is_some() {
-                let mut obs = env.reset();
+                let mut obs = env.reset().unwrap();
                 loop {
                     let row = expected.next().expect("the run asked no more here");
                     let shown = DecisionRow {
@@ -448,7 +470,7 @@ mod tests {
     #[test]
     fn illegal_action_errors_and_keeps_decision() {
         let mut env = AgentEnv::new(Rules::default(), vec![seat("agent")], 3).unwrap();
-        let obs = env.reset();
+        let obs = env.reset().unwrap();
         let illegal = Action::ALL
             .into_iter()
             .find(|a| obs.plays.bits() & bj_core::AllowedActions::flag_for(*a) == 0)
@@ -463,7 +485,7 @@ mod tests {
             AgentEnv::new(Rules::default(), vec![seat("book_card"), seat("agent"), seat("dealer_mimic")], 9)
                 .unwrap();
         for _ in 0..2_000 {
-            let mut obs = env.reset();
+            let mut obs = env.reset().unwrap();
             assert!(obs.features.p_total >= 4 && obs.features.p_total <= 21);
             loop {
                 match env.step(first_legal(obs.plays.bits())).unwrap() {
@@ -484,7 +506,7 @@ mod tests {
             let mut env = AgentEnv::new(Rules::default(), vec![seat("agent"), seat("book_card")], seed).unwrap();
             let mut log = Vec::new();
             for _ in 0..200 {
-                let mut obs = env.reset();
+                let mut obs = env.reset().unwrap();
                 log.push(obs.features.p_cards.clone());
                 loop {
                     let a = if obs.features.p_total < 17 { Action::Hit } else { Action::Stand };
@@ -506,8 +528,8 @@ mod tests {
     #[test]
     fn reset_mid_round_starts_fresh() {
         let mut env = AgentEnv::new(Rules::default(), vec![seat("agent")], 11).unwrap();
-        let _ = env.reset();
-        let obs = env.reset();
+        let _ = env.reset().unwrap();
+        let obs = env.reset().unwrap();
         assert!(obs.features.p_cards.len() == 2 && obs.features.hand_idx == 0);
         assert!(env.step(Action::Stand).is_ok());
     }

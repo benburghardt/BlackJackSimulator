@@ -35,7 +35,7 @@ fn agent_observations_count_the_hole_card_as_unseen() {
     let seat = SeatConfig { strategy: "agent".into(), params: HashMap::new() };
     let mut env = AgentEnv::new(Rules::default(), vec![seat], 5).unwrap();
     for _ in 0..500 {
-        let mut obs = env.reset();
+        let mut obs = env.reset().unwrap();
         loop {
             let unseen: u16 = obs.features.remaining_by_rank.iter().sum();
             assert_eq!(unseen, obs.features.cards_remaining + UNSEEN_OUTSIDE_SHOE);

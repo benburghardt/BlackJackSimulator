@@ -1,0 +1,107 @@
+{
+  "run_id": "20261227T222707-d9302d4a",
+  "git_commit": "unknown",
+  "experiment": {
+    "name": "before_resolved",
+    "seed": 9,
+    "config_id": 0,
+    "rounds": 200,
+    "chunk_size": 100,
+    "threads": 16
+  },
+  "timing": {
+    "start": "2026-12-27T22:27:07.060216200+00:00",
+    "end": "2026-12-27T22:27:07.195158+00:00",
+    "wall_clock_secs": 0.134,
+    "throughput_seat_rounds_per_sec": 2835.8208955223877
+  },
+  "seats": [
+    {
+      "index": 0,
+      "strategy_id": "random",
+      "params": {
+        "bettor": "spread"
+      },
+      "mean_net": -1.0027777777777778,
+      "std_dev": 4.3347745110591855,
+      "ci_95_lower": -1.4226049382716046,
+      "ci_95_upper": -0.5829506172839509,
+      "total_rounds": 180,
+      "total_hands": 185,
+      "total_shoes": 0,
+      "mean_net_per_shoe": 0.0,
+      "ci_95_lower_per_shoe": 0.0,
+      "ci_95_upper_per_shoe": 0.0,
+      "mean_initial_bet": 1.9055555555555554,
+      "return_per_initial_bet": {
+        "value": -0.5262390670553936,
+        "ci_95_lower": -0.5928613077884209,
+        "ci_95_upper": -0.4596168263223663
+      },
+      "n0": null,
+      "score": null,
+      "sessions": {
+        "count": 2,
+        "mean_rounds": 90.0,
+        "risk_of_ruin": {
+          "value": 0.5,
+          "ci_95_lower": 0.09452865480086614,
+          "ci_95_upper": 0.9054713451991339
+        },
+        "mean_drawdown": {
+          "value": 91.75,
+          "ci_95_lower": 74.6,
+          "ci_95_upper": 108.9
+        }
+      }
+    },
+    {
+      "index": 1,
+      "strategy_id": "oracle_shoe",
+      "params": {},
+      "mean_net": 0.9700000000000003,
+      "std_dev": 1.3916177636118332,
+      "ci_95_lower": 0.7642000000000003,
+      "ci_95_upper": 1.1758000000000002,
+      "total_rounds": 200,
+      "total_hands": 234,
+      "total_shoes": 0,
+      "mean_net_per_shoe": 0.0,
+      "ci_95_lower_per_shoe": 0.0,
+      "ci_95_upper_per_shoe": 0.0,
+      "mean_initial_bet": 1.0,
+      "return_per_initial_bet": {
+        "value": 0.9700000000000003,
+        "ci_95_lower": 0.7642000000000003,
+        "ci_95_upper": 1.1758000000000002
+      },
+      "n0": {
+        "value": 2.068585033788348,
+        "ci_95_lower": 1.4078290908755042,
+        "ci_95_upper": 3.332750329761841
+      },
+      "score": {
+        "value": 483422.2348445732,
+        "ci_95_lower": 300052.47950015514,
+        "ci_95_upper": 710313.4936486627
+      },
+      "sessions": {
+        "count": 2,
+        "mean_rounds": 100.0,
+        "risk_of_ruin": {
+          "value": 0.0,
+          "ci_95_lower": 0.0,
+          "ci_95_upper": 0.6576280471103807
+        },
+        "mean_drawdown": {
+          "value": 3.0,
+          "ci_95_lower": 3.0,
+          "ci_95_upper": 3.0
+        }
+      }
+    }
+  ],
+  "software_version": "0.1.0",
+  "chunk_seeding": 2,
+  "config_toml": "[bankroll]\nsession_rounds = 100\nunits = 100\n\n[experiment]\nchunk_rounds = 100\nname = \"before_resolved\"\nrounds = 200\nseed = 9\n\n[output]\ndir = \"out\"\nevents_jsonl_rounds = 100\nhands = \"csv\"\n\n[rules]\neven_money_offered = true\n\n[[seats]]\nbettor = \"spread\"\nstrategy = \"random\"\n\n[[seats]]\nstrategy = \"oracle_shoe\"\n"
+}

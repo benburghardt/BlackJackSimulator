@@ -626,13 +626,13 @@ insurance when the model gives it a positive value.
 
 **Status:** active
 
-The manifest names each seat's model and the SHA-256 of its file, as
-`sha256sum` or PowerShell's `Get-FileHash` prints it, for a wrapped strategy too.
-Replaying a run whose model file has changed since is refused, in `bjsim replay`
-and in the visualizer.
+A model file, a wrapped strategy's or a bettor's too, is one of the files that
+`FR-IO-025` identifies in the manifest and checks before a replay.
 
-**Acceptance:** Editing the file after a run makes its replay fail with both hashes.
+**Acceptance:** After a run, editing its player's or its bettor's model file makes the
+replay fail, in `bjsim replay` and in the visualizer.
 
+**Depends on:** `FR-IO-025`
 **Related:** `FR-RUN-007`, `FR-IO-005`
 
 ### FR-STRAT-031 — The trained player plays almost as well as the perfect counter

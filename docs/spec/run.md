@@ -122,7 +122,8 @@ used, start/end time (ISO 8601), wall_clock_secs, throughput
 summary (strategy_id, params, mean_net, std_dev,
 ci_95_lower, ci_95_upper, total_rounds, total_hands, and the completed shoes
 with the mean and 95% CI of a shoe's net, `FR-STRAT-025`, and the betting
-results of `FR-BET-009`), software version.
+results of `FR-BET-009`), software version, every setting (`FR-IO-025`) and the
+rows written (`FR-IO-026`).
 
 **Acceptance:** Manifest serializes to valid JSON with all fields.
 
@@ -131,7 +132,7 @@ results of `FR-BET-009`), software version.
 **Status:** active
 
 `bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR]
-[--events N]` runs the experiment (every point, for a sweep) and prints the manifest — or,
+[--events N] [--no-progress]` runs the experiment (every point, for a sweep) and prints the manifest — or,
 for a sweep, the sweep index (`FR-RUN-011`) — to stdout and a per-seat summary
 to stderr. Overrides apply to every sweep point and are written into each
 point's stored config, so `replay` sees them. When `--out` is given but the file
@@ -197,8 +198,8 @@ manifest and rows, plus `sweep.json` and `summary.xlsx`.
 
 **Status:** active
 
-`bjsim.run(path, rounds=, seed=, threads=, out=)` runs an experiment file,
-with or without a sweep, with the same overrides as the CLI. The result exposes
+`bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` runs an experiment
+file, with or without a sweep, with the same overrides as the CLI. The result exposes
 `summary` (a pandas DataFrame, one row per point × seat, with a column per
 swept key), `run_id`, `hands_path`/`decisions_path`,
 `hands_files`/`decisions_files` (`FR-IO-006`), `output_dir`, `summary_path`,
@@ -352,6 +353,30 @@ The manifest records the git commit `bjsim` was built from (SPEC §8.4), with
 copy says `unknown`.
 
 **Depends on:** `FR-RUN-007`
+
+### FR-RUN-020 — Long runs show their progress in a terminal
+
+**Status:** active
+
+`bjsim run` keeps one line on stderr with the percentage done, the rounds per
+second and an estimate of the time left. For a sweep these cover all points, and
+the line says which one is running. It is updated once a second and removed when
+a point ends.
+
+**Constraints:**
+- Nothing is shown in the first two seconds, when stderr is not a terminal, or
+  with `--no-progress`. stdout is the same either way.
+- Python shows nothing unless asked with `progress=True`, which writes the line to
+  `sys.stderr` whatever that is, so that notebooks can show it.
+- A run never waits for the line: when the terminal takes no output, such as while
+  text is selected in a Windows console, the run goes on without it.
+- Rounds per second are rounds of the table, as in `--rounds`, not seat-rounds. A
+  bankroll session that ends early counts as played in full.
+
+**Acceptance:** A piped run has no progress on stderr and only the manifest on
+stdout. The rounds counted at the end are the rounds of the run.
+
+**Related:** `FR-RUN-008`, `FR-RUN-012`
 
 ## Non-functional requirements
 

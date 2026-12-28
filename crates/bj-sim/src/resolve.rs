@@ -11,6 +11,7 @@ use bj_strategy::{
 use crate::config::{BettingConfig, ExperimentConfig, SeatConfig};
 use crate::error::SimError;
 use crate::model_file::{is_model_path, load_bet_model, load_model};
+use crate::resolved;
 
 /// The built-in strategies with the options each reads. The path of a `.toml` chart
 /// or a `.json` trained model is a strategy too, and reads none. [FR-RUN-002]
@@ -112,6 +113,15 @@ fn reject_unplannable_bankroll(config: &ExperimentConfig) -> Result<(), SimError
     Ok(())
 }
 
+/// The bettors with the settings each reads. [FR-BET-001]
+pub const BETTORS: &[(&str, &[&str])] = &[
+    ("flat", &["units"]),
+    ("spread", &["units", "steps"]),
+    ("kelly", &["fraction", "base_edge", "edge_per_count"]),
+    ("martingale", &["units"]),
+    ("trained", &["model", "fraction"]),
+];
+
 /// The bettor of a seat, by name or as a table with its settings, such as
 /// `{ type = "flat", units = 5 }`. Without one the seat bets the table minimum.
 /// [FR-BET-001] [FR-BET-002] [FR-BET-003] [FR-BET-004] [FR-BET-005] [FR-BET-013]
@@ -131,10 +141,13 @@ pub fn resolve_bettor(
         },
         Some(other) => return Err(bad(format!("must be a name or a table, got {other}"))),
     };
-    let known = |names: &[&str]| match params.keys().find(|k| *k != "type" && !names.contains(&k.as_str())) {
-        Some(key) => Err(bad(format!("{kind} has no param '{key}'"))),
-        None => Ok(()),
+    let Some((_, known)) = BETTORS.iter().find(|(name, _)| *name == kind) else {
+        let names: Vec<_> = BETTORS.iter().map(|(name, _)| format!("{name:?}")).collect();
+        return Err(bad(format!("unknown type {kind:?}, expected one of {}", names.join(", "))));
     };
+    if let Some(key) = params.keys().find(|k| *k != "type" && !known.contains(&k.as_str())) {
+        return Err(bad(format!("{kind} has no param '{key}'")));
+    }
     let limits = betting.limits;
     // The bet to start from: the table minimum unless `units` says otherwise.
     let units = || match params.get("units") {
@@ -159,11 +172,9 @@ pub fn resolve_bettor(
     };
     match kind {
         "flat" => {
-            known(&["units"])?;
             Ok(Box::new(FlatBettor::new(units()?)))
         }
         "spread" => {
-            known(&["units", "steps"])?;
             let steps = match params.get("steps") {
                 None => SpreadBettor::DEFAULT_STEPS.to_vec(),
                 Some(v) => spread_steps(v).ok_or_else(|| {
@@ -190,7 +201,6 @@ pub fn resolve_bettor(
             Ok(Box::new(SpreadBettor::new(units, steps)))
         }
         "kelly" => {
-            known(&["fraction", "base_edge", "edge_per_count"])?;
             needs_bankroll()?;
             let default = KellyBettor::default();
             let kelly = KellyBettor {
@@ -204,12 +214,10 @@ pub fn resolve_bettor(
             Ok(Box::new(kelly))
         }
         "martingale" => {
-            known(&["units"])?;
             Ok(Box::new(MartingaleBettor::new(units()?, limits.max)))
         }
         // [FR-BET-013]
         "trained" => {
-            known(&["model", "fraction"])?;
             needs_bankroll()?;
             let Some(toml::Value::String(file)) = params.get("model") else {
                 return Err(bad("trained needs a 'model', the path of a .json file".into()));
@@ -218,9 +226,7 @@ pub fn resolve_bettor(
             model.check_rules(rules).map_err(|e| SimError::Model { file: file.clone(), why: e.to_string() })?;
             Ok(Box::new(TrainedBettor::new(model, fraction()?)))
         }
-        other => Err(bad(format!(
-            "unknown type {other:?}, expected \"flat\", \"spread\", \"kelly\", \"martingale\" or \"trained\""
-        ))),
+        other => unreachable!("{other} is in BETTORS but is not made here"),
     }
 }
 
@@ -271,51 +277,59 @@ pub fn chart_warnings(seats: &[SeatConfig], rules: &Rules) -> Result<Vec<String>
     Ok(out)
 }
 
-/// Whether a strategy name is the path of a file.
-fn is_file_path(strategy: &str) -> bool {
-    strategy.ends_with(".toml") || is_model_path(strategy)
+/// Whether a setting is the path of a file that a strategy or bettor reads.
+fn is_file_path(value: &str) -> bool {
+    value.ends_with(".toml") || value.ends_with(".json")
 }
 
-/// Replace each relative chart or model path, those of `base` strategies and bettors
-/// included, by the full path
-/// of the first of `folders` that has the file. For a program that is not run
-/// from the folder `bjsim run` was. [FR-VIZ-012]
+/// Call `visit` with each file that a seat reads: its strategy, and any option of it,
+/// of the strategies inside it or of its bettor that is a path. No option is
+/// anything else that looks like one. Always in the same order.
+/// [FR-VIZ-012] [FR-IO-025]
+pub(crate) fn visit_files(
+    seat: &mut SeatConfig,
+    visit: &mut dyn FnMut(&mut String) -> Result<(), SimError>,
+) -> Result<(), SimError> {
+    fn walk(
+        value: &mut toml::Value,
+        visit: &mut dyn FnMut(&mut String) -> Result<(), SimError>,
+    ) -> Result<(), SimError> {
+        match value {
+            toml::Value::String(path) if is_file_path(path) => visit(path),
+            toml::Value::Array(values) => values.iter_mut().try_for_each(|v| walk(v, visit)),
+            toml::Value::Table(table) => table.iter_mut().try_for_each(|(_, v)| walk(v, visit)),
+            _ => Ok(()),
+        }
+    }
+    if is_file_path(&seat.strategy) {
+        visit(&mut seat.strategy)?;
+    }
+    let mut params: Vec<_> = seat.params.iter_mut().collect();
+    params.sort_by(|a, b| a.0.cmp(b.0));
+    params.into_iter().try_for_each(|(_, value)| walk(value, visit))
+}
+
+/// Replace each relative path of a file that a seat reads by the full path of the
+/// first of `folders` that has the file. For a program that is not run from the
+/// folder `bjsim run` was. [FR-VIZ-012]
 pub fn locate_charts(seats: &mut [SeatConfig], folders: &[PathBuf]) -> Result<(), SimError> {
-    let locate = |chart: &mut String| {
-        if !is_file_path(chart) || Path::new(chart).is_absolute() {
+    let mut locate = |file: &mut String| {
+        if Path::new(file).is_absolute() {
             return Ok(());
         }
-        match folders.iter().map(|f| f.join(&*chart)).find(|p| p.is_file()) {
+        match folders.iter().map(|f| f.join(&*file)).find(|p| p.is_file()) {
             Some(path) => {
                 // Collected again so that it has one kind of separator.
-                *chart = path.components().collect::<PathBuf>().to_string_lossy().into_owned();
+                *file = path.components().collect::<PathBuf>().to_string_lossy().into_owned();
                 Ok(())
             }
             None => Err(SimError::ChartNotFound {
-                chart: chart.clone(),
+                chart: file.clone(),
                 folders: folders.iter().map(|f| f.display().to_string()).collect(),
             }),
         }
     };
-    for seat in seats {
-        locate(&mut seat.strategy)?;
-        if let Some(toml::Value::String(base)) = seat.params.get_mut("base") {
-            locate(base)?;
-        }
-        let mut params = seat.params.get_mut("base_params");
-        while let Some(toml::Value::Table(table)) = params {
-            if let Some(toml::Value::String(base)) = table.get_mut("base") {
-                locate(base)?;
-            }
-            params = table.get_mut("base_params");
-        }
-        if let Some(toml::Value::Table(bettor)) = seat.params.get_mut("bettor") {
-            if let Some(toml::Value::String(model)) = bettor.get_mut("model") {
-                locate(model)?;
-            }
-        }
-    }
-    Ok(())
+    seats.iter_mut().try_for_each(|seat| visit_files(seat, &mut locate))
 }
 
 /// Why the results of an explore seat do not show which first play is best, if they
@@ -349,11 +363,6 @@ pub fn chart_file(seat: &SeatConfig) -> Result<Option<String>, SimError> {
     Ok(is_file_path(&seat.strategy).then_some(seat.strategy))
 }
 
-/// The model file a seat bets by. [FR-BET-013]
-pub(crate) fn bet_model_file(seat: &SeatConfig) -> Option<&str> {
-    seat.params.get("bettor")?.get("model")?.as_str()
-}
-
 /// A whole-shoe oracle plans rounds ahead, so every seat's answers must be
 /// predictable. That includes its own: `noisy` around one, for example, would
 /// not play the plan. [FR-STRAT-025]
@@ -375,17 +384,17 @@ fn reject_unpredictable_seats(strategies: &[Box<dyn Strategy>]) -> Result<(), Si
 fn oracle_objective(
     params: &std::collections::HashMap<String, toml::Value>,
 ) -> Result<OracleObjective, SimError> {
-    let round_cost = get_f64_param(params, "round_cost", 0.0)?;
+    let round_cost = get_f64_param(params, "round_cost", resolved::ROUND_COST)?;
     if !round_cost.is_finite() || round_cost < 0.0 {
         return Err(SimError::Strategy(format!(
             "oracle_shoe round_cost must be 0 or more, got {round_cost}"
         )));
     }
     match get_string_param(params, "objective")?.as_deref() {
-        None | Some("round") if params.contains_key("round_cost") => Err(SimError::Strategy(
+        None | Some(resolved::OBJECTIVE) if params.contains_key("round_cost") => Err(SimError::Strategy(
             "oracle_shoe round_cost needs objective = \"shoe\"".into(),
         )),
-        None | Some("round") => Ok(OracleObjective::Round),
+        None | Some(resolved::OBJECTIVE) => Ok(OracleObjective::Round),
         Some("shoe") => Ok(OracleObjective::Shoe { round_cost }),
         Some(other) => Err(SimError::Strategy(format!(
             "oracle_shoe objective must be \"round\" or \"shoe\", got {other:?}"
@@ -477,11 +486,11 @@ fn resolve_unwrapped(
             Ok(Box::new(DealerMimic::new(hit_soft_17)))
         }
         "random" => {
-            let p_insurance = get_probability(&seat.params, "p_insurance", 0.5)?; // [FR-STRAT-019]
+            let p_insurance = get_probability(&seat.params, "p_insurance", resolved::P_INSURANCE)?; // [FR-STRAT-019]
             Ok(Box::new(RandomStrategy::new(p_insurance)))
         }
         "noisy" => {
-            let error_rate = get_probability(&seat.params, "error_rate", 0.0)?;
+            let error_rate = get_probability(&seat.params, "error_rate", resolved::ERROR_RATE)?;
             let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             Ok(Box::new(NoisyStrategy::new(base, error_rate)))
         }
@@ -489,7 +498,7 @@ fn resolve_unwrapped(
             let base = resolve_unwrapped(&base_seat(seat)?, rules, insurance)?;
             // [FR-STRAT-018]
             let scope = match get_string_param(&seat.params, "scope")?.as_deref() {
-                None | Some("first_decision") => ExploreScope::FirstDecision,
+                None | Some(resolved::SCOPE) => ExploreScope::FirstDecision,
                 Some("all") => ExploreScope::All,
                 Some(other) => {
                     return Err(SimError::Strategy(format!(
@@ -501,7 +510,7 @@ fn resolve_unwrapped(
         }
         "oracle_hole" => {
             let mode_str = get_string_param(&seat.params, "mode")?
-                .unwrap_or_else(|| "approx".to_string());
+                .unwrap_or_else(|| resolved::HOLE_MODE.to_string());
             let mode = match mode_str.as_str() {
                 "approx" => OracleHoleMode::Approx,
                 "exact" => OracleHoleMode::Exact,
@@ -518,7 +527,7 @@ fn resolve_unwrapped(
             let objective = oracle_objective(&seat.params)?;
             let oracle = OracleShoeStrategy::with_objective(objective);
             // [FR-BET-011]
-            if !get_bool_param(&seat.params, "choose_bets", false)? {
+            if !get_bool_param(&seat.params, "choose_bets", resolved::CHOOSE_BETS)? {
                 return Ok(Box::new(oracle));
             }
             if objective == OracleObjective::Round {
@@ -598,7 +607,7 @@ fn sets_p_insurance<'a>(params: impl IntoIterator<Item = (&'a String, &'a toml::
 
 /// The strategy a `noisy` or `explore` seat wraps: `base`, configured by the
 /// `base_params` table. [FR-STRAT-021]
-fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
+pub(crate) fn base_seat(seat: &SeatConfig) -> Result<SeatConfig, SimError> {
     let strategy = get_string_param(&seat.params, "base")?.ok_or_else(|| {
         SimError::Strategy(format!("{} strategy requires 'base' param", seat.strategy))
     })?;

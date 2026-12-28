@@ -9,7 +9,7 @@ use bj_core::{Step, Table};
 use crate::money_plan::{tenths, BetRange, MoneyPlan};
 use crate::shoe_plan::{Bets, Lookahead, RoundLines, ShoePlan};
 use crate::strategy::{
-    visible_hole_card, OracleContext, Privileges, RoundMoney, SeatRng, Strategy,
+    look_ahead_play, visible_hole_card, OracleContext, Privileges, RoundMoney, SeatRng, Strategy,
 };
 
 /// What the oracle plays for. [FR-STRAT-025]
@@ -244,7 +244,7 @@ fn best_net_for_oracle(
     step: Step,
 ) -> f64 {
     match step {
-        Step::NeedDecision { seat, mut view, .. } => {
+        Step::NeedDecision { seat, hand_idx, mut view } => {
             if seat == oracle_seat {
                 let mut best = f64::NEG_INFINITY;
                 for &action in &TIE_BREAK_ORDER {
@@ -264,7 +264,8 @@ fn best_net_for_oracle(
                 best
             } else {
                 view.hole_card = visible_hole_card(&*strategies[seat], &table);
-                let action = strategies[seat].decide(&view, &mut seat_rngs[seat]);
+                let action =
+                    look_ahead_play(&mut *strategies[seat], &table, seat, hand_idx, &view, &mut seat_rngs[seat]);
                 let next = table.apply(Decision::Play(action), &mut ());
                 best_net_for_oracle(table, strategies, seat_rngs, oracle_seat, next)
             }

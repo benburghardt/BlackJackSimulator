@@ -5,7 +5,7 @@ use rand::Rng;
 
 use bj_core::{GameEvent, Observer, RoundResult, Rules, Stake, Step, Table};
 use bj_strategy::{
-    BetLimits, BetModel, BetView, Bettor, FlatBettor, OracleContext, RoundMoney, SeatRng, Strategy,
+    BetLimits, BetView, Bettor, FlatBettor, OracleContext, RoundMoney, SeatRng, Strategy,
 };
 
 use crate::aggregator::SeatAccumulator;
@@ -71,11 +71,6 @@ impl Betting {
         let bettors =
             seats.iter().map(|s| resolve_bettor(s, &config, rules)).collect::<Result<Vec<_>, _>>()?;
         Ok(Self::with_bettors(config, bettors))
-    }
-
-    /// The model each seat bets by, if any. [FR-STRAT-030]
-    pub fn models(&self) -> impl Iterator<Item = Option<&BetModel>> {
-        self.bettors.iter().map(|b| b.model())
     }
 
     /// Every seat bets one unit from unlimited funds.

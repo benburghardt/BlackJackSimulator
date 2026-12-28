@@ -203,6 +203,17 @@ The options of `bjsim run` replace what the file says, for this run only:
 | `--threads T` | Processor threads; 0 uses all cores. It never changes the results |
 | `--out DIR` | The output folder. It must not hold a run already. What is written there is up to the file's [`[output]`](#output) section; without one, nothing is |
 | `--events N` | Also write what happened in the first N rounds to `events.jsonl`, for the visualizer |
+| `--no-progress` | Do not show the progress of a long run |
+
+A run of more than a few seconds shows how far it is, how many rounds it plays
+per second and about how long is left:
+
+```text
+point 3/12, 21%, 2,450,000 rounds/s, 1m 20s left
+```
+
+The line goes away when the run, or a sweep's point, is done. It is only shown in
+a terminal, so it never ends up in a file.
 
 The command also prints the full results as JSON. For a program of your own,
 read them from `manifest.json` in the output folder, which has the same content
@@ -495,9 +506,9 @@ too little of in training, and in the last cards of a very deep shoe, it plays
 basic strategy.
 
 `bjsim strategy show strategies/trained_6d_s17.json` prints its rules and how it was
-trained. It has no chart to show, since its play changes with every card. The
-manifest of a run holds the model's SHA-256, and `bjsim replay` and the visualizer
-refuse the run if the file has changed since. [Train a player](#train-a-player)
+trained. It has no chart to show, since its play changes with every card.
+`bjsim replay` and the visualizer refuse a run if the file has changed since
+([more](#in-the-manifest)). [Train a player](#train-a-player)
 explains how to make your own.
 
 ## 7. Your own strategy chart
@@ -786,7 +797,7 @@ and round are the columns `chunk_id` and `round_in_chunk` of the tables, both
 from 0. For a sweep, name the point's folder, such as `runs/my_sweep/point-003`.
 The round is played again from the run's `manifest.json`, so tables are not
 needed, but a chart file or trained model that the run used must still be there,
-unchanged.
+unchanged. If table files are missing, a warning says so.
 
 In the event list, `Card(n)` is a code: 0 is an ace, 1 a two and so on, up to 9
 for a ten, 10 jack, 11 queen and 12 king. The JSON has ordinary values, with 10
@@ -805,7 +816,7 @@ bjsim run experiments/example.toml --rounds 100000 --events 1000 --out runs/with
 | File | What it is |
 |---|---|
 | `summary.xlsx` | The results as a workbook. Start here |
-| `manifest.json` | The whole experiment as it was run, version, seed, times, and the main results of each seat. Keep it: a round can be replayed from it |
+| `manifest.json` | The whole experiment as it was run, version, seed, times, and the main results of each seat. Keep it: a round can be replayed from it. [More below](#in-the-manifest) |
 | `hands/`, `hands_csv/` | The hands table, one file per chunk |
 | `decisions/`, `decisions_csv/` | The decisions table, one file per chunk |
 | `bets/`, `bets_csv/` | The bets table, one file per chunk |
@@ -813,6 +824,21 @@ bjsim run experiments/example.toml --rounds 100000 --events 1000 --out runs/with
 | `point-NNN/`, `sweep.json` | For a sweep: each point's folder, and the list of points |
 
 Folders are never overwritten. To use one again, empty it first.
+
+The manifest is written last. A folder with table files but no `manifest.json` is
+from a run that was stopped or failed: delete it and run again.
+
+### In the manifest
+
+Most names explain themselves. These are for checking and repeating a run:
+
+| Field | Meaning |
+|---|---|
+| `config_toml` | The experiment as you gave it, with the options of the command |
+| `resolved_config` | The same with every setting you left out filled in. Replay uses it, so a run stays the same if a later version has other defaults |
+| `strategy_files` | The chart files and trained models the seats used, for plays and bets, with their size and SHA-256. `Get-FileHash` in PowerShell and `sha256sum` elsewhere show whether you still have the same file |
+| `tables` | For each table the rows, and for each format the number of files and their bytes |
+| `git_commit`, `software_version` | The simulator that played it |
 
 ## 12. Read the results
 
@@ -922,7 +948,8 @@ results. Its `95% CI` columns are for the return per initial bet, unlike those o
 Overview. `Significant` means that the return differs from zero, not that it
 differs from the other points'. A single run has just its own row.
 
-**Config** holds the manifest and the experiment file as text.
+**Config** holds the manifest, the experiment file, and the same with every setting
+filled in, as text.
 
 ### With a bankroll
 
@@ -1029,8 +1056,8 @@ print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet",
                    "return_per_initial_bet_ci_95_lower", "return_per_initial_bet_ci_95_upper"]].T)
 ```
 
-`bjsim.run(path, rounds=, seed=, threads=, out=)` takes the same replacements as
-the command. As there, `out` must be a new or empty folder, so change the name,
+`bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` takes the same
+replacements as the command. `progress=True` shows how far a long run is. As there, `out` must be a new or empty folder, so change the name,
 or delete the folder, before you run an example again. For events, set
 `events_jsonl_rounds` in the file. It returns a result with:
 
@@ -1041,7 +1068,7 @@ or delete the folder, before you run an example again. For events, set
 | `points` | A dict for each point: `config_id`, `params`, `output_dir`, `manifest` |
 | `name`, `run_id`, `is_sweep`, `keys` | The experiment's name, the run's id, whether it was a sweep, and its swept keys |
 | `output_dir`, `summary_path` | The folder and the workbook, or `None` |
-| `hands_files`, `decisions_files`, `bets_files` | Every file of a table, for all points |
+| `hands_files`, `decisions_files`, `bets_files` | Every file of a table, for all points. An error if some are missing or cut short |
 | `hands_path`, `decisions_path`, `bets_path` | The table's folder; for a sweep, the folder of the whole run. `None` if it was not written |
 
 The columns of `summary`, in units unless their name ends in `_dollars`:
@@ -1494,7 +1521,7 @@ Press **Open…** and choose one of these:
 
 If a seat uses a chart file that the viewer cannot find, it asks for the
 **Folder you run bjsim in**. Enter the repository's folder and press **Open
-again**.
+again**. It also asks if the file it found has changed since the run.
 
 ### Controls
 
@@ -1535,7 +1562,6 @@ Seats are numbered from 1 here.
 | `output directory ... already holds a run: choose another, or empty it first` | Give another `--out`, or delete the old folder |
 | `unknown strategy: "..."` | The message lists the valid names. A chart file must end in `.toml`, a trained model in `.json` |
 | `it was trained for other rules than this table's` | A trained model plays only the rules it knows. Change the table's rules to those it lists, or [train another](#train-a-player) |
-| `the run played another version of this file` | Put the file back as it was, from git for example, or run the experiment again |
 | `rules: unknown field ...`, `unknown option ... for ...` | A misspelled key, or one in the wrong section. The message lists the valid ones |
 | `cannot read chart file ...` | The path starts from the folder you are in, not from the experiment file |
 | `... is not a multiple of bankroll.session_rounds = ...` | Use the value it suggests. It can be about `rounds` or `chunk_rounds` |
@@ -1546,6 +1572,10 @@ Seats are numbered from 1 here.
 | `rules: unknown field ...` or ``unexpected `...` outside [rules]`` from `strategy compute` | A misspelled rule. The names are in [chapter 5](#rules) |
 | `the chart of basic_computed depends on the rules` | Write it with `strategy compute`, then show that file |
 | `chunk ... is out of range`, `round index ... is out of range` | The message names the last valid one. With a bankroll, chunks can end early |
+| `the strategy ... is faulty: it chose ..., which is not allowed` | A bug in the strategy, not in your experiment. The run stopped because its results would be wrong. Report it with the message, which names the round |
+| `... has changed since this run` | Replay needs the chart file or trained model as it was, down to its line ends. Put that version back, from git for example, or run the experiment again |
+| `the hands table is incomplete`, or a replay warns that a folder `holds ... files, but the run wrote ...` | Files were deleted, cut short or not copied. Copy the folder again, or run the experiment again |
+| `there is no manifest.json in ...` | Name the folder of a run, or of a sweep's point. If it is, the run did not finish |
 | Replay refuses an old run | It was made before the way of shuffling changed. Run the experiment again |
 | Warnings about a chart: `made for ...`, `rows filled in by default` | The run went on. Check that the chart fits the table's rules |
 | `ModuleNotFoundError: No module named 'bjsim'` | Use `.venv/Scripts/python`, not the system's Python |

@@ -2,11 +2,13 @@
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
 use bj_core::rules::MAX_SEATS;
-use bj_strategy::{visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
+use bj_strategy::{check_play, visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
 use crate::betting::Betting;
 use crate::collector::{RoundCollector, RoundStart};
+use crate::error::SimError;
+use crate::progress::ChunkProgress;
 use crate::reference::ReferenceCharts;
 use crate::excel_aggregator::{ExcelAccumulator, start_class_index, dealer_up_col, tc_bucket, DECLINED, NUM_ACTIONS};
 use crate::rows::compute_start_class;
@@ -91,8 +93,31 @@ fn push_pairs(ea: &mut [ExcelAccumulator], samples: impl Iterator<Item = (f64, f
 /// When `collector` is `Some`, per-hand and per-decision data is recorded
 /// for rounds matching the `sample_every` gate. Recording never changes what is
 /// played. [FR-IO-004] [NFR-IO-001]
+///
+/// Panics if a strategy chooses an illegal play. [FR-ENGINE-012]
 #[allow(clippy::too_many_arguments)]
 pub fn run_chunk(
+    rules: &Rules,
+    strategies: &[Box<dyn Strategy>],
+    betting: &Betting,
+    master_seed: u64,
+    chunk_idx: u64,
+    chunk_rounds: u64,
+    collector: Option<&mut RoundCollector>,
+    sample_every: u64,
+    excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
+    refs: Option<&ReferenceCharts>,
+) -> ChunkResult {
+    try_run_chunk(
+        rules, strategies, betting, master_seed, chunk_idx, chunk_rounds, collector, sample_every,
+        excel_accumulators, refs, None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`run_chunk`], stopping with an error at an illegal play. [FR-ENGINE-012]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_run_chunk(
     rules: &Rules,
     strategies: &[Box<dyn Strategy>],
     betting: &Betting,
@@ -103,7 +128,8 @@ pub fn run_chunk(
     sample_every: u64,
     mut excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
     refs: Option<&ReferenceCharts>,
-) -> ChunkResult {
+    progress: Option<ChunkProgress>,
+) -> Result<ChunkResult, SimError> {
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
 
@@ -202,6 +228,8 @@ pub fn run_chunk(
                     wire_privileges(&table, &mut strats, &seat_rngs, seat, &mut view.hole_card);
 
                     let action = strats[seat].decide(&view, &mut seat_rngs[seat]);
+                    check_play(&*strats[seat], &table, seat, hand_idx, &view, action)
+                        .map_err(|play| SimError::illegal_play(play, chunk_idx, round_idx))?;
                     // Declining early surrender plays nothing. [FR-IO-001] [FR-IO-002]
                     let early_offer = table.is_early_surrender_offer();
                     let is_play = action == Action::Surrender || !early_offer;
@@ -447,11 +475,16 @@ pub fn run_chunk(
                 acc.shoe_net.push(std::mem::take(net));
             }
         }
+
+        // [FR-RUN-020]
+        if let Some(progress) = progress {
+            progress.set(betting.scheduled_rounds());
+        }
     }
 
-    ChunkResult {
+    Ok(ChunkResult {
         rounds,
         seat_accumulators: accumulators,
         excel_accumulators: None, // Accumulators are owned by the caller (runner)
-    }
+    })
 }

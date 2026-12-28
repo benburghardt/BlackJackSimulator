@@ -69,7 +69,7 @@ House edges for sensible strategies are 0.3–2%. Small differences, such as a c
 | Columnar output | `arrow` + `parquet` crates | zstd compression, one file per chunk |
 | CSV | `csv` crate | Optional mirror of the raw tables |
 | Excel | `rust_xlsxwriter` | Summary workbook only |
-| CLI | `clap` (derive) | |
+| CLI | `clap` (derive) | A plain progress line on stderr for long runs (`FR-RUN-020`) |
 | Errors | `thiserror` (libs), `anyhow` (bin) | |
 | Testing | built-in tests, `proptest` | Section 12 |
 
@@ -128,7 +128,7 @@ Derived values: `hard_total`, `best_total`, `is_soft` (an ace counted as 11 with
 ### 3.4 Actions
 `Hit`, `Stand`, `Double`, `Split`, `Surrender`, plus the round-level decisions `TakeInsurance(bool)` and `TakeEvenMoney(bool)`.
 
-The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: panic in debug builds, and undefined in release, where the check is left out. `Env` returns an error instead.
+The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: the run stops with an error naming the strategy, the hand and the action, in debug and release builds alike (`FR-ENGINE-012`, ADR-0017). A chart cell asking for an action that is not available is not a bug: its fallback code applies first (Section 6.2).
 
 ---
 
@@ -425,7 +425,7 @@ Aggregates are computed **during** the run, not by reading the output back, so s
 - true-count bucket (integers −10…+10, clamped) by seat. This is recorded for Phase 3, and it already shows how a strategy's edge changes with the count.
 
 ### 8.4 Run manifest
-Each run directory contains `manifest.json` with the config as run (overrides applied), git commit, software version, seed, start and end time, throughput and each seat's results. Any round of the run can be replayed from the manifest.
+Each run directory contains `manifest.json` with the full resolved config, the config as run (overrides applied), git commit, software version, seed, start and end time, throughput, row counts and each seat's results. Any round of the run can be replayed from the manifest and the chart and model files it names, which it identifies by their SHA-256.
 
 ---
 

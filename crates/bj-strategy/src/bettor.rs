@@ -2,7 +2,6 @@
 
 use bj_core::card::NUM_VALUES;
 
-use crate::trained_bettor::BetModel;
 
 /// The smallest and largest initial bet the table takes, in units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,10 +62,6 @@ pub trait Bettor: Send + CloneBettor {
         None
     }
 
-    /// The trained model it bets by, if it does. [FR-STRAT-030]
-    fn model(&self) -> Option<&BetModel> {
-        None
-    }
 
     /// The seat's total net of the round it last bet on, splits, doubles and
     /// insurance included. Not called for rounds it sits out.

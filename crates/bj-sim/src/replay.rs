@@ -18,8 +18,7 @@ use crate::error::SimError;
 use crate::event_log::RecordedLog;
 use crate::live::{parse_single_table, LiveEvent, LiveTable, TableView};
 use crate::manifest::Manifest;
-use crate::model_file::check_unchanged;
-use crate::resolve::{bet_model_file, chart_file, locate_charts};
+use crate::resolve::{chart_file, locate_charts};
 
 /// Every round of a run, regenerated from its config in chunk order.
 /// [FR-IO-005] [FR-VIZ-007]
@@ -39,8 +38,9 @@ impl RunReplay {
 
     /// The rounds of the run that wrote this `manifest.json`.
     pub fn from_manifest(text: &str) -> Result<Self, SimError> {
-        let (manifest, config) = parse_manifest(text)?;
-        check_models(&manifest, &config)?;
+        let manifest = parse_manifest(text)?;
+        let config = manifest.config()?;
+        manifest.check_files(&config)?;
         Self::new(config)
     }
 
@@ -83,7 +83,7 @@ impl RunReplay {
             }
             *self = self.at_chunk(self.table.chunk() + 1)?;
         }
-        Ok(Some(self.table.next_event()))
+        self.table.next_event().map(Some)
     }
 
     /// The result of the last round whose `RoundEnd` has been handed out.
@@ -102,27 +102,12 @@ impl RunReplay {
     }
 }
 
-fn parse_manifest(text: &str) -> Result<(Manifest, ExperimentConfig), SimError> {
-    let manifest = Manifest::from_json(text).map_err(|e| {
+fn parse_manifest(text: &str) -> Result<Manifest, SimError> {
+    Manifest::from_json(text).map_err(|e| {
         SimError::Config(format!(
             "not a run's manifest.json ({e}); for a sweep, use the one in a point-NNN directory"
         ))
-    })?;
-    let config = manifest.config()?;
-    Ok((manifest, config))
-}
-
-/// Refuse a run whose model files have changed since. [FR-STRAT-030]
-fn check_models(manifest: &Manifest, config: &ExperimentConfig) -> Result<(), SimError> {
-    for (recorded, seat) in manifest.seats.iter().zip(&config.seats) {
-        if let (Some(model), Some(file)) = (&recorded.model, chart_file(seat)?) {
-            check_unchanged(&file, &model.sha256)?;
-        }
-        if let (Some(model), Some(file)) = (&recorded.bet_model, bet_model_file(seat)) {
-            check_unchanged(file, &model.sha256)?;
-        }
-    }
-    Ok(())
+    })
 }
 
 /// Where a [`Player`]'s events come from.
@@ -318,10 +303,11 @@ impl Player {
                 Source::Run(Box::new(RunReplay::live(config)?))
             }
             Some("json") => {
-                let (manifest, mut config) = parse_manifest(text)?;
+                let manifest = parse_manifest(text)?;
+                let mut config = manifest.config()?;
                 names = strategy_names(&config);
                 locate_charts(&mut config.seats, folders)?;
-                check_models(&manifest, &config)?;
+                manifest.check_files(&config)?;
                 Source::Run(Box::new(RunReplay::new(config)?))
             }
             Some("jsonl") => {

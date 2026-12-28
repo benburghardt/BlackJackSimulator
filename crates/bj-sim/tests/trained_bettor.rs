@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use bj_core::Rules;
 use bj_sim::model_file::load_bet_model;
+use bj_sim::resolved::strategy_files;
 use bj_sim::resolve::resolve_bettor;
 use bj_sim::{run_experiment, AgentEnv, ExperimentConfig, Manifest, Player, RunReplay};
 use bj_strategy::{BetLimits, BetView, Bettor};
@@ -162,13 +163,16 @@ fn a_run_is_deterministic_names_its_model_and_replays_only_with_it() {
         let config = ExperimentConfig::from_toml(&text(&file, threads)).unwrap();
         let result = run_experiment(&config, None).unwrap();
         let now = chrono::Utc::now();
-        Manifest::build(&config, &result, now, now, 1, text(&file, threads))
+        let mut manifest = Manifest::build(&config, &result, now, now, 1, text(&file, threads));
+        manifest.resolved_config = Some(config.resolved().unwrap());
+        manifest.strategy_files = strategy_files(&config.seats).unwrap();
+        manifest
     };
     let (one, four) = (run(1), run(4));
     assert_eq!(serde_json::to_string(&one.seats).unwrap(), serde_json::to_string(&four.seats).unwrap());
     assert!(one.seats[0].mean_initial_bet > 1.0);
-    let recorded = one.seats[0].bet_model.clone().unwrap();
-    assert_eq!((recorded.name.as_str(), &recorded.file, &one.seats[0].model), ("toy", &file, &None));
+    let [recorded] = &one.strategy_files[..] else { panic!("{:?}", one.strategy_files) };
+    assert_eq!(recorded.path, file);
 
     // The viewer finds a relative path from the folders it is given.
     let folders = [dir.0.clone()];
@@ -176,12 +180,31 @@ fn a_run_is_deterministic_names_its_model_and_replays_only_with_it() {
     shown.step(300).unwrap();
     assert!(Player::open_with_charts_in("live.toml", &text("gone.json", 1), &folders).is_err());
 
+    let relative = one.to_json().replace(&file, "toy.json");
+    Player::open_with_charts_in("manifest.json", &relative, &folders).unwrap().step(300).unwrap();
     assert!(RunReplay::from_manifest(&one.to_json()).unwrap().next_event().unwrap().is_some());
+
+    // The first version of M16 recorded models with the seats. Its manifests open like
+    // all from before `strategy_files`: without a check. [FR-IO-025]
+    let mut old: Value = serde_json::from_str(&one.to_json()).unwrap();
+    for key in ["resolved_config", "strategy_files"] {
+        old.as_object_mut().unwrap().remove(key).unwrap();
+    }
+    old["seats"][0]["bet_model"] = json!({ "name": "toy", "file": file, "sha256": recorded.sha256 });
+    let old = old.to_string();
+    assert!(RunReplay::from_manifest(&old).unwrap().next_event().unwrap().is_some());
+
     let mut other = model();
     other["min_unseen"] = json!(61);
     dir.write("toy.json", &other);
-    let error = RunReplay::from_manifest(&one.to_json()).err().unwrap().to_string();
-    assert!(error.contains(&recorded.sha256), "{error}");
+    let refused = [
+        RunReplay::from_manifest(&one.to_json()).err().unwrap(),
+        Player::open_with_charts_in("manifest.json", &relative, &folders).err().unwrap(),
+    ];
+    for error in refused.map(|e| e.to_string()) {
+        assert!(error.contains("toy.json has changed") && error.contains(&recorded.sha256), "{error}");
+    }
+    assert!(RunReplay::from_manifest(&old).is_ok());
 }
 
 #[test]
@@ -194,7 +217,7 @@ fn the_agent_environment_bets_by_it_too() {
     let mut env = AgentEnv::with_betting(config.rules.clone(), seats.clone(), config.betting, 3).unwrap();
     let mut bets = std::collections::BTreeSet::new();
     for _ in 0..400 {
-        bets.insert(env.reset().features.initial_bet as u32);
+        bets.insert(env.reset().unwrap().features.initial_bet as u32);
         while let bj_sim::EnvStep::Decision(_) = env.step(bj_core::Action::Stand).unwrap() {}
     }
     assert!(bets.len() > 3 && bets.contains(&1) && bets.iter().all(|b| (1..=12).contains(b)), "{bets:?}");

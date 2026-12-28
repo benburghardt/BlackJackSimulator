@@ -728,6 +728,14 @@ fn write_config_sheet(
     for (i, line) in config_toml.lines().enumerate() {
         sheet.write_string(toml_start + 1 + i as u32, 0, line)?;
     }
+    // [FR-IO-025]
+    if let Some(resolved) = manifest.and_then(|m| m.resolved_config.as_ref()) {
+        let start = toml_start + config_toml.lines().count() as u32 + 2;
+        sheet.write_string_with_format(start, 0, "Resolved config TOML", &hdr)?;
+        for (i, line) in resolved.to_string().lines().enumerate() {
+            sheet.write_string(start + 1 + i as u32, 0, line)?;
+        }
+    }
 
     sheet.set_column_width(0, 80)?;
 

@@ -117,9 +117,6 @@ fn null_or_weights<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<f64>>, 
 #[derive(Debug)]
 pub struct TrainedModel {
     pub name: String,
-    /// The path it was read from, and the SHA-256 of the file. [FR-STRAT-030]
-    pub file: String,
-    pub sha256: String,
     pub rules: Rules,
     min_unseen: u32,
     insurance: Terms,
@@ -173,7 +170,7 @@ pub(crate) fn dot(weights: &Terms, terms: &Terms) -> f64 {
 
 impl TrainedModel {
     /// Check a file whose header was found to be good. [FR-STRAT-028]
-    pub fn new(model: ModelFile, file: String, sha256: String) -> Result<Self, ModelError> {
+    pub fn new(model: ModelFile) -> Result<Self, ModelError> {
         check_name_and_rules(&model.name, &model.rules, model.min_unseen)?;
 
         let mut weights = Vec::new();
@@ -223,8 +220,6 @@ impl TrainedModel {
 
         Ok(TrainedModel {
             name: model.name,
-            file,
-            sha256,
             rules: model.rules,
             min_unseen: model.min_unseen,
             insurance: checked_weights(&model.insurance, "insurance")?,

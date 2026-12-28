@@ -16,7 +16,7 @@ use bj_core::{
     settle, Action, AllowedActions, Card, DealTarget, Decision, GameEvent, Hand, HiLoCounter, Observer, Outcome,
     RoundResult, Rules, Step, Table,
 };
-use bj_strategy::{CellRef, ChartTable, CompiledChart, SeatRng, Strategy};
+use bj_strategy::{check_play, CellRef, ChartTable, CompiledChart, IllegalPlay, SeatRng, Strategy};
 
 use crate::betting::{bankroll_after, Betting};
 use crate::chunk::wire_privileges;
@@ -60,6 +60,8 @@ pub struct LiveTable {
     /// Result of the round whose events are still being handed out.
     pending_result: Option<RoundResult>,
     last_result: Option<RoundResult>,
+    /// The illegal play that ended the table. [FR-ENGINE-012]
+    fault: Option<Box<IllegalPlay>>,
 }
 
 /// Parse experiment TOML for one table. A file with a `[sweep]` is rejected. [FR-VIZ-001]
@@ -101,6 +103,7 @@ impl LiveTable {
             round: 0,
             pending_result: None,
             last_result: None,
+            fault: None,
         })
     }
 
@@ -134,9 +137,13 @@ impl LiveTable {
         self.strats.iter().map(|s| s.chart().cloned()).collect()
     }
 
-    /// The next event, playing the table forward as far as needed. [FR-VIZ-002]
-    pub fn next_event(&mut self) -> LiveEvent {
+    /// The next event, playing the table forward as far as needed. An illegal play
+    /// is an error, and nothing comes after it. [FR-VIZ-002] [FR-ENGINE-012]
+    pub fn next_event(&mut self) -> Result<LiveEvent, SimError> {
         while self.queue.is_empty() {
+            if let Some(play) = &self.fault {
+                return Err(SimError::illegal_play(play.clone(), self.chunk, self.round));
+            }
             self.advance();
         }
         let event = self.queue.pop_front().expect("queue is not empty");
@@ -145,7 +152,7 @@ impl LiveTable {
             self.last_result = self.pending_result.take();
             self.round += 1;
         }
-        live
+        Ok(live)
     }
 
     /// Move the engine one step: start a round, or apply one seat's decision.
@@ -157,9 +164,14 @@ impl LiveTable {
                 self.betting.plan_round(&self.table, &mut self.strats, &self.seat_rngs);
                 self.betting.begin_round(&mut self.table, &mut obs)
             }
-            Some(Step::NeedDecision { seat, mut view, .. }) => {
+            Some(Step::NeedDecision { seat, hand_idx, mut view }) => {
                 wire_privileges(&self.table, &mut self.strats, &self.seat_rngs, seat, &mut view.hole_card);
                 let action = self.strats[seat].decide(&view, &mut self.seat_rngs[seat]);
+                let checked = check_play(&*self.strats[seat], &self.table, seat, hand_idx, &view, action);
+                if let Err(play) = checked {
+                    self.fault = Some(play);
+                    return;
+                }
                 self.table.apply(Decision::Play(action), &mut obs)
             }
             Some(Step::NeedInsurance { seat, mut view }) => {
@@ -737,7 +749,7 @@ mod tests {
         let mut live = live_table(text).unwrap();
         let mut view = TableView::new(live.strats.len(), live.table.rules());
         while live.round < rounds {
-            let e = live.next_event();
+            let e = live.next_event().unwrap();
             view.apply(&e.event).unwrap();
             // Between rounds the view still shows the finished round.
             if !view.round_over || matches!(e.event, GameEvent::RoundEnd) {
@@ -749,13 +761,33 @@ mod tests {
         }
     }
 
+    /// A replay and the viewer stop there too, and stay stopped. [FR-ENGINE-012]
+    #[test]
+    fn an_illegal_play_ends_the_table() {
+        #[derive(Clone)]
+        struct Splitter;
+        impl Strategy for Splitter {
+            fn id(&self) -> &str {
+                "splitter"
+            }
+            fn decide(&mut self, _: &bj_core::DecisionView, _: &mut SeatRng) -> Action {
+                Action::Split
+            }
+        }
+        let mut live = live_table(MIXED).unwrap();
+        live.strats[0] = Box::new(Splitter);
+        let error = std::iter::repeat_with(|| live.next_event()).find_map(Result::err).unwrap().to_string();
+        assert!(error.contains("strategy splitter at seat 0") && error.contains("chose Split"), "{error}");
+        assert_eq!(live.next_event().unwrap_err().to_string(), error);
+    }
+
     #[test]
     fn live_table_is_deterministic() {
         // [FR-VIZ-001]
         let mut a = live_table(MIXED).unwrap();
         let mut b = live_table(MIXED).unwrap();
         for _ in 0..5000 {
-            let (x, y) = (a.next_event(), b.next_event());
+            let (x, y) = (a.next_event().unwrap(), b.next_event().unwrap());
             assert_eq!(x.round, y.round);
             assert_eq!(format!("{:?}", x.event), format!("{:?}", y.event));
         }
@@ -799,7 +831,7 @@ mod tests {
         let mut round_ends = 0;
         let mut first_of_round = true;
         for _ in 0..20_000 {
-            let e = live.next_event();
+            let e = live.next_event().unwrap();
             assert_eq!(e.round, round_ends);
             if first_of_round && !matches!(e.event, GameEvent::Shuffle | GameEvent::Burn { .. }) {
                 assert!(matches!(e.event, GameEvent::Deal { to: DealTarget::Seat(0), .. }));
@@ -888,7 +920,7 @@ mod tests {
             let mut view = TableView::new(live.strats.len(), live.table.rules());
             let (mut checks, mut refills) = (0, 0);
             while live.round < 3000 {
-                let e = live.next_event();
+                let e = live.next_event().unwrap();
                 if matches!(e.event, GameEvent::Shuffle) && !view.round_over {
                     refills += 1;
                 }
@@ -980,7 +1012,7 @@ mod tests {
                     live.advance();
                     continue;
                 }
-                let e = live.next_event().event;
+                let e = live.next_event().unwrap().event;
                 view.apply(&e).unwrap();
                 match e {
                     GameEvent::PlayerDecision { seat, hand_idx, action, .. } => {
@@ -1059,7 +1091,7 @@ mod tests {
         let mut view = TableView::new(live.strats.len(), live.table.rules());
         let (mut won, mut lost) = (0, 0);
         while live.round < 2000 {
-            let e = live.next_event().event;
+            let e = live.next_event().unwrap().event;
             view.apply(&e).unwrap();
             if let GameEvent::Peek { blackjack } = e {
                 for seat in &view.seats {
@@ -1105,7 +1137,7 @@ mod tests {
         let mut live = live_table(MIXED).unwrap();
         let mut view = TableView::new(live.strats.len(), live.table.rules());
         loop {
-            let e = live.next_event();
+            let e = live.next_event().unwrap();
             view.apply(&e.event).unwrap();
             if let GameEvent::Deal { to: DealTarget::DealerHole, .. } = e.event {
                 assert!(view.hole_hidden);

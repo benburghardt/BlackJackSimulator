@@ -24,8 +24,6 @@ crates/
 strategies/      Chart files (TOML; book_card.toml is the reference card) and trained models (JSON, written by a script)
 notebooks/       Example notebook, and the scripts that learn from simulated rounds
 experiments/     Experiment config files (TOML)
-notebooks/       Example notebook, and the script that finds basic strategy from recorded outcomes
-notebooks/       Example notebook, and the script that finds basic strategy
 docs/            Documentation set
   how-to-use.md  User guide
   spec/          Requirements by domain

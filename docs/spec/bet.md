@@ -368,8 +368,7 @@ by `FR-BET-012` and the current bankroll.
   are unseen than in all but the deepest shoes of its training.
 - It sees only the cards already shown (`FR-BET-001`). A table with other rules
   than its model's is refused.
-- The manifest records the model's name and SHA-256 for each seat, and a replay
-  refuses another file.
+- Its model is recorded and checked like a player's (`FR-STRAT-030`).
 
 **Acceptance:** Every bet of a run is the one the trainer script calculates from the
 bets table.

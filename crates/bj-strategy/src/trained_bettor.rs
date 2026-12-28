@@ -36,9 +36,6 @@ pub struct BetModelFile {
 #[derive(Debug)]
 pub struct BetModel {
     pub name: String,
-    /// The path it was read from, and the SHA-256 of the file. [FR-STRAT-030]
-    pub file: String,
-    pub sha256: String,
     pub rules: Rules,
     min_unseen: u32,
     edge: Terms,
@@ -54,14 +51,12 @@ pub struct Prediction {
 
 impl BetModel {
     /// Check a file whose header was found to be good. [FR-STRAT-028]
-    pub fn new(model: BetModelFile, file: String, sha256: String) -> Result<Self, ModelError> {
+    pub fn new(model: BetModelFile) -> Result<Self, ModelError> {
         check_name_and_rules(&model.name, &model.rules, model.min_unseen)?;
         Ok(BetModel {
             edge: checked_weights(&model.edge, "edge")?,
             variance: checked_weights(&model.variance, "variance")?,
             name: model.name,
-            file,
-            sha256,
             rules: model.rules,
             min_unseen: model.min_unseen,
         })
@@ -103,10 +98,5 @@ impl Bettor for TrainedBettor {
             }
             _ => 0, // the driver raises it to the minimum
         }
-    }
-
-    // [FR-STRAT-030]
-    fn model(&self) -> Option<&BetModel> {
-        Some(&self.model)
     }
 }

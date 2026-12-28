@@ -7,6 +7,7 @@ use bj_core::{Card, DecisionView, Hand, InsuranceView, Rules};
 use bj_core::action::{Action, AllowedActions};
 use bj_sim::model_file::load_model;
 use bj_sim::resolve::resolve_strategy;
+use bj_sim::resolved::strategy_files;
 use bj_sim::{run_experiment, ExperimentConfig, Manifest, Player, RunReplay};
 use bj_strategy::{SeatRng, Strategy};
 use rand::SeedableRng;
@@ -333,7 +334,10 @@ fn manifest(experiment: &str) -> Manifest {
     let config = ExperimentConfig::from_toml(experiment).unwrap();
     let result = run_experiment(&config, None).unwrap();
     let now = chrono::Utc::now();
-    Manifest::build(&config, &result, now, now, 1, experiment.into())
+    let mut manifest = Manifest::build(&config, &result, now, now, 1, experiment.into());
+    manifest.resolved_config = Some(config.resolved().unwrap());
+    manifest.strategy_files = strategy_files(&config.seats).unwrap();
+    manifest
 }
 
 /// [FR-STRAT-030]
@@ -349,19 +353,17 @@ fn a_run_names_its_model_and_replays_only_with_it() {
             )
     };
     let run = manifest(&seats(&file));
-    let recorded: Vec<_> = run.seats.iter().map(|s| s.model.clone()).collect();
-    let model_of = recorded[0].clone().unwrap();
-    assert_eq!((model_of.name.as_str(), &model_of.file, model_of.sha256.len()), ("toy", &file, 64));
-    assert_eq!(recorded[1..], [Some(model_of.clone()), None]);
-    // A run without a model has the manifest it always had.
-    assert!(!manifest(&experiment("book_card", "")).to_json().contains("\"model\""));
+    let [recorded] = &run.strategy_files[..] else { panic!("one file, though two seats use it") };
+    let recorded = recorded.clone();
+    assert_eq!((&recorded.path, recorded.sha256.len()), (&file, 64));
+    assert_eq!(run.seats[0].strategy_id, "toy");
+    assert!(manifest(&experiment("book_card", "")).strategy_files.is_empty());
 
     // The viewer finds a relative path from the folders it is given.
-    let mut relative = run;
-    relative.config_toml = seats("toy.json");
+    let relative = run.to_json().replace(&file, "toy.json");
     let folders = [PathBuf::from("nowhere"), dir.0.clone()];
     let player = |name: &str, text: &str| Player::open_with_charts_in(name, text, &folders);
-    let mut shown = player("manifest.json", &relative.to_json()).unwrap();
+    let mut shown = player("manifest.json", &relative).unwrap();
     shown.step(200).unwrap();
     assert_eq!(Path::new(shown.seats()[0].chart_file.as_ref().unwrap()), dir.0.join("toy.json"));
     assert_eq!(shown.seats()[0].strategy, "toy.json");
@@ -370,19 +372,17 @@ fn a_run_names_its_model_and_replays_only_with_it() {
     assert!(matches!(&missing, bj_sim::SimError::ChartNotFound { .. }), "{missing}");
     assert!(missing.to_string().contains("model file gone.json"), "{missing}");
 
-    let mut run = relative;
-    run.config_toml = seats(&file);
     assert!(RunReplay::from_manifest(&run.to_json()).unwrap().next_event().unwrap().is_some());
     let mut other = model();
     other["min_unseen"] = json!(61);
     dir.write("toy.json", &other);
-    let now = load_model(&file).unwrap().sha256.clone();
     let refused = [
         RunReplay::from_manifest(&run.to_json()).err().unwrap(),
         player("manifest.json", &run.to_json()).err().unwrap(),
+        player("manifest.json", &relative).err().unwrap(),
     ];
     for error in refused.map(|e| e.to_string()) {
-        assert!(error.contains(&model_of.sha256) && error.contains(&now), "{error}");
+        assert!(error.contains("toy.json has changed") && error.contains(&recorded.sha256), "{error}");
     }
 }
 
