@@ -1,5 +1,7 @@
 // [FR-STRAT-001] [NFR-STRAT-001]
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
 use bj_core::action::{Action, AllowedActions};
 use bj_core::card::Card;
 use bj_core::event::GameEvent;
@@ -78,6 +80,8 @@ pub struct IllegalPlay {
     pub allowed: AllowedActions,
     /// Asked about early surrender, before the hand is played.
     pub early_surrender: bool,
+    /// Found while an oracle looked ahead, perhaps to a later round.
+    pub look_ahead: bool,
 }
 
 impl std::fmt::Display for IllegalPlay {
@@ -86,7 +90,7 @@ impl std::fmt::Display for IllegalPlay {
         write!(
             f,
             "the strategy {} at seat {} is faulty: it chose {:?}, which is not allowed, for hand {} ({}) \
-             against a dealer {}{}; allowed: {}",
+             against a dealer {}{}{}; allowed: {}",
             self.strategy,
             self.seat,
             self.action,
@@ -94,6 +98,7 @@ impl std::fmt::Display for IllegalPlay {
             cards.join(", "),
             self.dealer_up,
             if self.early_surrender { " when offered early surrender" } else { "" },
+            if self.look_ahead { " in an oracle's look-ahead" } else { "" },
             self.allowed,
         )
     }
@@ -138,12 +143,12 @@ fn illegal_play(
         dealer_up: view.dealer_up.value(),
         allowed: view.allowed,
         early_surrender: table.is_early_surrender_offer(),
+        look_ahead: false,
     })
 }
 
 /// Another seat's play in an oracle's look-ahead. `decide` has no way to report an
-/// error, so an illegal play panics, and the runner turns that into the run's
-/// error. [FR-ENGINE-012]
+/// error, so an illegal play unwinds to [`catch_look_ahead`]. [FR-ENGINE-012]
 pub(crate) fn look_ahead_play(
     strategy: &mut dyn Strategy,
     table: &Table,
@@ -153,10 +158,21 @@ pub(crate) fn look_ahead_play(
     rng: &mut SeatRng,
 ) -> Action {
     let action = strategy.decide(view, rng);
-    if let Err(fault) = check_play(strategy, table, seat, hand_idx, view, action) {
-        panic!("{fault}");
+    if let Err(mut fault) = check_play(strategy, table, seat, hand_idx, view, action) {
+        fault.look_ahead = true;
+        resume_unwind(fault);
     }
     action
+}
+
+/// Run `play`, in which strategies are asked, and return the illegal play that an
+/// oracle's look-ahead came upon. What `play` was working on is half done then.
+/// Any other panic goes on. [FR-ENGINE-012]
+pub fn catch_look_ahead<T>(play: impl FnOnce() -> T) -> Result<T, Box<IllegalPlay>> {
+    catch_unwind(AssertUnwindSafe(play)).map_err(|payload| match payload.downcast::<IllegalPlay>() {
+        Ok(fault) => fault,
+        Err(other) => resume_unwind(other),
+    })
 }
 
 /// Context provided to oracle_shoe before each decide()/insurance()/even_money() call. [NFR-STRAT-003]

@@ -1,8 +1,10 @@
 
+use std::cell::Cell;
+
 use bj_core::{Action, Card, Decision, Rules, Step, Table};
 use bj_core::event::Outcome;
 use bj_core::rules::MAX_SEATS;
-use bj_strategy::{check_play, visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
+use bj_strategy::{catch_look_ahead, check_play, visible_hole_card, OracleContext, Privileges, SeatRng, Strategy};
 
 use crate::aggregator::SeatAccumulator;
 use crate::betting::Betting;
@@ -124,11 +126,37 @@ pub(crate) fn try_run_chunk(
     master_seed: u64,
     chunk_idx: u64,
     chunk_rounds: u64,
+    collector: Option<&mut RoundCollector>,
+    sample_every: u64,
+    excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
+    refs: Option<&ReferenceCharts>,
+    progress: Option<ChunkProgress>,
+) -> Result<ChunkResult, SimError> {
+    let round = Cell::new(0);
+    let play = || {
+        play_chunk(
+            rules, strategies, betting, master_seed, chunk_idx, chunk_rounds, collector, sample_every,
+            excel_accumulators, refs, progress, &round,
+        )
+    };
+    catch_look_ahead(play).unwrap_or_else(|fault| Err(SimError::illegal_play(fault, chunk_idx, round.get())))
+}
+
+/// `round` is the one being played.
+#[allow(clippy::too_many_arguments)]
+fn play_chunk(
+    rules: &Rules,
+    strategies: &[Box<dyn Strategy>],
+    betting: &Betting,
+    master_seed: u64,
+    chunk_idx: u64,
+    chunk_rounds: u64,
     mut collector: Option<&mut RoundCollector>,
     sample_every: u64,
     mut excel_accumulators: Option<&mut Vec<ExcelAccumulator>>,
     refs: Option<&ReferenceCharts>,
     progress: Option<ChunkProgress>,
+    round: &Cell<u64>,
 ) -> Result<ChunkResult, SimError> {
     let num_seats = strategies.len();
     let chunk_seed = derive_chunk_seed(master_seed, chunk_idx);
@@ -168,6 +196,7 @@ pub(crate) fn try_run_chunk(
     let mut rounds = 0;
     while betting.scheduled_rounds() < chunk_rounds {
         let round_idx = rounds;
+        round.set(round_idx);
         rounds += 1;
 
         if betting.shuffle_if_due(&mut table, &mut shoe_rng, &mut ()) {

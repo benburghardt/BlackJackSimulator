@@ -23,7 +23,7 @@ pub mod trained_bettor;
 mod money_plan;
 mod shoe_plan;
 
-pub use strategy::{check_play, IllegalPlay, Strategy, CloneStrategy, OracleContext, Privileges, RoundMoney, SeatRng, visible_hole_card};
+pub use strategy::{catch_look_ahead, check_play, IllegalPlay, Strategy, CloneStrategy, OracleContext, Privileges, RoundMoney, SeatRng, visible_hole_card};
 pub use bettor::{BetLimits, BetView, Bettor, CloneBettor, FlatBettor, KellyBettor, MartingaleBettor, SpreadBettor};
 pub use cell::CellCode;
 pub use chart::{CellRef, ChartStrategy, ChartTable, CompiledChart};

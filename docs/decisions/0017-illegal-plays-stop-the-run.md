@@ -34,8 +34,8 @@ line of defense for callers that did not check.
 **Accepted costs:**
 - One comparison for each play.
 - A fault in a rare hand ends a long run, and its results so far are lost.
-- An oracle's look-ahead has no way to return an error, so it panics and the
-  runner turns that into an error.
+- An oracle's look-ahead has no way to return an error, so it unwinds to the
+  driver loop, which returns the error.
 
 **Gained:**
 - A finished run is one in which every play was legal.

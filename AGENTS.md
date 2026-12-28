@@ -70,7 +70,8 @@ Constants: `UPPER_SNAKE_CASE`.
 beyond std and the listed Cargo deps.
 
 **Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
-public API except on debug assertions for impossible states.
+public API except on debug assertions for impossible states, and in
+`Table::apply`, which refuses an illegal answer in release builds too (ADR-0017).
 
 ## Commands
 

@@ -16,7 +16,7 @@ use bj_core::{
     settle, Action, AllowedActions, Card, DealTarget, Decision, GameEvent, Hand, HiLoCounter, Observer, Outcome,
     RoundResult, Rules, Step, Table,
 };
-use bj_strategy::{check_play, CellRef, ChartTable, CompiledChart, IllegalPlay, SeatRng, Strategy};
+use bj_strategy::{catch_look_ahead, check_play, CellRef, ChartTable, CompiledChart, IllegalPlay, SeatRng, Strategy};
 
 use crate::betting::{bankroll_after, Betting};
 use crate::chunk::wire_privileges;
@@ -144,7 +144,9 @@ impl LiveTable {
             if let Some(play) = &self.fault {
                 return Err(SimError::illegal_play(play.clone(), self.chunk, self.round));
             }
-            self.advance();
+            if let Err(play) = catch_look_ahead(|| self.advance()) {
+                self.fault = Some(play);
+            }
         }
         let event = self.queue.pop_front().expect("queue is not empty");
         let live = LiveEvent { chunk: self.chunk, round: self.round, event };
@@ -779,6 +781,19 @@ mod tests {
         let error = std::iter::repeat_with(|| live.next_event()).find_map(Result::err).unwrap().to_string();
         assert!(error.contains("strategy splitter at seat 0") && error.contains("chose Split"), "{error}");
         assert_eq!(live.next_event().unwrap_err().to_string(), error);
+
+        // Also if only an oracle beside it finds out. [FR-ENGINE-012]
+        for objective in ["round", "shoe"] {
+            let mut live = live_table(&format!(
+                "[experiment]\nname = 'l'\nrounds = 100\nseed = 1\n[[seats]]\nstrategy = 'oracle_shoe'\n\
+                 objective = '{objective}'\n[[seats]]\nstrategy = 'book_card'\n"
+            ))
+            .unwrap();
+            live.strats[1] = Box::new(Splitter);
+            let error = std::iter::repeat_with(|| live.next_event()).find_map(Result::err).unwrap().to_string();
+            assert!(error.contains("splitter at seat 1") && error.contains("look-ahead") && error.contains("(chunk 0, round "), "{error}");
+            assert_eq!(live.next_event().unwrap_err().to_string(), error);
+        }
     }
 
     #[test]

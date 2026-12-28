@@ -261,6 +261,8 @@ allowed, and the chunk and round. No play is put in its place.
 **Constraints:**
 - A chart's fallback codes, and standing where a chart hits split aces that may
   not be hit, are settled by the strategy before this. They are not errors.
+- For a play in an oracle's look-ahead, the round is the one in which the oracle
+  looked ahead.
 - This covers early surrender, the other seats' plays in an oracle's look-ahead,
   live tables, replays and the other seats of `Env`.
 - Insurance and even money are answered with yes or no, which is always legal.

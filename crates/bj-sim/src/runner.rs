@@ -383,7 +383,9 @@ mod tests {
     fn an_illegal_play_in_a_look_ahead_stops_the_run() {
         for seat in ["oracle_shoe'\nobjective = 'round", "oracle_shoe'\nobjective = 'shoe"] {
             let message = faulty_run(seat, 2).0.unwrap_err().to_string();
-            assert!(message.contains("strategy faulty at seat 1") && message.contains("chose Double"), "{message}");
+            for part in ["strategy faulty at seat 1", "chose Double", "look-ahead", "chunk 0, round "] {
+                assert!(message.contains(part), "{message}");
+            }
         }
     }
 
