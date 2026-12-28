@@ -714,7 +714,7 @@ The formulas and definitions are in [bet.md](spec/bet.md).
 
 ### Which fraction for which bankroll
 
-One half suits about 1,000 units. With less money, half Kelly nearly always bets the
+One half suits about 1,000 units. With 100 or 200, half Kelly nearly always bets the
 minimum, so the trained bets need a larger `fraction`. The trained player, alone at a
 table with six decks, late surrender and a dealer who stands on soft 17, bets of 1 to 12
 units, sessions of 500 rounds:
