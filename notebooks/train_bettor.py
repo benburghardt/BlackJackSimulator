@@ -11,6 +11,7 @@ share of its bankroll by them. Run it from the repository's folder. [FR-BET-012]
     python notebooks/train_bettor.py --tuned my_bettor.json     # and against tuned count bets?
     python notebooks/train_bettor.py --fractions my_bettor.json # which fraction for which bankroll?
     python notebooks/train_bettor.py --sit-out my_bettor.json   # what is sitting out worth?
+    python notebooks/train_bettor.py --table-sizes my_bettor.json # and with more players?
 
 Both are least-squares fits on the terms of `train_player.py`. SPEC.md section 6.8
 explains the file.
@@ -78,6 +79,12 @@ SIT_OUT = [
 #: The size and first seed of their runs.
 SIT_OUT_RUNS = {"rounds": 50_000_000, "session_rounds": 20_000_000, "seed": 185_000_000}
 FULL_SIT_OUT_RUNS = {"rounds": 1_000_000_000, "session_rounds": 200_000_000, "seed": 190_000_000}
+
+#: The trained bets of the guide by how many `BESIDE` seats play too, and the size and
+#: first seed of their runs.
+TABLE_SIZES = [(units, fraction, others) for units, fraction in ((200, 2.5), (1000, 0.5)) for others in (1, 3, 5)]
+TABLE_SIZE_RUNS = {"rounds": 50_000_000, "seed": 187_000_000}
+FULL_TABLE_SIZE_RUNS = {"rounds": 500_000_000, "seed": 195_000_000}
 
 #: What FR-BET-012 and FR-BET-014 ask for.
 MIN_EXPLAINED, MAX_RUIN, MIN_ERRORS = 0.95, 0.05, 3
@@ -297,6 +304,29 @@ def sitting_out(model: Path, rounds: int, session_rounds: int, seed: int) -> Non
                   f"{score2['value'] - score['value']:+.1f} ± {1.96 * np.hypot(error_of(score), error_of(score2)):.1f} SCORE", flush=True)
 
 
+def table_sizes(model: Path, rounds: int, seed: int) -> None:
+    """What sitting out is worth beside more or fewer seats that always play. For
+    information: nothing to pass. [FR-BET-016]"""
+    print(f"sessions of {SESSION} rounds, bets of {MIN_BET} to {MAX_BET}. Net per 1,000 rounds at the table, with 95% intervals:")
+    print(f"{'units':>6}{'fraction':>10}{'others':>8}{'sits out':>10}{'net':>18}{'played':>9}{'SCORE':>14}")
+    for i, (units, fraction, others) in enumerate(TABLE_SIZES):
+        bettor = f'{{ type = "trained", model = {json.dumps(model.resolve().as_posix())}, fraction = {fraction} }}'
+        found = []
+        for sit_out in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                table = seats(1, PLAYER, bettor) + [BESIDE] * others
+                r = simulate(Path(tmp), table, rounds, seed + 200_001 + 2 * i + sit_out, bankroll(units, sit_out), 100_000).manifest["seats"][0]
+            net, net_error = 1000 * r["mean_net"], 1960 * error_of(r)
+            played = r["sit_out"]["rounds_played"] / r["total_rounds"] if sit_out else 1.0
+            score, score_error = (r["score"]["value"], 1.96 * error_of(r["score"])) if r["score"] else (float("nan"),) * 2
+            found.append((net, net_error, score, score_error))
+            print(f"{units:>6,}{fraction:>10}{others:>8}{'yes' if sit_out else 'no':>10}{f'{net:+.2f} ± {net_error:.2f}':>18}"
+                  f"{played:>9.2%}{f'{score:.1f} ± {score_error:.1f}':>14}", flush=True)
+        (net, error, score, score_error), (net2, error2, score2, score_error2) = found
+        print(f"{'':24}gains {net2 - net:+.2f} ± {np.hypot(error, error2):.2f} net and "
+              f"{score2 - score:+.1f} ± {np.hypot(score_error, score_error2):.1f} SCORE", flush=True)
+
+
 def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> dict:
     """What the trained player gives up per round against the perfect counter, who
     knows which doubles and splits the seat can still pay for. In units, not bets."""
@@ -391,16 +421,19 @@ def main() -> None:
     parser.add_argument("--tuned", type=Path, metavar="MODEL", help="compare this model file with count bets tuned to its rules")
     parser.add_argument("--fractions", type=Path, metavar="MODEL", help="try this model file with other Kelly fractions and bankrolls")
     parser.add_argument("--sit-out", type=Path, metavar="MODEL", help="compare this model file and count bets with and without sitting out")
+    parser.add_argument("--table-sizes", type=Path, metavar="MODEL", help="try sitting out with this model file beside 1, 3 and 5 other seats")
     parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, of its exam or of the comparison")
     args = parser.parse_args()
-    if sum(path is not None for path in (args.output, args.exam, args.tuned, args.fractions, args.sit_out)) != 1:
-        parser.error("give one of -o to train, --exam to test, --tuned to compare, --fractions to try bankrolls and --sit-out to try that")
+    if sum(path is not None for path in (args.output, args.exam, args.tuned, args.fractions, args.sit_out, args.table_sizes)) != 1:
+        parser.error("give one of -o to train, --exam to test, --tuned to compare, --fractions to try bankrolls, --sit-out and --table-sizes to try that")
     if args.tuned:
         return tuned(args.tuned, **(FULL_TUNED if args.full else TUNED))
     if args.fractions:
         return fractions(args.fractions, **(FULL_FRACTION_RUNS if args.full else FRACTION_RUNS))
     if args.sit_out:
         return sitting_out(args.sit_out, **(FULL_SIT_OUT_RUNS if args.full else SIT_OUT_RUNS))
+    if args.table_sizes:
+        return table_sizes(args.table_sizes, **(FULL_TABLE_SIZE_RUNS if args.full else TABLE_SIZE_RUNS))
     if args.exam:
         raise SystemExit(0 if exam(args.exam, **(FULL_EXAM if args.full else EXAM)) else 1)
 
