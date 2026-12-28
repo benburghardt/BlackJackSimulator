@@ -1,4 +1,4 @@
-//! Collects per-hand and per-decision rows during a chunk. [FR-IO-001] [FR-IO-002]
+//! Collects per-hand, per-decision and per-bet rows during a chunk. [FR-IO-001] [FR-IO-002]
 
 use std::sync::Arc;
 

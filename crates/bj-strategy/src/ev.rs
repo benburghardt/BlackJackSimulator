@@ -228,8 +228,8 @@ fn dealer_recurse(
             } else if best >= 17 {
                 d[(best - 17) as usize] = 1.0;
             } else {
-                // Below 17 but can't draw — forced to stand (edge case)
-                d[5] = 1.0; // treat as bust for correctness
+                // Below 17 with no card left to draw: counted as a bust
+                d[5] = 1.0;
             }
             d
         } else {

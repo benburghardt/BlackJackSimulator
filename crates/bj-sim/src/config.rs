@@ -127,7 +127,7 @@ pub struct SeatConfig {
     pub params: HashMap<String, toml::Value>,
 }
 
-/// Output format for hands/decisions tables. [FR-IO-003]
+/// Output format of the hands, decisions or bets table. [FR-IO-003]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
     Parquet,
