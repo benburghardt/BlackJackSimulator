@@ -1191,7 +1191,8 @@ The columns of `summary`, in units unless their name ends in `_dollars`:
 |---|---|
 | `config_id`, the swept keys, `seat`, `strategy_id` | Which result it is |
 | `rounds`, `hands`, `shoes`, `sessions` | How much was played |
-| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round played: rounds missed after ruin do not count. The two plain `ci_95` columns belong to `mean_net` only |
+| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round of `rounds`: those missed after ruin do not count, those [sat out](#sitting-rounds-out) by choice do. The two plain `ci_95` columns belong to `mean_net` only |
+| `rounds_played`, `rounds_sat_out`, `net_per_round_played` | Only with `sit_out = true`: how `rounds` divides, and the net of the rounds played, with its interval in `net_per_round_played_ci_95_lower` and `net_per_round_played_ci_95_upper` |
 | `mean_net_per_shoe`, `mean_initial_bet` | As in the workbook |
 | `return_per_initial_bet`, `n0`, `score`, `risk_of_ruin`, `mean_drawdown` | Each with an interval of its own, such as `n0_ci_95_lower` and `n0_ci_95_upper`. Missing as in the [Betting sheet](#the-workbook-sheet-by-sheet) |
 | `mean_net_dollars`, `mean_initial_bet_dollars`, `mean_drawdown_dollars` | Only with `dollars_per_unit` |
