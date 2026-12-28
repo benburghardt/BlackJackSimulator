@@ -131,6 +131,10 @@ impl Betting {
         self.bankroll.map(|b| b.session_rounds as u32)
     }
 
+    pub(crate) fn bankroll_config(&self) -> Option<BankrollConfig> {
+        self.bankroll
+    }
+
     pub fn has_bankroll(&self) -> bool {
         self.bankroll.is_some()
     }

@@ -1419,7 +1419,10 @@ print(f"{run['mean_net'] * run['rounds']:.1f} units in {run['sessions']} session
 
 A hundred sessions show that the two agree, not how good the player is: with other
 seeds the total is often a loss. Over 20 million rounds this player wins about 7 units
-per 1,000 rounds, and with flat bets of 1 unit it loses about 4.
+per 1,000 rounds, and with flat bets of 1 unit it loses about 4. That is with the
+default rules, which have no surrender, and 200 units.
+[Chapter 17](#17-train-a-player-and-its-bets) has better results for the same player
+because its rules allow late surrender.
 
 - Action `bjsim.gym.BET + n` (10 + n) bets n units; the other actions keep their
   codes. The mask covers both, and marks only bets within the table limits and the
@@ -1428,6 +1431,7 @@ per 1,000 rounds, and with flat bets of 1 unit it loses about 4.
   what a card counter could: the unseen cards, the counts, and `bankroll_start`.
   All observations also have `min_bet`, `max_bet` and `rounds_left`, which counts
   the round in play.
+- An action must be an integer: 12.0 raises `TypeError`.
 - The reward comes when a round ends and is its net **in units**, not per bet, so
   the rewards of an episode add up to what the session won. The observation is then
   that of the next bet, and `info` has the finished round's `hands`, `net` and so on.
@@ -1626,7 +1630,8 @@ The [visualizer](#18-the-visualizer) plays such a table too.
 
 ### Read the results
 
-These are the shipped models' results, per 1,000 rounds, from the full test:
+These are the shipped models' results, per 1,000 rounds, from the full test. Its rules
+and its 1,000 units are those of the file above, late surrender included:
 
 | Player | Bets | Net, units | Per unit bet | Average bet | SCORE | Average drawdown |
 |---|---|---|---|---|---|---|

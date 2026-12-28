@@ -419,7 +419,8 @@ exam once, and passed (± is the 95% interval):
 | Growth per session | 0.926% ± 0.036%, against 0.565% ± 0.025% with `kelly`: 16.0 standard errors |
 | Doubles and splits the seat could not pay for | None. The trained bets never left it with less than 7 more bets at hand; the spread did for 1,341 decisions |
 
-All players of the exam, per 1,000 rounds:
+All players of the exam, per 1,000 rounds, with 1,000 units and by the shipped models'
+rules (six decks, dealer stands on soft 17, late surrender):
 
 | Player | Bets | Net, units | Return per initial bet | Average bet | SD of a round | SCORE | Drawdown per session |
 |---|---|---|---|---|---|---|---|
@@ -450,7 +451,7 @@ there is nothing to pass:
 | SCORE and the other results | 1,000,000,000 | 170200001 to 170200005 |
 | Growth | 500,000,000 | From 170210000, 170211000 and so on to 170214000, one for each 10,000,000 |
 
-It was run once. Per 1,000 rounds, with 95% intervals:
+It was run once, by the exam's rules and bankroll. Per 1,000 rounds, with 95% intervals:
 
 | Bets | Net, units | Return per initial bet | Average bet | SCORE | Growth per session | SCORE of the trained bets above it | Their growth above it |
 |---|---|---|---|---|---|---|---|

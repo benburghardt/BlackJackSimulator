@@ -331,6 +331,18 @@ class ChooseBetsTests(unittest.TestCase):
             _, _, _, _, info = env.step(action)
         self.assertEqual(kinds, {True, False})
 
+    def test_an_action_must_be_an_integer(self):
+        env = bjsim.gym.BlackjackEnv(choose_bets=True)
+        env.reset(seed=1)
+        for action in (12.9, 12.0, np.float64(12), "12", None, [12]):
+            with self.assertRaisesRegex(TypeError, "not an integer"):
+                env.step(action)
+        for action in (12, np.int64(12), np.uint8(12)):
+            env.reset(seed=1)
+            obs, _, _, _, info = env.step(action)
+            # In `info` if the round ended with the deal.
+            self.assertEqual(info.get("initial_bet", obs["initial_bet"][0]), 2)
+
     def test_the_options_that_make_no_sense_are_refused(self):
         with self.assertRaisesRegex(ValueError, "bettor"):
             bjsim.gym.BlackjackEnv(choose_bets=True, seats=[{"strategy": "agent", "bettor": "spread"}])

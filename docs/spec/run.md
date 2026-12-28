@@ -328,7 +328,8 @@ agent for a bet before every deal, and then for its plays as before.
 **Constraints:**
 - With the option off, the environment is what it was without it.
 - A bet is a whole number of units within the table limits and the bankroll. The mask
-  covers bets and plays, and an illegal bet raises an error.
+  covers bets and plays, and an illegal bet raises an error. So does an action that is
+  not an integer.
 - At a bet the agent sees what a bettor may know (`FR-BET-001`), the session's
   remaining rounds and the limits. Nothing tells of the round to come.
 - Money and sessions are the simulator's own (`FR-BET-006`..`008`). The option turns
