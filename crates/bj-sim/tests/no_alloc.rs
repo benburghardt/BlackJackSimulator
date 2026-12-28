@@ -51,12 +51,14 @@ fn rounds_with_output_off_allocate_nothing() {
     }
 }
 
-/// Its rules leave it no place at the table below. [FR-STRAT-029]
+/// Its rules leave it no place at the table below. [FR-STRAT-029] [FR-BET-013]
 fn trained_player() -> ExperimentConfig {
     let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../../strategies/trained_6d_s17.json");
     ExperimentConfig::from_toml(&format!(
         "[experiment]\nname = 'no_alloc'\nrounds = 500\nseed = 1\n[rules]\nsurrender = 'late'\n\
-         [[seats]]\nstrategy = '{model}'\n[[seats]]\nstrategy = 'noisy'\nbase = '{model}'\nerror_rate = 0.1\n"
+         [bankroll]\nunits = 1000\nsession_rounds = 100\n[[seats]]\nstrategy = '{model}'\n\
+         bettor = {{ type = 'trained', model = '{bets}' }}\n[[seats]]\nstrategy = 'noisy'\nbase = '{model}'\nerror_rate = 0.1\n",
+        bets = model.replace(".json", "_bets.json")
     ))
     .unwrap()
 }
