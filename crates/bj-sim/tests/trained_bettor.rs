@@ -108,10 +108,13 @@ fn bets_half_the_kelly_bet_for_the_predicted_edge() {
 fn a_bad_model_or_table_is_refused_with_what_is_wrong() {
     let dir = Folder::new("bad");
     let file = dir.write("good.json", &model());
+    let files = std::cell::Cell::new(0);
     let changed = |key: &str, value: Value| {
         let mut bad = model();
         bad[key] = value;
-        trained(&dir.write(&format!("bad_{key}.json"), &bad), "")
+        // Each in a file of its own.
+        files.set(files.get() + 1);
+        trained(&dir.write(&format!("bad_{}.json", files.get()), &bad), "")
     };
     let without = |key: &str| {
         let mut bad = model();
@@ -131,6 +134,9 @@ fn a_bad_model_or_table_is_refused_with_what_is_wrong() {
         (changed("edge", json!([1, 2])), "", "edge: expected 66 weights, got 2"),
         (changed("variance", json!(vec![1e9; 66])), "", "variance: 1000000000 is not a usable weight"),
         (changed("name", json!("A b")), "", "name must be"),
+        (changed("min_unseen", json!(313)), "", "a full shoe has 312 cards"),
+        (changed("variance", json!(vec![0.0; 66])), "", "variance: 0.000000 for a full shoe, but it must be above 0"),
+        (changed("variance", json!(vec![-1.0; 66])), "", "must be above 0"),
         (changed("min_unseen", json!(0)), "", "min_unseen"),
         (without("variance"), "", "missing field `variance`"),
         (without("training"), "", "missing field `training`"),

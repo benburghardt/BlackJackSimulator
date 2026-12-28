@@ -132,6 +132,28 @@ mod tests {
         assert!((value(&uninsured, &[(1, 1), (10, 39)]) - expected).abs() < 1e-12);
     }
 
+    /// At 3:2, a blackjack that insures itself wins 1 whatever the dealer has, which is
+    /// what even money pays. So the choice of even money must be worth that of insurance.
+    #[test]
+    fn even_money_is_worth_insuring_a_three_to_two_blackjack() {
+        let value = |even_money_offered, cards: [(usize, u16); 3]| {
+            let rules = Rules { even_money_offered, insurance_offered: true, ..late() };
+            RoundEv::new(&rules).unwrap().value(&shoe(&cards))
+        };
+        // Seen from a blackjack against an ace, 35 of 37 cards are tens and it takes
+        // even money, or 8 of 37 and it does not.
+        for cards in [[(1, 4), (10, 36), (5, 0)], [(1, 4), (10, 9), (5, 27)]] {
+            let (offered, insured) = (value(true, cards), value(false, cards));
+            assert!((offered - insured).abs() < 1e-12, "{offered} {insured}");
+        }
+        // At 6:5 even money is the better deal: insured, such a blackjack can win less.
+        let value = |even_money_offered| {
+            let rules = Rules { even_money_offered, blackjack_payout: 1.2, ..late() };
+            RoundEv::new(&rules).unwrap().value(&shoe(&[(1, 4), (10, 36)]))
+        };
+        assert!(value(true) > value(false));
+    }
+
     #[test]
     fn rules_with_decisions_before_the_peek_are_refused() {
         for rules in [

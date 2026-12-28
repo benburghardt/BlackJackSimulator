@@ -9,7 +9,7 @@ use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::bettor::{BetView, Bettor};
-use crate::trained::{check_name_and_rules, check_rules, checked_weights, dot, terms, ModelError, Terms};
+use crate::trained::{check_name_and_rules, check_rules, checked_weights, dot, fail, fresh_shoe, terms, ModelError, Terms};
 
 pub const FORMAT: &str = "bjsim-bettor";
 
@@ -53,9 +53,15 @@ impl BetModel {
     /// Check a file whose header was found to be good. [FR-STRAT-028]
     pub fn new(model: BetModelFile) -> Result<Self, ModelError> {
         check_name_and_rules(&model.name, &model.rules, model.min_unseen)?;
+        let variance = checked_weights(&model.variance, "variance")?;
+        // It would bet the minimum from the first round on, whatever the edge.
+        let fresh = dot(&variance, &terms(&fresh_shoe(&model.rules)).0);
+        if fresh <= 0.0 {
+            return fail(format!("variance: {fresh:.6} for a full shoe, but it must be above 0"));
+        }
         Ok(BetModel {
             edge: checked_weights(&model.edge, "edge")?,
-            variance: checked_weights(&model.variance, "variance")?,
+            variance,
             name: model.name,
             rules: model.rules,
             min_unseen: model.min_unseen,

@@ -329,7 +329,7 @@ A path ending in `.json` is a trained model (`FR-STRAT-028`, `FR-STRAT-029`): wh
 | `feature_version` | 1: the terms below |
 | `name` | The strategy id: lower-case letters, digits, `_` and `-`, at most 40 |
 | `rules` | Every key of Section 4. All but `seats` must equal the table's |
-| `min_unseen` | The fewest unseen cards in training. With fewer, `basic_computed` plays |
+| `min_unseen` | The number of unseen cards that all but the deepest 0.1% of the training had. With fewer, `basic_computed` plays. At most a full shoe |
 | `insurance` | Weights of the value of taking insurance |
 | `hands` | One entry for each hard total 4–21 and soft total 12–21 (`total`, `soft`) against each up-card (`up`, ace 1): weights for `hit`, `stand` and `double`, or `null` where there was too little data |
 | `splits` | One entry for each `pair` value 1–10 against each `up`: weights for `split`, or `null` |
@@ -345,7 +345,7 @@ If any legal action has no weights, `basic_computed` makes the decision.
 | Field | Holds |
 |---|---|
 | `edge` | Weights of the round's expected net |
-| `variance` | Weights of the variance of its net |
+| `variance` | Weights of the variance of its net. Must be above 0 for a full shoe |
 
 Both are per unit of the initial bet, and sums over the 66 terms of Section 6.7 for the cards unseen before the deal, the burned one among them. The edge assumes a player that plays and insures as `perfect_counter` does and can pay for every double and split. The bet is `fraction` × bankroll × edge ÷ variance, rounded down to whole units and moved into the table limits. It is the table minimum if the edge is not positive or fewer than `min_unseen` cards are unseen.
 

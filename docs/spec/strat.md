@@ -590,8 +590,9 @@ shoes.
   find the files to record by it (`FR-IO-025`).
 - Loading checks the whole file. Each of these is an error that names the file and
   what is wrong: another format or input version, an unknown or missing field, a
-  hand that is missing, given twice or impossible, a wrong number of weights, and
-  a number that is missing or not finite.
+  hand that is missing, given twice or impossible, a wrong number of weights, a
+  number that is missing or not finite, more `min_unseen` cards than a full shoe
+  has, and a variance that is not above 0 for a full shoe.
 - How it was trained is information for people. It never changes play.
 
 **Acceptance:** Each error above has a test.

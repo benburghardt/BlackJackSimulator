@@ -299,6 +299,13 @@ impl TrainedModel {
     }
 }
 
+/// The cards of a full shoe by value.
+pub(crate) fn fresh_shoe(rules: &Rules) -> [u16; NUM_VALUES] {
+    let mut counts = [4 * u16::from(rules.decks); NUM_VALUES];
+    (counts[0], counts[10]) = (0, 16 * u16::from(rules.decks));
+    counts
+}
+
 /// What every model file must have right, whatever it predicts. [FR-STRAT-028]
 pub(crate) fn check_name_and_rules(name: &str, rules: &Rules, min_unseen: u32) -> Result<(), ModelError> {
     let name_ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
@@ -311,6 +318,11 @@ pub(crate) fn check_name_and_rules(name: &str, rules: &Rules, min_unseen: u32) -
     }
     if min_unseen == 0 {
         return fail("min_unseen must be at least 1".into());
+    }
+    // The model would never be asked.
+    let most = u32::from(fresh_shoe(rules).iter().sum::<u16>());
+    if min_unseen > most {
+        return fail(format!("min_unseen is {min_unseen}, but a full shoe has {most} cards"));
     }
     Ok(())
 }

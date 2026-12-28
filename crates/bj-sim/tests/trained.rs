@@ -178,6 +178,18 @@ fn insures_when_the_model_values_it_and_the_seat_leaves_it_the_choice() {
     let rng = &mut SeatRng::seed_from_u64(0);
     let mut toy = load(&file, "").unwrap();
     assert!(toy.insurance(&offer(10), rng) && !toy.insurance(&offer(40), rng));
+    // At 3:2, insuring a blackjack and taking even money are the same bet.
+    assert!(toy.even_money(&offer(10), rng) && !toy.even_money(&offer(40), rng));
+    // At 6:5 even money is worth it from a chance of 1 in 6 on: insurance at -0.25.
+    let mut short = model();
+    short["rules"]["blackjack_payout"] = json!(1.2);
+    let short_pay = |value: f64, name: &str| {
+        let mut model = short.clone();
+        model["insurance"] = weights(value, 0.0);
+        load(&dir.write(name, &model), "[rules]\nblackjack_payout = 1.2").unwrap()
+    };
+    assert!(short_pay(-0.24, "above.json").even_money(&offer(24), rng));
+    assert!(!short_pay(-0.26, "below.json").even_money(&offer(24), rng));
     let config = ExperimentConfig::from_toml(&(experiment(&file, "") + "insurance = 'never'\n")).unwrap();
     let mut never = resolve_strategy(&config.seats[0], &config.rules).unwrap();
     assert!(!never.insurance(&offer(10), rng));
@@ -253,6 +265,7 @@ fn a_bad_file_is_refused_with_what_is_wrong() {
         (set("/rules/decks", json!(9)), "decks must be 1–8"),
         (set("/rules/surrender", json!("early_all")), "early surrender"),
         (set("/min_unseen", json!(0)), "min_unseen must be at least 1"),
+        (set("/min_unseen", json!(313)), "min_unseen is 313, but a full shoe has 312 cards"),
         (set("/name", json!("")), "name must be"),
         (set("/name", json!("My model")), "name must be"),
         (set("/hands/0/up", json!(2)), "hard 4 against 2 is given twice"),
