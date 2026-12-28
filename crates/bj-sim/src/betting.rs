@@ -111,7 +111,6 @@ impl Betting {
     /// Whether a seat may sit out the next round: only while one that always plays
     /// can pay for it. After that everyone with money must bet, or nothing would be
     /// dealt until the session ends. [FR-BET-015]
-    #[inline]
     pub(crate) fn may_sit_out_now(&self) -> bool {
         let min = self.limits.min as f64;
         self.sit_out && self.may_sit_out.iter().zip(&self.sessions).any(|(may, s)| !may && s.bankroll >= min)
@@ -300,8 +299,27 @@ impl Betting {
     /// Ask every bettor for its bet and deal. A seat that cannot cover the
     /// minimum bet sits out, without being asked. [FR-BET-001] [FR-BET-006] [FR-BET-015]
     pub fn begin_round(&mut self, table: &mut Table, obs: &mut dyn Observer) -> Step {
+        if self.sit_out {
+            self.place_bets::<true>(table);
+        } else {
+            self.place_bets::<false>(table);
+        }
+        // [FR-VIZ-009]
+        if let Some(b) = self.bankroll.filter(|b| self.scheduled.is_multiple_of(b.session_rounds)) {
+            obs.observe(&GameEvent::SessionStart {
+                bankroll: b.units as f64,
+                min_bet: self.limits.min as f64,
+            });
+        }
+        table.begin_round_with(&self.stakes, obs)
+    }
+
+    /// Whether seats may sit out is a constant so that it costs nothing where they may
+    /// not. [FR-BET-015]
+    #[inline]
+    fn place_bets<const SIT_OUT: bool>(&mut self, table: &Table) {
         let mut view = self.bet_view(table, 0.0);
-        let may_sit_out = self.may_sit_out_now();
+        let may_sit_out = SIT_OUT && self.may_sit_out_now();
         let seats = self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.chosen);
         for (((bettor, session), chosen), stake) in seats.zip(&mut self.stakes) {
             view.bankroll = session.bankroll;
@@ -317,29 +335,23 @@ impl Betting {
                 }
             };
         }
-        // [FR-VIZ-009]
-        if let Some(b) = self.bankroll.filter(|b| self.scheduled.is_multiple_of(b.session_rounds)) {
-            obs.observe(&GameEvent::SessionStart {
-                bankroll: b.units as f64,
-                min_bet: self.limits.min as f64,
-            });
-        }
-        table.begin_round_with(&self.stakes, obs)
     }
 
     /// Settle a finished round. Returns whether it ended the session: at full
     /// length, or because every seat is ruined. [FR-BET-006]
     pub fn round_ended(&mut self, result: &RoundResult) -> bool {
         self.scheduled += 1;
-        let seats = self.bettors.iter_mut().zip(&mut self.sessions).zip(&self.stakes);
-        for (((bettor, session), stake), seat) in seats.zip(&result.seats) {
-            if seat.hands.is_empty() {
-                session.sat_out += stake.sits_out_by_choice() as u64;
-            } else {
+        for ((bettor, session), seat) in self.bettors.iter_mut().zip(&mut self.sessions).zip(&result.seats) {
+            if !seat.hands.is_empty() {
                 bettor.round_ended(seat.total_net);
                 if self.bankroll.is_some() {
                     session.settle(seat.total_net, seat.bet);
                 }
+            }
+        }
+        if self.sit_out {
+            for (session, stake) in self.sessions.iter_mut().zip(&self.stakes) {
+                session.sat_out += stake.sits_out_by_choice() as u64;
             }
         }
         let Some(BankrollConfig { session_rounds, .. }) = self.bankroll else {

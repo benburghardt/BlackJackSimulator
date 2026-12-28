@@ -365,7 +365,7 @@ fn play_chunk(
                     for (seat_idx, seat_result) in result.seats.iter().enumerate() {
                         if seat_result.hands.is_empty() {
                             // Out by choice, not ruined. [FR-BET-016]
-                            if betting.stakes()[seat_idx].sits_out_by_choice() {
+                            if betting.allows_sitting_out() && betting.stakes()[seat_idx].sits_out_by_choice() {
                                 accumulators[seat_idx].rounds_sat_out += 1;
                                 if let Some(ref mut ea) = excel_accumulators {
                                     *ea[seat_idx].count_sat_out.entry(tc_bucket).or_default() += 1;
