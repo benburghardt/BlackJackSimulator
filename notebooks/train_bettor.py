@@ -8,6 +8,7 @@ share of its bankroll by them. Run it from the repository's folder. [FR-BET-012]
     python notebooks/train_bettor.py -o my_bettor.json          # some minutes
     python notebooks/train_bettor.py --full -o my_bettor.json   # the shipped model
     python notebooks/train_bettor.py --exam my_bettor.json      # how good is it?
+    python notebooks/train_bettor.py --tuned my_bettor.json     # and against tuned count bets?
 
 Both are least-squares fits on the terms of `train_player.py`. SPEC.md section 6.8
 explains the file.
@@ -42,6 +43,13 @@ EXAM = {"starts": 1_000, "starts_of_7": 300, "rounds": 50_000_000, "growth_round
 FULL_EXAM = {"starts": 5_000, "starts_of_7": 1_500, "rounds": 200_000_000, "growth_rounds": 100_000_000,
              "counter_rounds": 20_000_000, "money_rounds": 1_000_000, "seed": 169_000_000}
 SEEDS = {"edge": 100_001, "edge_of_7": 100_007, "runs": 200_001, "growth": 210_000, "kelly_growth": 220_000, "money": 300_001}
+
+#: The later comparison with count bets tuned to these rules: round starts for the
+#: line of the edge over the count, then the rounds and first seeds of the runs.
+TUNED = {"starts": 2_000, "seed": 165_000_000, "rounds": 50_000_000, "growth_rounds": 20_000_000}
+FULL_TUNED = {"starts": 12_000, "seed": 170_000_000, "rounds": 1_000_000_000, "growth_rounds": 500_000_000}
+#: The default steps, each one count earlier.
+EARLY_SPREAD = '{ type = "spread", steps = [[1, 2], [2, 4], [3, 8], [4, 12]] }'
 
 #: What FR-BET-012 and FR-BET-014 ask for.
 MIN_EXPLAINED, MAX_RUIN, MIN_ERRORS = 0.95, 0.05, 3
@@ -155,6 +163,50 @@ def log_growth(bettor: str, rounds: int, seed: int) -> tuple[float, float]:
     return float(grown.mean()), float(grown.std(ddof=1) / len(grown) ** 0.5)
 
 
+def edge_by_count(starts: int, seed: int) -> tuple[float, float]:
+    """The line that best gives a round's exact value from the count `kelly` goes by,
+    over the counts of 0 and up, where it raises its bets. Returns `base_edge` and
+    `edge_per_count`, to a hundredth of a percent."""
+    cards, values, _ = valued_starts(starts, seed)
+    # Aces come first. The burned card is unseen, but not in the shoe.
+    high, low = cards[:, 0] + cards[:, 9], cards[:, 1:6].sum(axis=1)
+    count = (high.astype(np.int64) - low) * 52 / (cards.sum(axis=1) - 1)
+    slope, base = np.polyfit(count[count >= 0], values[count >= 0], 1)
+    return round(float(base), 4), round(float(slope), 4)
+
+
+def tuned(model: Path, starts: int, seed: int, rounds: int, growth_rounds: int) -> None:
+    """The trained bets against count bets fitted to these rules and against the
+    defaults, all with the trained player. For information: nothing to pass. [FR-BET-014]"""
+    base, slope = edge_by_count(starts, seed)
+    print(f"edge at a true count of 0 and up: {base:.2%} + {slope:.2%} x count, from {starts:,} round starts", flush=True)
+    bettors = {
+        "trained": f'{{ type = "trained", model = {json.dumps(model.resolve().as_posix())} }}',
+        "tuned kelly": f'{{ type = "kelly", fraction = 0.5, base_edge = {base}, edge_per_count = {slope} }}',
+        "early spread": EARLY_SPREAD,
+        "kelly": '"kelly"',
+        "spread": '"spread"',
+    }
+    print(f"\n{'bettor':14}{'net per 1,000':>16}{'per bet':>18}{'bet':>6}{'SD':>6}{'SCORE':>14}{'ruined':>10}{'drawdown':>10}{'growth per session':>21}")
+    measured = {}
+    for i, (name, bettor) in enumerate(bettors.items()):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = simulate(Path(tmp), seats(1, PLAYER, bettor), rounds, seed + 200_001 + i, bankroll(), 100_000).manifest["seats"][0]
+        growth, growth_error = log_growth(bettor, growth_rounds, seed + 210_000 + 1_000 * i)
+        score, per_bet, sessions = r["score"], r["return_per_initial_bet"], r["sessions"]
+        measured[name] = [(score["value"], error_of(score)), (growth, growth_error)]
+        print(f"{name:14}{1000 * r['mean_net']:>+9.2f} ± {1960 * error_of(r):.2f}{per_bet['value']:>+10.3%} ± {1.96 * error_of(per_bet):.3%}"
+              f"{r['mean_initial_bet']:>6.2f}{r['std_dev']:>6.2f}{score['value']:>8.1f} ± {1.96 * error_of(score):.1f}"
+              f"{sessions['risk_of_ruin']['value']:>10.4%}{sessions['mean_drawdown']['value']:>10.1f}{growth:>12.3%} ± {1.96 * growth_error:.3%}", flush=True)
+    print("\nthe trained bets' lead, with 95% intervals:")
+    for name in list(bettors)[1:]:
+        line = f"  over {name:14}"
+        for what, scale, (ours, our_error), (theirs, their_error) in zip(("SCORE", "growth"), (1, 100), measured["trained"], measured[name]):
+            error = float(np.hypot(our_error, their_error))
+            line += f"{what} {scale * (ours - theirs):+.3f}{'%' if scale > 1 else ''} ± {1.96 * scale * error:.3f} ({(ours - theirs) / error:.1f} standard errors)  "
+        print(line)
+
+
 def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> dict:
     """What the trained player gives up per round against the perfect counter, who
     knows which doubles and splits the seat can still pay for. In units, not bets."""
@@ -245,10 +297,13 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, help="train, and write the model to this .json file")
     parser.add_argument("--name", help="the model's name in manifests; the file's name if left out")
     parser.add_argument("--exam", type=Path, metavar="MODEL", help="test this model file")
-    parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, or of its exam")
+    parser.add_argument("--tuned", type=Path, metavar="MODEL", help="compare this model file with count bets tuned to its rules")
+    parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, of its exam or of the comparison")
     args = parser.parse_args()
-    if (args.output is None) == (args.exam is None):
-        parser.error("give either -o to train or --exam to test")
+    if sum(path is not None for path in (args.output, args.exam, args.tuned)) != 1:
+        parser.error("give one of -o to train, --exam to test and --tuned to compare")
+    if args.tuned:
+        return tuned(args.tuned, **(FULL_TUNED if args.full else TUNED))
     if args.exam:
         raise SystemExit(0 if exam(args.exam, **(FULL_EXAM if args.full else EXAM)) else 1)
 

@@ -404,9 +404,8 @@ For information, not to pass or fail:
 | `perfect_counter` with the trained bettor | 20,000,000 | 169200007 |
 | What the trained player gives up against a perfect counter with the same money | The runs with 1,000 and 200 units above | |
 
-**Notes:** The owner set half Kelly, the 5% per session and SCORE as the measure.
-The bankroll, the session and the bet limits are proposed, not yet confirmed by the
-owner. The first two are those of the shipped half-Kelly experiment.
+**Notes:** The owner set half Kelly, the 5% per session and SCORE as the measure, and
+confirmed the bankroll, the session and the bet limits on 2026-12-27.
 
 The shipped models (bets as in `FR-BET-012`, player as in `FR-STRAT-031`) took the
 exam once, and passed (± is the 95% interval):
@@ -434,6 +433,20 @@ No session of any of them was ruined. Against a perfect counter with the same mo
 the trained player gives up 0.000033 ± 0.000004 units per round with 1,000 units, all
 of it where money was not short. With 200 units and the spread it gives up
 0.000023 ± 0.000004, of which 0.0000006 where fewer than 7 more bets were at hand.
+
+**The spread and `kelly` of this exam are the defaults, not tuned to this game.** Part
+of the lead over them is only that. So the trained bets were compared again, after the
+exam and on other seeds, with count bets that are tuned: `kelly` with the edge fitted
+to these rules, and the spread with each step one count earlier. `python
+notebooks/train_bettor.py --tuned FILE --full` does this. Fitted at 12,000 round starts
+(seed 170000000), the edge at true counts of 0 and up is −0.27% + 0.67% × count; the
+default assumes −0.5% + 0.5% × count. Sizes and seeds were fixed before the runs, and
+there is nothing to pass:
+
+| Each of the five bettors, with the trained player | Rounds | Seed |
+|---|---|---|
+| SCORE and the other results | 1,000,000,000 | 170200001 to 170200005 |
+| Growth | 500,000,000 | From 170210000, 170211000 and so on to 170214000, one for each 10,000,000 |
 
 **With 200 units half Kelly hardly leaves the minimum bet.** In 50 million development
 rounds with a quickly trained model, SCORE was 1.2 with the trained bets and 30.9 with the spread, which went broke

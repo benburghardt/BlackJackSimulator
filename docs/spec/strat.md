@@ -671,6 +671,9 @@ passed (± is the 95% interval):
 
 At flat bets it still loses to the house, only less than the book does.
 
+A larger run after the exam, with 1,000,000,000 rounds each for the trained player
+(seed 170300001) and `basic_computed` (170300002), narrows down both results.
+
 **Depends on:** `FR-STRAT-027`, `FR-STRAT-029`
 
 ## Out of scope

@@ -89,7 +89,24 @@ class TrainBettorTests(unittest.TestCase):
             add(at["edge"]), add(at["edge_of_7"])
             add(at["growth"], sizes["growth_rounds"]), add(at["kelly_growth"], sizes["growth_rounds"])
             runs += [at["runs"] + i for i in range(7)] + [at["money"] + i for i in range(3)]
+        for sizes in (t.TUNED, t.FULL_TUNED):
+            add(sizes["seed"])
+            for i in range(5):
+                add(sizes["seed"] + 200_001 + i), add(sizes["seed"] + 210_000 + 1_000 * i, sizes["growth_rounds"])
         self.assertEqual(len(runs), len(set(runs)))
+
+    def test_the_tuned_count_bets_follow_the_edge(self):
+        """[FR-BET-014]"""
+        t = self.t
+        base, slope = t.edge_by_count(starts=300, seed=600)
+        # The rule of thumb is half a percent for each count; this player gets more of it.
+        self.assertAlmostEqual(base, -0.003, delta=0.0015)
+        self.assertAlmostEqual(slope, 0.007, delta=0.0015)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t.tuned(SHIPPED, starts=60, seed=700, rounds=500_000, growth_rounds=500_000)
+        for bettor in ("tuned kelly", "early spread", "kelly", "spread"):
+            self.assertIn(f"  over {bettor}", out.getvalue())
 
     def test_the_shipped_model_says_where_it_comes_from(self):
         model = json.loads(SHIPPED.read_text(encoding="utf-8"))
