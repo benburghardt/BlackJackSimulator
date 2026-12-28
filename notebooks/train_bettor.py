@@ -9,6 +9,7 @@ share of its bankroll by them. Run it from the repository's folder. [FR-BET-012]
     python notebooks/train_bettor.py --full -o my_bettor.json   # the shipped model
     python notebooks/train_bettor.py --exam my_bettor.json      # how good is it?
     python notebooks/train_bettor.py --tuned my_bettor.json     # and against tuned count bets?
+    python notebooks/train_bettor.py --fractions my_bettor.json # which fraction for which bankroll?
 
 Both are least-squares fits on the terms of `train_player.py`. SPEC.md section 6.8
 explains the file.
@@ -50,6 +51,12 @@ TUNED = {"starts": 2_000, "seed": 165_000_000, "rounds": 50_000_000, "growth_rou
 FULL_TUNED = {"starts": 12_000, "seed": 170_000_000, "rounds": 1_000_000_000, "growth_rounds": 500_000_000}
 #: The default steps, each one count earlier.
 EARLY_SPREAD = '{ type = "spread", steps = [[1, 2], [2, 4], [3, 8], [4, 12]] }'
+
+#: Kelly fractions to try with a bankroll of so many units, and the size and first seed
+#: of their runs. The larger ones for 100 and 200 units come from development runs.
+FRACTIONS = [(100, 0.5), (100, 3.0), (200, 0.5), (200, 2.5), (500, 1.0), (500, 1.5), (1000, 0.5), (1000, 0.7)]
+FRACTION_RUNS = {"rounds": 50_000_000, "session_rounds": 20_000_000, "seed": 175_000_000}
+FULL_FRACTION_RUNS = {"rounds": 1_000_000_000, "session_rounds": 100_000_000, "seed": 180_000_000}
 
 #: What FR-BET-012 and FR-BET-014 ask for.
 MIN_EXPLAINED, MAX_RUIN, MIN_ERRORS = 0.95, 0.05, 3
@@ -148,18 +155,23 @@ def error_of(interval: dict) -> float:
     return (interval["ci_95_upper"] - interval["ci_95_lower"]) / 2 / 1.96
 
 
+def session_nets(bettor: str, rounds: int, seed: int, units: int = UNITS) -> np.ndarray:
+    """What each session won or lost, in units."""
+    nets = []
+    columns = ["chunk_id", "session_in_chunk", "bankroll_start", "net"]
+    for t in bets(seats(1, PLAYER, bettor), rounds, seed, columns, bankroll(units), chunk=100_000):
+        chunk, session, start, net = (t[c].to_numpy() for c in columns)
+        first = np.flatnonzero(np.r_[True, (np.diff(session.astype(np.int64)) != 0) | (np.diff(chunk.astype(np.int64)) != 0)])
+        last = np.r_[first[1:], len(session)] - 1
+        nets.append(start[last] + net[last] - start[first])
+    return np.concatenate(nets)
+
+
 def log_growth(bettor: str, rounds: int, seed: int) -> tuple[float, float]:
     """The mean logarithm of a session's last bankroll over its first, with its
     standard error. Kelly bets aim at this. A ruined seat counts as left with one
     minimum bet, since the logarithm of nothing has no value."""
-    grown = []
-    columns = ["chunk_id", "session_in_chunk", "bankroll_start", "net"]
-    for t in bets(seats(1, PLAYER, bettor), rounds, seed, columns, bankroll(), chunk=100_000):
-        chunk, session, start, net = (t[c].to_numpy() for c in columns)
-        first = np.flatnonzero(np.r_[True, (np.diff(session.astype(np.int64)) != 0) | (np.diff(chunk.astype(np.int64)) != 0)])
-        last = np.r_[first[1:], len(session)] - 1
-        grown.append(np.log(np.maximum(start[last] + net[last], MIN_BET) / start[first]))
-    grown = np.concatenate(grown)
+    grown = np.log(np.maximum(UNITS + session_nets(bettor, rounds, seed), MIN_BET) / UNITS)
     return float(grown.mean()), float(grown.std(ddof=1) / len(grown) ** 0.5)
 
 
@@ -205,6 +217,23 @@ def tuned(model: Path, starts: int, seed: int, rounds: int, growth_rounds: int) 
             error = float(np.hypot(our_error, their_error))
             line += f"{what} {scale * (ours - theirs):+.3f}{'%' if scale > 1 else ''} ± {1.96 * scale * error:.3f} ({(ours - theirs) / error:.1f} standard errors)  "
         print(line)
+
+
+def fractions(model: Path, rounds: int, session_rounds: int, seed: int) -> None:
+    """What Kelly fractions do with small and large bankrolls, with the trained player.
+    For information: nothing to pass. [FR-BET-014]"""
+    print(f"sessions of {SESSION} rounds, bets of {MIN_BET} to {MAX_BET}. Per 1,000 rounds, with 95% intervals:")
+    print(f"{'units':>6}{'fraction':>10}{'net':>16}{'bet':>6}{'SCORE':>14}{'ruined sessions':>28}{'losing sessions':>18}")
+    for i, (units, fraction) in enumerate(FRACTIONS):
+        bettor = f'{{ type = "trained", model = {json.dumps(model.resolve().as_posix())}, fraction = {fraction} }}'
+        with tempfile.TemporaryDirectory() as tmp:
+            r = simulate(Path(tmp), seats(1, PLAYER, bettor), rounds, seed + 200_001 + i, bankroll(units), 100_000).manifest["seats"][0]
+        lost = session_nets(bettor, session_rounds, seed + 210_000 + 1_000 * i, units) < 0
+        ruin = r["sessions"]["risk_of_ruin"]
+        score = f"{r['score']['value']:.1f} ± {1.96 * error_of(r['score']):.1f}" if r["score"] else "none"
+        print(f"{units:>6,}{fraction:>10}{1000 * r['mean_net']:>+9.2f} ± {1960 * error_of(r):.2f}{r['mean_initial_bet']:>6.2f}{score:>14}"
+              f"{ruin['value']:>10.4%} ({ruin['ci_95_lower']:.4%} to {ruin['ci_95_upper']:.4%})"
+              f"{lost.mean():>10.2%} ± {1.96 * lost.std(ddof=1) / len(lost) ** 0.5:.2%}", flush=True)
 
 
 def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> dict:
@@ -299,12 +328,15 @@ def main() -> None:
     parser.add_argument("--name", help="the model's name in manifests; the file's name if left out")
     parser.add_argument("--exam", type=Path, metavar="MODEL", help="test this model file")
     parser.add_argument("--tuned", type=Path, metavar="MODEL", help="compare this model file with count bets tuned to its rules")
+    parser.add_argument("--fractions", type=Path, metavar="MODEL", help="try this model file with other Kelly fractions and bankrolls")
     parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, of its exam or of the comparison")
     args = parser.parse_args()
-    if sum(path is not None for path in (args.output, args.exam, args.tuned)) != 1:
-        parser.error("give one of -o to train, --exam to test and --tuned to compare")
+    if sum(path is not None for path in (args.output, args.exam, args.tuned, args.fractions)) != 1:
+        parser.error("give one of -o to train, --exam to test, --tuned to compare and --fractions to try bankrolls")
     if args.tuned:
         return tuned(args.tuned, **(FULL_TUNED if args.full else TUNED))
+    if args.fractions:
+        return fractions(args.fractions, **(FULL_FRACTION_RUNS if args.full else FRACTION_RUNS))
     if args.exam:
         raise SystemExit(0 if exam(args.exam, **(FULL_EXAM if args.full else EXAM)) else 1)
 
