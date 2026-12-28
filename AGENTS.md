@@ -109,8 +109,9 @@ Run `clippy` before considering any change complete.
 - Do not commit `.env` or anything containing secrets.
 - All money values are `f64` units, where 1 unit is the table minimum bet. Never assume a bet is 1.
 - `Table` must remain `Clone` — required by oracle strategies.
-- Never edit a model in `strategies/` by hand. Make it again with `train_player.py --full`, commit it,
-  then examine it on new seeds (`FR-STRAT-031`).
+- Never edit a model in `strategies/` by hand. Make it again with `train_player.py --full`,
+  or `train_bettor.py --full` for bets, commit it, then examine it on new seeds
+  (`FR-STRAT-031`, `FR-BET-014`).
 - No heap allocation in the round hot path (`SmallVec`, not `Vec`, for per-hand data).
 
 ## Documentation contract

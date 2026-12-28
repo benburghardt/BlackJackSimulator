@@ -52,5 +52,11 @@ bets that Kelly sets.
 - With a player much worse than the perfect counter the predicted edge is too high,
   and the bets are too.
 
+**Correction, 2026-12-27.** The reason given for a learned variance does not hold. A
+review found the learned variance itself 3 to 5% off where the bets are largest, and
+the same SCORE with a constant 1.32 (47.8 against 47.7). A constant would have done as
+well. The decision stands because the shipped file, already examined, has the
+learned one, and it costs almost nothing.
+
 **Revisit when:** a bet model for other rules is wanted, or bankrolls so small that
 money often runs short during a round.
