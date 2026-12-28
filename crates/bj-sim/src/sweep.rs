@@ -219,7 +219,7 @@ fn parse_key(key: &str, num_seats: usize, rule_fields: &[String]) -> Result<Swee
     }
 
     for (section, fields) in [
-        ("betting", &["min_bet", "max_bet", "dollars_per_unit"][..]),
+        ("betting", &["min_bet", "max_bet", "dollars_per_unit", "sit_out"][..]),
         ("bankroll", &["units", "session_rounds"][..]),
     ] {
         if let Some(field) = key.strip_prefix(section).and_then(|k| k.strip_prefix('.')) {

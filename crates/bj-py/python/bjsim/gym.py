@@ -1,4 +1,4 @@
-"""A Gymnasium environment for playing decisions, and bets. [FR-RUN-017] [FR-RUN-021]
+"""A Gymnasium environment for playing decisions, and bets. [FR-RUN-017] [FR-RUN-021] [FR-RUN-022]
 
     import gymnasium, bjsim.gym
     env = gymnasium.make("bjsim/Blackjack-v0", rules={"decks": 6})
@@ -39,7 +39,8 @@ DECISION_KINDS = ("play", "insurance", "even_money", "early_surrender", "bet")
 NUM_ACTIONS = 11
 
 #: With ``choose_bets``, action ``BET + n`` bets n units. ``BET`` itself is the
-#: last of the other actions: a bet is at least 1. [FR-RUN-021]
+#: last of the other actions, which declines an early surrender. At a bet it is a bet
+#: of 0, legal only where seats may sit out. [FR-RUN-021] [FR-RUN-022]
 BET = NUM_ACTIONS - 1
 
 #: Stands for a missing value, such as the bankroll when there is none.
@@ -167,6 +168,15 @@ class BlackjackEnv(gymnasium.Env):
       next bet's, and ``info`` has the finished round's cards. No round is skipped.
     - ``info["bankroll"]`` is what the seat had after its last finished round.
     - ``reset()`` in mid-session gives that session up and starts the next.
+
+    With ``betting={"sit_out": True}`` a seat may sit rounds out, if another seat always
+    plays [FR-RUN-022]:
+
+    - With ``choose_bets``, action ``BET`` at a bet sits the round out. The others play
+      it, the reward is 0, and it counts as one of the session's rounds. The mask leaves
+      it out once every other seat that always plays is ruined.
+    - Otherwise the seat's bettor may sit out, and ``info["sat_out_rounds"]`` of
+      ``reset`` says how many rounds it did since the last one.
     """
 
     metadata: dict[str, Any] = {"render_modes": []}
@@ -193,6 +203,8 @@ class BlackjackEnv(gymnasium.Env):
         self.action_space = spaces.Discrete(NUM_ACTIONS + (max_bet if choose_bets else 0))
         self._table: Optional[_bjsim.NativeEnv] = None
         self._initial_bet = 1.0
+        self._sit_out = table.allows_sitting_out
+        self._bet_is_next = False
         #: The entries of `_SESSION`, the same for a whole round.
         self._session = {"min_bet": min_bet, "max_bet": max_bet}
         _warn(table.warnings)
@@ -211,15 +223,19 @@ class BlackjackEnv(gymnasium.Env):
             obs = self._bet_observation(table.start_session())
             return obs, self._bet_info(obs)
         before = (table.skipped_rounds, table.skipped_net, table.skipped_return)
+        sat_out = table.sat_out_rounds
         raw = table.reset_features()
         self._initial_bet = raw["initial_bet"]
         obs = _observation(raw)
-        return obs, {
+        info = {
             "action_mask": obs["allowed_mask"].copy(),
             "skipped_rounds": table.skipped_rounds - before[0],
             "skipped_net": table.skipped_net - before[1],
             "skipped_return": table.skipped_return - before[2],
         }
+        if self._sit_out:
+            info["sat_out_rounds"] = table.sat_out_rounds - sat_out
+        return obs, info
 
     def step(self, action):
         if self._table is None:
@@ -252,12 +268,13 @@ class BlackjackEnv(gymnasium.Env):
         if not 0 <= action < self.action_space.n:
             raise ValueError(f"action {action} is not a code from 0 to {self.action_space.n - 1}")
         table = self._table
-        if action > BET:
+        if action > BET or (action == BET and self._bet_is_next and self._sit_out):
             raw, net, done, info = table.bet(action - BET)
             self._initial_bet = float(action - BET)
         else:
             raw, net, done, info = table.answer(action)
         if not done:
+            self._bet_is_next = False
             obs = _observation(raw)
             obs["allowed_mask"] = np.pad(obs["allowed_mask"], (0, self._session["max_bet"]))
             self._add_session(obs)
@@ -274,6 +291,8 @@ class BlackjackEnv(gymnasium.Env):
         highest = offer.pop("highest")
         obs = self._zeros()
         obs["decision_kind"] = np.int64(_KIND_INDEX["bet"])
+        obs["allowed_mask"][BET] = offer.pop("may_sit_out")
+        self._bet_is_next = True
         obs["allowed_mask"][BET + self._session["min_bet"] : BET + highest + 1] = 1
         for name, value in offer.items():
             obs[name][:] = value

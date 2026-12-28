@@ -405,6 +405,83 @@ class ChooseBetsTests(unittest.TestCase):
             self.assertTrue(self.is_bet(obs))
             self.assertEqual((info["bankroll"], obs["rounds_left"][0], obs["remaining_by_rank"].sum()), (200, 500, 312))
 
+    WATCHER = {"betting": {"sit_out": True}, "seats": [{"strategy": "agent"}, {"strategy": "basic_computed"}]}
+
+    def test_a_bet_of_0_sits_a_round_out(self):
+        """[FR-RUN-022]"""
+        gymnasium.register(id="bjsim-test/CheckedSitOut-v0", entry_point=Checked)
+        other = {"strategy": "random", "bettor": {"type": "flat", "units": 4}}
+        kwargs = {**self.WATCHER, "seats": [{"strategy": "agent"}, other], "bankroll": {"units": 30, "session_rounds": 40}}
+        env = gymnasium.make("bjsim-test/CheckedSitOut-v0", choose_bets=True, **kwargs).unwrapped
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            check_env(env)
+        plain = bjsim.gym.BlackjackEnv(choose_bets=True)
+        self.assertEqual((env.action_space, env.observation_space), (plain.action_space, plain.observation_space))
+
+        rng = np.random.default_rng(1)
+        watched = played = forced = 0
+        for seed in range(60):
+            obs, info = env.reset(seed=seed)
+            rounds, seen, done = 0, 0, False
+            while not done:
+                self.assertIn(obs, env.observation_space)
+                legal = np.flatnonzero(info["action_mask"])
+                asked = self.is_bet(obs)
+                self.assertEqual(obs["rounds_left"][0], 40 - rounds)
+                if asked and rounds and obs["remaining_by_rank"].sum() < 312:
+                    self.assertLess(obs["remaining_by_rank"].sum(), seen, "cards were dealt to the others")
+                if asked:
+                    seen = obs["remaining_by_rank"].sum()
+                sit_out = asked and bjsim.gym.BET in legal and rng.random() < 0.6
+                forced += asked and bjsim.gym.BET not in legal
+                before = info["bankroll"]
+                obs, reward, done, _, info = env.step(bjsim.gym.BET if sit_out else rng.choice(legal[legal != 10] if asked else legal))
+                if sit_out:
+                    self.assertEqual((reward, info["net"], info["initial_bet"], info["hands"]), (0, 0, 0, []))
+                    self.assertEqual(info["bankroll"], before)
+                    watched += 1
+                rounds += "net" in info
+                played += "net" in info and not sit_out
+            self.assertTrue(info["ruined"] or rounds == 40)
+        self.assertGreater(min(watched, played), 300)
+        self.assertGreater(forced, 0, "the other seat was ruined first")
+
+    def test_an_agent_that_only_watches_reaches_the_end(self):
+        """[FR-RUN-022]"""
+        env = bjsim.gym.BlackjackEnv(choose_bets=True, **self.WATCHER)
+        for seed in range(3):
+            _, info = env.reset(seed=seed)
+            total, rounds, done = 0.0, 0, False
+            while not done:
+                _, reward, done, _, info = env.step(bjsim.gym.BET)
+                total, rounds = total + reward, rounds + 1
+            self.assertEqual((total, rounds, info["bankroll"], info["ruined"]), (0, 500, 200, False))
+
+    def test_sitting_out_needs_the_option_and_another_seat(self):
+        """[FR-RUN-022] [FR-BET-015]"""
+        with self.assertRaisesRegex(ValueError, "no other seat always plays.*Add a seat"):
+            bjsim.gym.BlackjackEnv(choose_bets=True, betting={"sit_out": True})
+        env = bjsim.gym.BlackjackEnv(choose_bets=True, seats=self.WATCHER["seats"])
+        _, info = env.reset(seed=1)
+        self.assertEqual(info["action_mask"][bjsim.gym.BET], 0)
+        with self.assertRaises(ValueError):
+            env.step(bjsim.gym.BET)
+
+    def test_a_bettor_that_sits_out_plays_only_its_rounds(self):
+        """[FR-RUN-022]"""
+        agent = {"strategy": "agent", "bettor": {"type": "spread", "units": 0, "steps": [[1, 2]]}}
+        env = bjsim.gym.BlackjackEnv(betting={"sit_out": True}, seats=[agent, {"strategy": "basic_computed"}])
+        sat_out = 0
+        for i in range(200):
+            obs, info = env.reset(seed=1 if i == 0 else None)
+            self.assertEqual(obs["initial_bet"], 2)
+            sat_out += info["sat_out_rounds"]
+            done = False
+            while not done:
+                _, _, done, _, info = env.step(np.flatnonzero(info["action_mask"])[0])
+        self.assertGreater(sat_out, 200)
+
     def test_vector_environments_restart_sessions_on_their_own(self):
         kwargs = {"choose_bets": True, "bankroll": {"units": 12, "session_rounds": 10}}
         for mode in ("sync", "async"):
@@ -487,7 +564,7 @@ class ChooseBetsTests(unittest.TestCase):
         section = guide.split("### Let the agent choose its bets")[1].split("\n## ")[0]
         blocks = [re.sub("(?m)^  ", "", b) if b.startswith("  ") else b
                   for b in re.findall(r"```python\n(.*?)```", section, re.S)]
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 4)
         scope, out, folder = {}, io.StringIO(), os.getcwd()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
             os.chdir(tmp)
@@ -499,6 +576,10 @@ class ChooseBetsTests(unittest.TestCase):
         mine, simulators = out.getvalue().splitlines()
         self.assertEqual(mine, simulators)
         self.assertRegex(mine, r"^-?\d+\.\d units in 100 sessions")
+
+        # The guide's last environment lets the agent sit out. [FR-RUN-022]
+        _, info = scope["env"].reset(seed=1)
+        self.assertEqual(info["action_mask"][bjsim.gym.BET], 1)
 
         env = scope["LogGrowth"](gymnasium.make("bjsim/Blackjack-v0", choose_bets=True, bankroll={"units": 50}))
         for seed in range(5):

@@ -34,6 +34,8 @@ pub struct BettingConfig {
     pub bankroll: Option<BankrollConfig>,
     /// Shows amounts in dollars as well; no result depends on it. [FR-BET-010]
     pub dollars_per_unit: Option<f64>,
+    /// Whether a seat may bet nothing and only watch a round. [FR-BET-015]
+    pub sit_out: bool,
 }
 
 /// What every seat starts a session with, and how long a session lasts. [FR-BET-006]
@@ -61,6 +63,7 @@ impl BettingConfig {
             },
             bankroll,
             dollars_per_unit: betting.dollars_per_unit,
+            sit_out: betting.sit_out,
         };
         config.validate()?;
         Ok(config)
@@ -244,6 +247,8 @@ struct RawBetting {
     min_bet: Option<u32>,
     max_bet: Option<u32>,
     dollars_per_unit: Option<f64>,
+    #[serde(default)]
+    sit_out: bool,
 }
 
 #[derive(Deserialize)]

@@ -20,6 +20,36 @@ fn validate_accepts_a_shipped_experiment() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("valid"));
 }
 
+/// A seat that watched is told from one that played, wherever a run is reported.
+/// [FR-BET-015] [FR-BET-016]
+#[test]
+fn run_and_replay_say_which_rounds_were_sat_out() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sit_out");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let (path, out) = (folder.join("c.toml"), folder.join("run"));
+    let (path, out) = (path.to_str().unwrap(), out.to_str().unwrap());
+    let text = |sit_out| {
+        format!(
+            "[experiment]\nname = 's'\nrounds = 20000\nseed = 1\n[betting]\nsit_out = {sit_out}\n\
+             [[seats]]\nstrategy = 'basic_computed'\nbettor = 'kelly'\n[[seats]]\nstrategy = 'basic_computed'\n\
+             [bankroll]\n[output]\nevents_jsonl_rounds = 1\n"
+        )
+    };
+    std::fs::write(path, text(false)).unwrap();
+    let off = folder.join("off");
+    assert!(!stderr(&bjsim(&["run", path, "--out", off.to_str().unwrap()])).contains("sat out"));
+
+    std::fs::write(path, text(true)).unwrap();
+    let report = stderr(&bjsim(&["run", path, "--out", out]));
+    assert!(report.contains("at the table for 20000 rounds: played "), "{report}");
+    assert!(report.contains("per round at the table") && report.contains("per round played: mean_net="), "{report}");
+    let first = bjsim(&["replay", "--run", out, "--chunk", "0", "--round", "0"]);
+    let first = String::from_utf8_lossy(&first.stdout).into_owned();
+    // The count is 0 in the first round, so the counter waits.
+    assert_eq!(first.matches("\"sat_out\": true").count(), 1, "{first}");
+}
+
 // [FR-RUN-015]
 #[test]
 fn validate_fails_with_the_message_of_run() {

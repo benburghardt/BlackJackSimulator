@@ -10,10 +10,10 @@ What the system must do. For how to use it, see the
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-013` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles, trained players | [strat.md](strat.md)   | `FR-STRAT-032`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-022`    |
+| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-023`    |
 | `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-031`     |
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
-| `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-015`     |
+| `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-017`     |
 
 `FR-IO-027` to `FR-IO-029` were skipped and have never had a meaning.
 
@@ -129,6 +129,7 @@ What the system must do. For how to use it, see the
 | `FR-RUN-019` | The manifest names the git commit of the simulator | active |
 | `FR-RUN-020` | Long runs show their progress in a terminal | active |
 | `FR-RUN-021` | A Gymnasium agent can choose its bets | active |
+| `FR-RUN-022` | A Gymnasium agent can sit out rounds | active |
 | `FR-IO-017` | basic_action records what basic_computed would do | active |
 | `FR-IO-018` | Overview reports agreement with basic_computed | active |
 | `FR-IO-019` | Output tables record bets and sessions | active |
@@ -154,6 +155,8 @@ What the system must do. For how to use it, see the
 | `FR-BET-012` | A model predicts the next round's edge before the deal | active |
 | `FR-BET-013` | A trained bettor sizes its bet from the predicted edge | active |
 | `FR-BET-014` | The trained player and bettor beat the count spread within a ruin limit | active |
+| `FR-BET-015` | A seat may sit out rounds where the table allows it | active |
+| `FR-BET-016` | Results tell rounds sat out from rounds played | active |
 | `NFR-BET-001` | Betting keeps chunks parallel, deterministic and replayable | active |
 | `FR-VIZ-008` | Viewer shows the strategy chart with the current cell highlighted | active |
 | `FR-VIZ-009` | Viewer shows bets and bankrolls | active |
@@ -175,7 +178,7 @@ What the system must do. For how to use it, see the
 | `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
-| `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions, and with `choose_bets=True` on bets | `FR-RUN-017`, `FR-RUN-021` |
+| `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions, and with `choose_bets=True` on bets | `FR-RUN-017`, `FR-RUN-021`, `FR-RUN-022` |
 | `python notebooks/train_player.py -o MODEL` / `--exam MODEL` | Train a player, or test one | `FR-STRAT-027`, `FR-STRAT-031` |
-| `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` / `--tuned MODEL` / `--fractions MODEL` | Train a bettor, test it, or compare its bets | `FR-BET-012`, `FR-BET-014` |
+| `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` / `--tuned MODEL` / `--fractions MODEL` / `--sit-out MODEL` / `--table-sizes MODEL` | Train a bettor, test it, or compare its bets | `FR-BET-012`, `FR-BET-014`, `FR-BET-016` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

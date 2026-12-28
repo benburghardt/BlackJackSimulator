@@ -176,6 +176,8 @@ pub struct ExcelAccumulator {
     pub count_buckets: BTreeMap<i16, WelfordAccumulator>,
     /// Initial bets by the same buckets. [FR-IO-021]
     pub count_bets: BTreeMap<i16, WelfordAccumulator>,
+    /// Rounds sat out by choice, by the same buckets. [FR-BET-016]
+    pub count_sat_out: BTreeMap<i16, u64>,
 
     /// This seat with each seat after it, in order. [FR-IO-010]
     pub pairs: Vec<PairAccumulator>,
@@ -193,6 +195,7 @@ impl ExcelAccumulator {
             })),
             count_buckets: BTreeMap::new(),
             count_bets: BTreeMap::new(),
+            count_sat_out: BTreeMap::new(),
             pairs: Vec::new(),
             action_ev: if is_explore {
                 Some(Box::new(std::array::from_fn(|_| {
@@ -255,6 +258,9 @@ impl ExcelAccumulator {
             for (&bucket, acc_other) in theirs {
                 mine.entry(bucket).or_default().merge(acc_other);
             }
+        }
+        for (&bucket, rounds) in &other.count_sat_out {
+            *self.count_sat_out.entry(bucket).or_default() += rounds;
         }
 
         self.pairs.resize_with(self.pairs.len().max(other.pairs.len()), Default::default);

@@ -216,8 +216,10 @@ impl PairAccumulator {
 pub struct SessionAccumulator {
     /// Net over initial bets.
     pub per_bet: RatioAccumulator,
-    /// Net over rounds played.
+    /// Net over rounds at the table, those sat out by choice included. [FR-BET-016]
     pub per_round: RatioAccumulator,
+    /// Net over rounds played. Empty where nobody may sit out.
+    pub per_round_played: RatioAccumulator,
     /// Sessions that ended with less than the table minimum.
     pub ruined: u64,
     /// Each session's largest fall from an earlier peak.
@@ -232,6 +234,7 @@ impl SessionAccumulator {
     pub fn merge(&mut self, other: &SessionAccumulator) {
         self.per_bet.merge(&other.per_bet);
         self.per_round.merge(&other.per_round);
+        self.per_round_played.merge(&other.per_round_played);
         self.ruined += other.ruined;
         self.drawdown.merge(&other.drawdown);
     }
@@ -251,6 +254,7 @@ impl SessionAccumulator {
 /// Per-seat accumulator tracking net, hands, and wagered amounts. [FR-RUN-005]
 #[derive(Debug, Clone)]
 pub struct SeatAccumulator {
+    /// Net of each round played. Results are per round at the table: see `table_net`.
     pub net: WelfordAccumulator,
     /// Total net of each shoe played to its cut card. A chunk's last shoe is
     /// left out when the chunk stops short of the cut. Empty with a bankroll.
@@ -261,6 +265,8 @@ pub struct SeatAccumulator {
     pub sessions: SessionAccumulator,
     /// Rounds the seat played, not counting those it sat out.
     pub total_rounds: u64,
+    /// Rounds it had money for and sat out by choice. [FR-BET-016]
+    pub rounds_sat_out: u64,
     pub total_hands: u64,
     pub total_wagered: f64,
 
@@ -298,6 +304,7 @@ impl SeatAccumulator {
             per_bet: RatioAccumulator::default(),
             sessions: SessionAccumulator::default(),
             total_rounds: 0,
+            rounds_sat_out: 0,
             total_hands: 0,
             total_wagered: 0.0,
             wins: 0,
@@ -318,6 +325,28 @@ impl SeatAccumulator {
         }
     }
 
+    /// Rounds the seat was at the table with money to bet. [FR-BET-016]
+    pub fn table_rounds(&self) -> u64 {
+        self.total_rounds + self.rounds_sat_out
+    }
+
+    /// The net per round at the table: one sat out by choice counts as 0, since it
+    /// took the time of a round. The same as `net` where nobody sits out. [FR-BET-016]
+    pub fn table_net(&self) -> WelfordAccumulator {
+        let mut net = self.net.clone();
+        net.merge(&WelfordAccumulator { count: self.rounds_sat_out, mean: 0.0, m2: 0.0 });
+        net
+    }
+
+    /// The net per round played, without those sat out. [FR-BET-016]
+    pub fn net_per_round_played(&self) -> Option<Estimate> {
+        let half = match self.sessions.count() {
+            0 => (self.net.count > 1).then(|| self.net.ci_95_half()),
+            _ => self.sessions.per_round_played.ci_95_half(),
+        };
+        (self.net.count > 0).then(|| Estimate::new(self.net.mean, half))
+    }
+
     /// Mean initial bet per round played: exactly 1 when every bet was one unit.
     /// [FR-BET-008]
     pub fn mean_initial_bet(&self) -> f64 {
@@ -327,14 +356,14 @@ impl SeatAccumulator {
         self.per_bet.x / self.per_bet.count as f64
     }
 
-    /// 95% half-width around the mean net per round. Rounds of one bankroll
+    /// 95% half-width around the mean net per round at the table. Rounds of one bankroll
     /// session depend on each other, so then the session is the sample.
     /// [FR-BET-009]
     pub fn mean_net_ci_half(&self) -> f64 {
         if self.sessions.count() > 0 {
             self.sessions.per_round.ci_95_half().unwrap_or(0.0)
         } else {
-            self.net.ci_95_half()
+            self.table_net().ci_95_half()
         }
     }
 
@@ -352,17 +381,18 @@ impl SeatAccumulator {
     }
 
     /// Rounds until the expected win equals one standard deviation: variance over
-    /// squared mean of the net per round. `None` unless the seat wins on average,
+    /// squared mean of the net per round at the table. `None` unless the seat wins on average,
     /// and not by the same amount every round. [FR-BET-009]
     ///
     /// The interval follows from the one of the mean, by far the larger source of
     /// error. It has no upper end when the mean may be 0.
     pub fn n0(&self) -> Option<Estimate> {
-        let (mean, variance) = (self.net.mean, self.net.sample_variance());
+        let net = self.table_net();
+        let (mean, variance) = (net.mean, net.sample_variance());
         // Nets that cancel out leave a mean of rounding error, about 1e-16 of
         // their deviation. A real gain is far above this margin.
         let deviation = variance.sqrt();
-        if self.net.count < 2 || mean <= 1e-12 * deviation || deviation <= 1e-12 * mean {
+        if net.count < 2 || mean <= 1e-12 * deviation || deviation <= 1e-12 * mean {
             return None;
         }
         let half = self.mean_net_ci_half();
@@ -390,6 +420,7 @@ impl SeatAccumulator {
         self.per_bet.merge(&other.per_bet);
         self.sessions.merge(&other.sessions);
         self.total_rounds += other.total_rounds;
+        self.rounds_sat_out += other.rounds_sat_out;
         self.total_hands += other.total_hands;
         self.total_wagered += other.total_wagered;
         self.wins += other.wins;

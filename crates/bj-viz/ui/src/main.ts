@@ -335,7 +335,8 @@ function renderChart() {
   const play = hand?.chart_plays.at(-1);
   if (!chart) return;
   if (!action || !play) {
-    line.textContent = "No play yet this round";
+    // [FR-BET-016]
+    line.textContent = seat.bet === 0 ? "Sits this round out" : "No play yet this round";
     return;
   }
 

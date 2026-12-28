@@ -155,6 +155,11 @@ class RunResult:
         Amounts are in units. With ``dollars_per_unit`` in the experiment, the
         ``*_dollars`` columns repeat some in dollars. A ``ci_95_upper`` of NaN
         beside a value means that the interval has no upper end.
+
+        ``mean_net``, ``std_dev``, ``n0`` and ``score`` are per round of ``rounds``.
+        Where ``[betting]`` has ``sit_out = true``, that includes rounds a seat sat
+        out, and more columns tell those apart: ``rounds_played``, ``rounds_sat_out``
+        and ``net_per_round_played``. [FR-BET-016]
         """
         import pandas as pd
 
@@ -176,6 +181,15 @@ class RunResult:
                     mean_net_per_shoe=seat["mean_net_per_shoe"],
                     mean_initial_bet=seat["mean_initial_bet"],
                 )
+                # Only where the table lets seats sit out. [FR-BET-016]
+                sit_out = seat.get("sit_out")
+                if sit_out is not None:
+                    row["rounds_played"] = sit_out["rounds_played"]
+                    row["rounds_sat_out"] = sit_out["rounds_sat_out"]
+                    played = sit_out["net_per_round_played"] or {}
+                    row["net_per_round_played"] = _number(played.get("value"))
+                    row["net_per_round_played_ci_95_lower"] = _number(played.get("ci_95_lower"))
+                    row["net_per_round_played_ci_95_upper"] = _number(played.get("ci_95_upper"))
                 # [FR-BET-009] Missing where a result does not apply.
                 sessions = seat["sessions"] or {}
                 row["sessions"] = sessions.get("count", 0)
@@ -248,6 +262,8 @@ class Env:
     ``[betting]`` and ``[bankroll]`` tables; ``bankroll={}`` turns sessions on
     with their defaults. A seat's ``bettor`` sets its bets, the agent's too, and
     ``reward`` is in units, not in bets. [FR-BET-001] [FR-BET-006]
+    With ``betting={"sit_out": True}`` that bettor may sit rounds out, which are
+    played without you and counted in ``sat_out_rounds``. [FR-RUN-022]
     """
 
     def __init__(
@@ -281,6 +297,10 @@ class Env:
     @property
     def skipped_net(self) -> float:
         return self._env.skipped_net
+
+    @property
+    def sat_out_rounds(self) -> int:
+        return self._env.sat_out_rounds
 
 
 def _show_progress(text: str) -> None:

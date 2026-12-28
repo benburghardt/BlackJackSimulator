@@ -113,10 +113,12 @@ pub struct ManifestSeat {
     /// chose its actions. [FR-IO-020]
     #[serde(default)]
     pub params: BTreeMap<String, toml::Value>,
+    /// Per round of `total_rounds`, like `std_dev`, `n0` and `score`. [FR-BET-016]
     pub mean_net: f64,
     pub std_dev: f64,
     pub ci_95_lower: f64,
     pub ci_95_upper: f64,
+    /// Rounds at the table with money to bet, those sat out by choice included.
     pub total_rounds: u64,
     pub total_hands: u64,
     /// Shoes played to the cut card, and the net of one. 0 in manifests written
@@ -143,6 +145,18 @@ pub struct ManifestSeat {
     /// Absent without a bankroll. [FR-BET-009]
     #[serde(default)]
     pub sessions: Option<ManifestSessions>,
+    /// Present where the table lets seats sit out. [FR-BET-016]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sit_out: Option<ManifestSitOut>,
+}
+
+/// How a seat's rounds at the table divide, where it may sit out. [FR-BET-016]
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ManifestSitOut {
+    pub rounds_played: u64,
+    pub rounds_sat_out: u64,
+    /// Absent for a seat that never played.
+    pub net_per_round_played: Option<Estimate>,
 }
 
 /// A seat's bankroll sessions, amounts in units. [FR-BET-009]
@@ -178,17 +192,18 @@ impl Manifest {
             .iter()
             .enumerate()
             .map(|(i, acc)| {
+                let net = acc.table_net();
                 let ci_half = acc.mean_net_ci_half();
                 let shoe_ci_half = acc.shoe_net.ci_95_half();
                 ManifestSeat {
                     index: i,
                     strategy_id: result.strategy_ids[i].clone(),
                     params: config.seats[i].params.clone().into_iter().collect(),
-                    mean_net: acc.net.mean,
-                    std_dev: acc.net.std_dev(),
-                    ci_95_lower: acc.net.mean - ci_half,
-                    ci_95_upper: acc.net.mean + ci_half,
-                    total_rounds: acc.total_rounds,
+                    mean_net: net.mean,
+                    std_dev: net.std_dev(),
+                    ci_95_lower: net.mean - ci_half,
+                    ci_95_upper: net.mean + ci_half,
+                    total_rounds: acc.table_rounds(),
                     total_hands: acc.total_hands,
                     total_shoes: acc.shoe_net.count,
                     mean_net_per_shoe: acc.shoe_net.mean,
@@ -206,6 +221,11 @@ impl Manifest {
                             mean_drawdown,
                         },
                     ),
+                    sit_out: config.betting.sit_out.then(|| ManifestSitOut {
+                        rounds_played: acc.total_rounds,
+                        rounds_sat_out: acc.rounds_sat_out,
+                        net_per_round_played: acc.net_per_round_played(),
+                    }),
                 }
             })
             .collect();

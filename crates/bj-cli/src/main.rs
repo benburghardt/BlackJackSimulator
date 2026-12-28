@@ -222,6 +222,7 @@ fn run_experiment(config_path: &Path, overrides: &bj_sim::RunOverrides, progress
                 );
             }
             print_betting(seat, dollars);
+            print_sat_out(seat);
         }
     }
     if let Some(p) = &outcome.summary_path {
@@ -259,6 +260,23 @@ fn print_betting(seat: &bj_sim::manifest::ManifestSeat, dollars: impl Fn(f64) ->
         eprintln!("    risk of ruin: {}", interval(&s.risk_of_ruin, &percent));
         let units = |v: f64| format!("{v:.2}{}", dollars(v));
         eprintln!("    mean drawdown: {}", interval(&s.mean_drawdown, &units));
+    }
+}
+
+/// How often a seat that may sit out did, and what the numbers above are averages
+/// over. [FR-BET-016]
+fn print_sat_out(seat: &bj_sim::manifest::ManifestSeat) {
+    let Some(s) = &seat.sit_out else { return };
+    let share = 100.0 * s.rounds_played as f64 / seat.total_rounds.max(1) as f64;
+    eprintln!(
+        "    at the table for {} rounds: played {} ({share:.1}%), sat out {}",
+        seat.total_rounds, s.rounds_played, s.rounds_sat_out
+    );
+    eprintln!("    mean_net, N0 and SCORE are per round at the table, those sat out included");
+    if let Some(e) = &s.net_per_round_played {
+        let end = |v: Option<f64>| v.map_or("none".into(), |v| format!("{v:.6}"));
+        let (lower, upper) = (end(e.ci_95_lower), end(e.ci_95_upper));
+        eprintln!("    per round played: mean_net={:.6}, 95% CI [{lower}, {upper}]", e.value);
     }
 }
 
@@ -383,6 +401,10 @@ fn replay(
     for (si, seat) in result.seats.iter().enumerate() {
         println!("    {{");
         println!("      \"total_net\": {},", seat.total_net);
+        // [FR-BET-016]
+        if replay.sat_out_by_choice(si) {
+            println!("      \"sat_out\": true,");
+        }
         println!("      \"insurance_net\": {},", seat.insurance_net);
         println!("      \"insured\": {},", seat.insured);
         println!("      \"even_money_taken\": {},", seat.even_money_taken);

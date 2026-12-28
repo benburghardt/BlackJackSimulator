@@ -472,6 +472,7 @@ lists the columns.
   decisions table lacks them, so edges measured from it are biased.
 - A ruined seat places no bets, so it has no rows for the rest of its session. Its
   last row shows the ruin: `bankroll_start` plus `net` is less than `min_bet`.
+- A seat that sits out by choice (`FR-BET-015`) has a row with a bet and a net of 0.
 - Columns have roles, and rows carry the same keys and `fold` as the other tables
   (`FR-IO-020`), so they can be joined.
 - `round_ev = true` adds the exact value of the round about to be dealt, for

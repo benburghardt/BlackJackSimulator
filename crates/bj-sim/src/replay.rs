@@ -91,6 +91,12 @@ impl RunReplay {
         self.table.last_result()
     }
 
+    /// Whether a seat sat out the round of `last_result` by choice, as long as no
+    /// event of the next one has been asked for. [FR-BET-016]
+    pub fn sat_out_by_choice(&self, seat: usize) -> bool {
+        self.table.sat_out_by_choice(seat)
+    }
+
     /// Whether the run's chunk is over. A bankroll makes its length known only
     /// now. An endless table plays on. [FR-BET-006]
     fn chunk_done(&self) -> bool {

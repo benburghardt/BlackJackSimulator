@@ -359,6 +359,32 @@ go-ahead; they were not put to the owner one by one.
 **Depends on:** `FR-RUN-017`, `FR-BET-006`, `FR-IO-030`
 **Decision:** [ADR-0020](../decisions/0020-a-session-is-the-episode-when-an-agent-bets.md)
 
+### FR-RUN-022 — A Gymnasium agent can sit out rounds
+
+**Status:** active
+
+With `betting={"sit_out": True}`, a bet of 0 is legal for the agent of `FR-RUN-021`, by
+the rules of `FR-BET-015`. The others play the round, and its reward is 0.
+
+**Constraints:**
+- The action is `BET + 0`. The spaces are the same with and without the option.
+- The mask has it only when sitting out is allowed. So the agent needs another seat that
+  always plays, and must bet once those seats are ruined.
+- A round sat out is a step of the episode and uses up one of the session's rounds, so an
+  agent that only watches still reaches the end.
+- Without `choose_bets`, and in `bjsim.Env`, the seat's bettor sits out. Those rounds are
+  passed over like rounds without a decision, and counted apart in `sat_out_rounds`. A
+  bettor that sits out a million rounds in a row gives an error instead of a hang.
+
+**Acceptance:** It meets Gymnasium's environment checker. Whatever an agent does, its
+episodes end, and rounds sat out leave its bankroll as it was.
+
+**Notes:** The owner asked for the option, off by default, in this environment too. The
+other points are recommendations under the owner's general go-ahead.
+
+**Depends on:** `FR-RUN-021`, `FR-BET-015`
+**Decision:** [ADR-0022](../decisions/0022-sitting-out-needs-a-seat-that-always-plays.md)
+
 ### FR-RUN-018 — An example Python notebook loads and explores a run's output
 
 **Status:** active

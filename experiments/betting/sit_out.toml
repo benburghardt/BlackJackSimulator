@@ -1,0 +1,47 @@
+# What sitting out is worth to a card counter: the same player and bets, first with a bet
+# in every round and then sitting out while there is no edge. The second seat always
+# plays, since without it no cards would be dealt while the first one waits.
+# [FR-BET-015] [FR-BET-016]
+# Compare the first seat by its SCORE and mean net, which are per round at the table,
+# rounds sat out included. Casinos often do not allow such play: see chapter 8 of
+# docs/how-to-use.md. Both models play only the rules below.
+
+[experiment]
+name = "sit_out"
+rounds = 200_000_000
+seed = 20261233
+threads = 0
+chunk_rounds = 100_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[betting]
+min_bet = 1
+max_bet = 12
+
+[bankroll]
+units = 200
+session_rounds = 500
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 2.5 }
+
+[[seats]]
+strategy = "basic_computed"
+bettor = "flat"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true
+
+[sweep]
+"betting.sit_out" = [false, true]

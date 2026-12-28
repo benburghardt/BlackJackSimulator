@@ -9,7 +9,7 @@ use crate::live::{SessionView, TableView};
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BalanceHistory {
     seats: usize,
-    /// Round by round, one value per seat; `None` for a seat that sat out.
+    /// Round by round, one value per seat; `None` for a seat that sat out, ruined.
     after: Vec<Option<f64>>,
     /// The first round of each session, with its bankroll and the least a seat can
     /// go on with. Empty with unlimited funds.
@@ -53,10 +53,11 @@ impl BalanceHistory {
         if let Some(s) = view.session.as_ref().filter(|s| s.round == 0) {
             self.sessions.push((self.rounds(), s.bankroll, s.min_bet));
         }
-        // Without sessions a seat that sits out can bet again: an old log leaves
-        // them out. Its line goes on, level.
+        // A seat that sits out and can bet again has a line that goes on, level: one
+        // out by choice, and any without sessions, which an old log leaves out.
+        // [FR-BET-016]
         let on = view.session.is_none();
-        self.after.extend(view.seats.iter().map(|s| (on || s.bet > 0.0).then_some(s.balance)));
+        self.after.extend(view.seats.iter().map(|s| (on || s.bet > 0.0 || !s.ruined).then_some(s.balance)));
     }
 
     /// Forget all but the first `rounds` rounds.
@@ -92,7 +93,7 @@ impl BalanceHistory {
         let stretches = starts.iter().enumerate().map(|(i, &(start, balance, min_bet))| {
             let end = starts.get(i + 1).map_or(to, |s| s.0);
             let mut points = vec![(start, balance)];
-            // A seat that sits out does so for the rest of the session.
+            // A ruined seat sits out for the rest of the session.
             points.extend((start..end).map_while(|round| {
                 self.after[round as usize * self.seats + seat].map(|after| (round + 1, after))
             }));

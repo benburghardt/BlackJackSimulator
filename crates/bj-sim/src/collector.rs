@@ -345,12 +345,13 @@ impl RoundCollector {
         }
     }
 
-    /// The bet rows of a round: none for a seat that sat it out. [FR-IO-030]
+    /// The bet rows of a round. A seat that sat it out by choice has one with a bet of
+    /// 0, and a ruined one, which had no choice, has none. [FR-IO-030] [FR-BET-016]
     fn push_bets(&mut self, start: RoundStart, result: &RoundResult) {
         let penetration_start = 1.0 - (start.cards_remaining as f32 / self.shoe_size as f32);
-        let bettors = || self.stakes.iter().enumerate().filter(|(_, stake)| stake.bet > 0.0);
-        let seats_active = bettors().count() as u8;
-        for (seat, stake) in bettors() {
+        let seats_active = self.stakes.iter().filter(|stake| stake.bet > 0.0).count() as u8;
+        let asked = |stake: &Stake| stake.bet > 0.0 || stake.sits_out_by_choice();
+        for (seat, stake) in self.stakes.iter().enumerate().filter(|(_, stake)| asked(stake)) {
             self.bet_rows.push(BetRow {
                 config_id: self.config_id,
                 chunk_id: self.chunk_id,
