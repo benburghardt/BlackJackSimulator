@@ -233,7 +233,8 @@ def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> d
 
 
 def exam(model: Path, starts: int, starts_of_7: int, rounds: int, growth_rounds: int, counter_rounds: int, money_rounds: int, seed: int) -> bool:
-    """The tests of FR-BET-012 and FR-BET-014, and comparisons. [FR-BET-012] [FR-BET-014]"""
+    """The tests of FR-BET-012 and FR-BET-014, and comparisons. The count bets are the
+    defaults, not tuned to these rules: `tuned` has those. [FR-BET-012] [FR-BET-014]"""
     edge = np.array(json.loads(model.read_text(encoding="utf-8"))["edge"])
     trained = f'{{ type = "trained", model = {json.dumps(model.resolve().as_posix())} }}'
     at = {part: seed + offset for part, offset in SEEDS.items()}

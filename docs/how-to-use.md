@@ -501,9 +501,9 @@ Rules you leave out have their [defaults](#rules), which are the model's too. Th
 number of seats is up to you. The model chooses plays and insurance. It does not
 choose bets: give the seat a [bettor](#bettors) for that, such as the
 [trained one](#play-them) that comes with it. At flat bets it loses
-about 0.11% of a bet per round, where basic strategy loses 0.36% (each ± 0.01%). In the rare hands it saw
-too little of in training, and in the last cards of a very deep shoe, it plays
-basic strategy.
+about 0.11% of a bet per round, where basic strategy loses 0.36% (each ± 0.01%). In
+the rare hands it saw too little of in training, and in the last cards of a very deep
+shoe, it plays basic strategy.
 
 `bjsim strategy show strategies/trained_6d_s17.json` prints its rules and how it was
 trained. It has no chart to show, since its play changes with every card.
@@ -1494,8 +1494,8 @@ rounds with 1,000 units is below 0.001%.
   37.
 - **The count bets above are the defaults, not tuned to this game.** They expect too
   little of a high count here and raise the bet too late. Tuned, they make up two
-  thirds of the gap, as a later and larger test shows (a billion rounds each, all with the
-  trained player):
+  thirds of the gap, as a later and larger test shows (a billion rounds each, all with
+  the trained player):
 
   | Bets | SCORE | Bankroll growth per session |
   |---|---|---|
