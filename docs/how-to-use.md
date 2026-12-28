@@ -733,6 +733,9 @@ units, sessions of 500 rounds:
 The fractions in bold are the ones to start with. The other two of 500 and 1,000 units win
 more units at larger swings. [FR-BET-014](spec/bet.md) has the intervals.
 
+Net is per 1,000 rounds played: rounds that a session misses after ruin do not count.
+SCORE leaves ruin out too, so [read it beside the ruined sessions](#with-a-bankroll).
+
 **These numbers fit only** those rules, limits, one seat and that length of session. They
 are simulated, and no way to earn money: see [chapter 17](#17-train-a-player-and-its-bets).
 
@@ -743,8 +746,9 @@ are simulated, and no way to earn money: see [chapter 17](#17-train-a-player-and
   far too bold.
 - **Playing on with the same money raises the risk of ruin quickly.** The table is for
   one session. With `fraction = 2.5`, 200 units and the same rules, 0.01% of bankrolls
-  were ruined after 500 rounds, 0.2% after 1,000, 2.8% after 2,000 and 12.6% after 4,000.
-  This is from 25,000 bankrolls replayed on development data, not from a separate test.
+  were ruined after 500 rounds. In runs with longer sessions it was 0.28% (95% interval
+  0.25% to 0.31%) after 1,000, 2.90% (2.76% to 3.05%) after 2,000 and 12.62% (12.21% to
+  13.03%) after 4,000.
 
 `experiments/betting/trained_bets_200_units.toml` plays 200 units with two fractions and
 with the count spread.
@@ -1116,7 +1120,7 @@ The columns of `summary`, in units unless their name ends in `_dollars`:
 |---|---|
 | `config_id`, the swept keys, `seat`, `strategy_id` | Which result it is |
 | `rounds`, `hands`, `shoes`, `sessions` | How much was played |
-| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round. The two plain `ci_95` columns belong to `mean_net` only |
+| `mean_net`, `std_dev`, `ci_95_lower`, `ci_95_upper` | Net per round played: rounds missed after ruin do not count. The two plain `ci_95` columns belong to `mean_net` only |
 | `mean_net_per_shoe`, `mean_initial_bet` | As in the workbook |
 | `return_per_initial_bet`, `n0`, `score`, `risk_of_ruin`, `mean_drawdown` | Each with an interval of its own, such as `n0_ci_95_lower` and `n0_ci_95_upper`. Missing as in the [Betting sheet](#the-workbook-sheet-by-sheet) |
 | `mean_net_dollars`, `mean_initial_bet_dollars`, `mean_drawdown_dollars` | Only with `dollars_per_unit` |

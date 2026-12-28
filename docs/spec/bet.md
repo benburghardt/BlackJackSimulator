@@ -234,6 +234,8 @@ Definitions:
 **Constraints:**
 - Estimates carry confidence intervals (SPEC §1.3). For sessions, the
   independent sample is the session, not the round.
+- Mean net, and so N0 and SCORE, is per round played. Rounds that a session misses after
+  ruin do not count, so none of the three shows what ruin costs.
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
 - N0 and SCORE are left blank when the mean net is not positive, a mean of
