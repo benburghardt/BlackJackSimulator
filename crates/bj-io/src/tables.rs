@@ -145,8 +145,8 @@ impl TableWriter {
 }
 
 /// What is wrong with the files that a run wrote to `dir`, going by its manifest's
-/// `tables`: one message per directory with files missing, or of another size than
-/// they had. Files are not read. [FR-IO-026]
+/// `tables`: one message per directory with files missing or added, or of another size
+/// than they had. Files are not read. [FR-IO-026]
 pub fn table_problems(dir: &Path, tables: &Tables) -> std::io::Result<Vec<String>> {
     let mut problems = Vec::new();
     for (name, table) in tables {
@@ -165,7 +165,12 @@ pub fn table_problems(dir: &Path, tables: &Tables) -> std::io::Result<Vec<String
                 }
             }
             let shown = folder.display();
-            if found.files != wanted.files {
+            if found.files > wanted.files {
+                problems.push(format!(
+                    "{shown} holds {} files, but the run wrote only {}: take out those it did not write",
+                    found.files, wanted.files
+                ));
+            } else if found.files < wanted.files {
                 problems.push(format!(
                     "{shown} holds {} files, but the run wrote {} with {} rows in all",
                     found.files, wanted.files, table.rows

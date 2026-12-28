@@ -338,10 +338,15 @@ excel_summary = true
             # The lists hold Parquet, so the CSV copy may go.
             shutil.rmtree(Path(res.points[0]["output_dir"]) / "hands_csv")
             self.assertEqual(len(res.hands_files), 6)
-            res.hands_files[4].unlink()
-            with self.assertRaisesRegex(RuntimeError, "hands table is incomplete.*point-001.*2 files.*wrote 3"):
+            mine = Path(res.points[0]["output_dir"]) / "hands" / "mine.parquet"
+            mine.write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, "4 files, but the run wrote only 3: take out"):
                 res.hands_files
-            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            mine.unlink()
+            res.hands_files[4].unlink()
+            with self.assertRaisesRegex(RuntimeError, "hands table is not as the run wrote it.*point-001.*2 files.*wrote 3"):
+                res.hands_files
+            with self.assertRaisesRegex(RuntimeError, "not as the run wrote it"):
                 res.hands_path
             cut = res.decisions_files[0]
             cut.write_bytes(cut.read_bytes()[:-20])
@@ -349,10 +354,10 @@ excel_summary = true
                 res.decisions_files
             cut = res.bets_files[0]
             cut.write_bytes(cut.read_bytes()[:-20])
-            with self.assertRaisesRegex(RuntimeError, "bets table is incomplete.*cut short"):
+            with self.assertRaisesRegex(RuntimeError, "bets table is not as the run wrote it.*cut short"):
                 res.bets_files
             cut.unlink()
-            with self.assertRaisesRegex(RuntimeError, "bets table is incomplete.*2 files.*wrote 3"):
+            with self.assertRaisesRegex(RuntimeError, "bets table is not as the run wrote it.*2 files.*wrote 3"):
                 res.bets_path
 
     def test_manifest_holds_every_setting(self):

@@ -133,7 +133,7 @@ class RunResult:
         ]
         if problems:
             more = f" (and {len(problems) - 1} more like it)" if len(problems) > 1 else ""
-            raise RuntimeError(f"the {table} table is incomplete: {problems[0]}{more}")
+            raise RuntimeError(f"the {table} table is not as the run wrote it: {problems[0]}{more}")
         for pattern in (f"{table}/*.parquet", f"{table}_csv/*.csv"):
             files = [f for d in points for f in sorted(d.glob(pattern))]
             if files:

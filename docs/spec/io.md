@@ -566,7 +566,7 @@ and, for each format, the number of part files and their size in bytes.
 
 **Constraints:**
 - `RunResult` raises an error when files of the table it is asked for are missing
-  or of another size. It checks the format whose files it lists.
+  or of another size, or when there are more than the run wrote. It checks the format whose files it lists.
 - `bjsim replay` warns and goes on, since it does not read the tables.
 - Sizes are compared, not contents. Manifests without `tables` are not checked.
 - Rows per part file are not listed; a Parquet file holds its own count.

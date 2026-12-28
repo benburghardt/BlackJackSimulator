@@ -72,6 +72,10 @@ fn missing_and_damaged_files_are_reported() {
     assert!(missing.len() == 1 && missing[0].contains("holds 3 files, but the run wrote 4"), "{missing:?}");
 
     std::fs::write(&part, &whole).unwrap();
+    std::fs::write(dir.join("hands_csv/mine.csv"), "a").unwrap();
+    let added = problems();
+    assert!(added.len() == 1 && added[0].contains("holds 5 files, but the run wrote only 4: take out"), "{added:?}");
+    std::fs::remove_file(dir.join("hands_csv/mine.csv")).unwrap();
     std::fs::remove_dir_all(dir.join("decisions_csv")).unwrap();
     let gone = problems();
     assert!(gone.len() == 1 && gone[0].contains("decisions_csv") && gone[0].contains("holds 0 files"), "{gone:?}");
@@ -82,6 +86,27 @@ fn missing_and_damaged_files_are_reported() {
     assert!(problems()[0].contains("bets") && problems()[0].contains("cut short"), "{:?}", problems());
     std::fs::remove_file(&part).unwrap();
     assert!(problems()[0].contains("holds 3 files, but the run wrote 4 with 1000 rows"), "{:?}", problems());
+}
+
+/// [FR-RUN-009]
+#[test]
+fn an_error_while_a_sweep_plays_names_its_point() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The second point cannot write its rows: a file is where their folder goes.
+    let dir = tmp.path().join("run");
+    let text = format!(
+        "[experiment]\nname = 's'\nrounds = 100\nseed = 3\n[[seats]]\nstrategy = 'book_card'\n\
+         [output]\ndir = '{}'\nhands = 'csv'\n[sweep]\n'rules.decks' = [1, 2]\n",
+        dir.display().to_string().replace('\\', "/")
+    );
+    let mut block = |id: u32, _: usize, _: &str| {
+        if id == 1 {
+            // Made here, since a run starts only in an empty folder.
+            std::fs::create_dir_all(dir.join("point-001/hands_csv/part-000000.csv")).unwrap();
+        }
+    };
+    let error = run_experiment_text(&text, &RunOverrides::default(), &mut block).unwrap_err().to_string();
+    assert!(error.starts_with("sweep point 1 (") && error.contains("rules.decks"), "{error}");
 }
 
 #[test]

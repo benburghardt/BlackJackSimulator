@@ -835,7 +835,7 @@ Most names explain themselves. These are for checking and repeating a run:
 | Field | Meaning |
 |---|---|
 | `config_toml` | The experiment as you gave it, with the options of the command |
-| `resolved_config` | The same with every setting you left out filled in. Replay uses it, so a run stays the same if a later version has other defaults |
+| `resolved_config` | The same with every setting you left out filled in. Replay uses it, so a run stays the same if a later version has other defaults. One is left out: how often a `random` seat with an `insurance` setting takes even money, which is half the time |
 | `strategy_files` | The chart files and trained models the seats used, for plays and bets, with their size and SHA-256. `Get-FileHash` in PowerShell and `sha256sum` elsewhere show whether you still have the same file |
 | `tables` | For each table the rows, and for each format the number of files and their bytes |
 | `git_commit`, `software_version` | The simulator that played it |
@@ -948,8 +948,8 @@ results. Its `95% CI` columns are for the return per initial bet, unlike those o
 Overview. `Significant` means that the return differs from zero, not that it
 differs from the other points'. A single run has just its own row.
 
-**Config** holds the manifest, the experiment file, and the same with every setting
-filled in, as text.
+**Config** holds the manifest, the experiment file, and its
+[`resolved_config`](#in-the-manifest), as text.
 
 ### With a bankroll
 
@@ -1057,9 +1057,10 @@ print(res.summary[["seats[0].params.error_rate", "return_per_initial_bet",
 ```
 
 `bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` takes the same
-replacements as the command. `progress=True` shows how far a long run is. As there, `out` must be a new or empty folder, so change the name,
-or delete the folder, before you run an example again. For events, set
-`events_jsonl_rounds` in the file. It returns a result with:
+replacements as the command. `progress=True` shows how far a long run is. As there,
+`out` must be a new or empty folder, so change the name, or delete the folder,
+before you run an example again. For events, set `events_jsonl_rounds` in the file.
+It returns a result with:
 
 | Attribute | Meaning |
 |---|---|
@@ -1574,7 +1575,7 @@ Seats are numbered from 1 here.
 | `chunk ... is out of range`, `round index ... is out of range` | The message names the last valid one. With a bankroll, chunks can end early |
 | `the strategy ... is faulty: it chose ..., which is not allowed` | A bug in the strategy, not in your experiment. The run stopped because its results would be wrong. Report it with the message, which names the round |
 | `... has changed since this run` | Replay needs the chart file or trained model as it was, down to its line ends. Put that version back, from git for example, or run the experiment again |
-| `the hands table is incomplete`, or a replay warns that a folder `holds ... files, but the run wrote ...` | Files were deleted, cut short or not copied. Copy the folder again, or run the experiment again |
+| `the hands table is not as the run wrote it`, or a replay warns that a folder `holds ... files, but the run wrote ...` | With fewer files, or some cut short: copy the folder again, or run the experiment again. With more: move your own files out of it |
 | `there is no manifest.json in ...` | Name the folder of a run, or of a sweep's point. If it is, the run did not finish |
 | Replay refuses an old run | It was made before the way of shuffling changed. Run the experiment again |
 | Warnings about a chart: `made for ...`, `rows filled in by default` | The run went on. Check that the chart fits the table's rules |

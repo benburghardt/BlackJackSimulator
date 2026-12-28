@@ -154,7 +154,8 @@ point's `config_id` is its position in that order.
 
 **Constraints:**
 - Each point is a complete config in its own right: if any point is invalid
-  (e.g. `decks = 9`), the error names the point and its values.
+  (e.g. `decks = 9`), the error names the point and its values. So does an error
+  that stops a point while it plays.
 - A seat param the seat's strategy does not read is an error (`FR-RUN-002`).
 - At most 100,000 points.
 
@@ -368,8 +369,10 @@ a point ends.
   with `--no-progress`. stdout is the same either way.
 - Python shows nothing unless asked with `progress=True`, which writes the line to
   `sys.stderr` whatever that is, so that notebooks can show it.
-- A run never waits for the line: when the terminal takes no output, such as while
-  text is selected in a Windows console, the run goes on without it.
+- Playing never waits for the line: when the terminal takes no output, such as while
+  text is selected in a Windows console, the point goes on without it, and so does
+  the rest of the run. Other messages do wait, such as the one with which the
+  command starts each point of a sweep.
 - Rounds per second are rounds of the table, as in `--rounds`, not seat-rounds. A
   bankroll session that ends early counts as played in full.
 

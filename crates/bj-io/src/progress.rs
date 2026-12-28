@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bj_sim::Progress;
 
 /// Takes the text to show. Each starts with a carriage return and replaces the last.
-/// It may block, as writing to a paused terminal does: a run does not wait for it.
+/// It may block, as writing to a paused terminal does: playing does not wait for it.
 pub type ShowProgress = Box<dyn FnMut(&str) + Send>;
 
 /// A run that is over by then shows nothing.
@@ -46,14 +46,15 @@ impl ProgressLine {
     /// Show the progress of `play`, the point with this index and number of rounds,
     /// from a thread of its own until it returns. The thread shares nothing with the
     /// run but the counters, and is left behind if it is stuck in `show`, so that
-    /// a terminal that takes no output cannot hold up a run or its results.
+    /// a terminal that takes no output cannot hold up what is played.
     pub fn during<T>(&mut self, point: usize, rounds: u64, play: impl FnOnce(&Progress) -> T) -> T {
         let progress = Arc::new(Progress::default());
         let Some(mut line) = self.line.take() else { return play(&progress) };
         let (playing, over) = channel::<()>();
         let (give_back, line_back) = channel();
         let (counters, before) = (progress.clone(), self.before);
-        std::thread::spawn(move || {
+        // Without a thread to show it, the run goes without the line.
+        let _ = std::thread::Builder::new().spawn(move || {
             // Ends when `playing` is dropped, also by a panic.
             let wait = |next: Instant| over.recv_timeout(next.saturating_duration_since(Instant::now()));
             while wait(line.next) == Err(RecvTimeoutError::Timeout) {
