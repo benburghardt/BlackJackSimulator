@@ -170,17 +170,16 @@ fn write_overview_sheet(
         sheet.write_number_with_format(row, 4, acc.total_wagered, &dec4_fmt())?;
         sheet.write_number_with_format(row, 5, net.mean, &d6)?;
 
-        // Return/initial bet: total net / total initial bets [FR-BET-008]
-        let return_per_bet = acc.net.mean / acc.mean_initial_bet();
-        sheet.write_number_with_format(row, 6, return_per_bet, &d6)?;
+        // A seat that sat out every round has no returns. [FR-BET-016]
+        if acc.total_rounds > 0 {
+            // Return/initial bet: total net / total initial bets [FR-BET-008]
+            let return_per_bet = acc.net.mean / acc.mean_initial_bet();
+            sheet.write_number_with_format(row, 6, return_per_bet, &d6)?;
 
-        // Return/unit wagered
-        let return_per_wagered = if acc.total_wagered > 0.0 {
-            (acc.net.mean * acc.total_rounds as f64) / acc.total_wagered
-        } else {
-            0.0
-        };
-        sheet.write_number_with_format(row, 7, return_per_wagered, &d6)?;
+            // Return/unit wagered
+            let return_per_wagered = (acc.net.mean * acc.total_rounds as f64) / acc.total_wagered;
+            sheet.write_number_with_format(row, 7, return_per_wagered, &d6)?;
+        }
 
         sheet.write_number_with_format(row, 8, net.std_dev(), &d6)?;
         let ci_half = acc.mean_net_ci_half();
@@ -721,16 +720,13 @@ fn write_sweep_sheet(
                 };
             }
             let c = first_metric;
-            let per_wagered = if acc.total_wagered > 0.0 {
-                acc.net.mean * acc.total_rounds as f64 / acc.total_wagered
-            } else {
-                0.0
-            };
+            // `None` for a seat that sat out every round. [FR-BET-016]
+            let per_wagered =
+                (acc.total_rounds > 0).then(|| acc.net.mean * acc.total_rounds as f64 / acc.total_wagered);
             let value = |e: Option<Estimate>| e.map(|e| e.value);
             sheet.write_number(row, c, seat as f64)?;
             sheet.write_string(row, c + 1, &p.strategy_ids[seat])?;
             sheet.write_number(row, c + 2, acc.table_rounds() as f64)?;
-            sheet.write_number_with_format(row, c + 4, per_wagered, &d6)?;
             sheet.write_number_with_format(row, c + 5, acc.table_net().std_dev(), &d6)?;
             if sit_out {
                 sheet.write_number(row, c + 13, acc.rounds_sat_out as f64)?;
@@ -738,10 +734,12 @@ fn write_sweep_sheet(
             // The interval counts the spread of the bets as well as of the nets.
             // [FR-IO-021]
             let ret = acc.return_per_initial_bet();
-            let sig = ret.is_some_and(excludes_zero);
-            sheet.write_string(row, c + 8, if sig { "yes" } else { "not significant" })?;
+            if let Some(ret) = ret {
+                sheet.write_string(row, c + 8, if excludes_zero(ret) { "yes" } else { "not significant" })?;
+            }
             for (col, number) in [
                 (3, value(ret)),
+                (4, per_wagered),
                 (6, ret.and_then(|e| e.ci_95_lower)),
                 (7, ret.and_then(|e| e.ci_95_upper)),
                 (9, ret.map(|_| acc.mean_initial_bet())),

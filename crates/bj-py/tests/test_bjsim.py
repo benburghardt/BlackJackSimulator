@@ -179,6 +179,36 @@ excel_summary = true
         self.assertEqual(sum(float(r["S0 N Sat Out"]) for r in counts), kelly["rounds_sat_out"])
         self.assertEqual(sum(float(r["S1 N Sat Out"]) for r in counts), 0)
 
+    def test_a_seat_that_never_bets_has_no_returns(self):
+        """[FR-BET-016] [FR-IO-009]"""
+        text = """
+[experiment]
+name = "watcher"
+rounds = 2000
+seed = 1
+[betting]
+sit_out = true
+[[seats]]
+strategy = "basic_computed"
+bettor = { type = "spread", units = 0, steps = [[1000, 1]] }
+[[seats]]
+strategy = "basic_computed"
+[output]
+excel_summary = true
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "w.toml"
+            path.write_text(text)
+            res = bjsim.run(path, out=str(Path(tmp) / "out"))
+            overview, betting, sweep = (sheet_table(res.summary_path, s) for s in ("Overview", "Betting", "Sweep"))
+        watcher = res.summary.iloc[0]
+        self.assertEqual((watcher["rounds"], watcher["rounds_played"], watcher["mean_net"]), (2000, 0, 0))
+        for name, rows in (("Overview", overview), ("Betting", betting), ("Sweep", sweep)):
+            returns = [column for column in rows[1] if column.startswith("Return")]
+            self.assertTrue(returns, name)
+            for column in returns:
+                self.assertNotIn(column, rows[0], name)
+
     def test_workbook_reports_betting(self):
         """[FR-IO-021] [FR-IO-010] [FR-IO-013] [FR-IO-015]"""
         text = """
