@@ -50,7 +50,7 @@ enum Commands {
     },
     /// Measure rounds per second [FR-RUN-016]
     Bench {
-        /// Strategy ID or path to a TOML chart file
+        /// Strategy ID, or path to a TOML chart file or a trained model (.json)
         #[arg(long, value_name = "ID", default_value = "book_card")]
         strategy: String,
     },
@@ -75,7 +75,7 @@ enum Commands {
 enum StrategyAction {
     /// Print a strategy chart grid
     Show {
-        /// Strategy ID (e.g. "book_card") or path to a TOML chart file
+        /// Strategy ID (e.g. "book_card"), or path to a TOML chart file or a trained model (.json)
         id_or_path: String,
     },
     /// Compute optimal basic strategy chart from rules [FR-STRAT-013]
