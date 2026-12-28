@@ -164,21 +164,24 @@ class Player:
         return np.where(guess, d.basic_action, np.where(d.plays, best, insure))
 
 
-def simulate(folder: Path, seats: list[str], rounds: int, seed: int, tables: bool = True) -> bjsim.RunResult:
+DECISIONS = '[output]\ndecisions = "parquet"\ncounter_ev = true\n'
+
+
+def simulate(folder: Path, seats: list[str], rounds: int, seed: int, extra: str = "", chunk: int = 10_000):
+    """Run these seats under `RULES`. `extra` holds other sections of the experiment."""
     config = folder / f"{seed}.toml"
     rules = "".join(f"{k} = {json.dumps(v)}\n" for k, v in RULES.items())
     config.write_text(
-        f'[experiment]\nname = "train_player"\nrounds = {rounds}\nseed = {seed}\nchunk_rounds = 10000\n[rules]\n{rules}'
+        f'[experiment]\nname = "train"\nrounds = {rounds}\nseed = {seed}\nchunk_rounds = {chunk}\n[rules]\n{rules}{extra}'
         + "".join(f"[[seats]]\n{seat}\n" for seat in seats)
-        + ('[output]\ndecisions = "parquet"\ncounter_ev = true\n' if tables else "")
     )
-    return bjsim.run(config, out=str(folder / str(seed)) if tables else None)
+    return bjsim.run(config, out=str(folder / str(seed)) if "[output]" in extra else None)
 
 
 def files(seats: list[str], rounds: int, seed: int):
     """Simulate and yield file after file of decisions, always in the same order."""
     with tempfile.TemporaryDirectory() as tmp:
-        for path in sorted(simulate(Path(tmp), seats, rounds, seed).decisions_files):
+        for path in sorted(simulate(Path(tmp), seats, rounds, seed, DECISIONS).decisions_files):
             yield Decisions(path)
 
 
@@ -273,7 +276,7 @@ def gain_in_results(model: Path, rounds: int, seed: int) -> tuple[float, float, 
     """Mean net per round above basic strategy's, from two separate runs."""
     with tempfile.TemporaryDirectory() as tmp:
         seats = [f"strategy = {json.dumps(str(model))}", 'strategy = "basic_computed"']
-        runs = [simulate(Path(tmp), [seat], rounds, seed + i, tables=False).manifest["seats"][0]
+        runs = [simulate(Path(tmp), [seat], rounds, seed + i).manifest["seats"][0]
                 for i, seat in enumerate(seats)]
     errors = [r["std_dev"] / r["total_rounds"] ** 0.5 for r in runs]
     return runs[0]["mean_net"] - runs[1]["mean_net"], float(np.hypot(*errors)), runs
@@ -322,7 +325,7 @@ def write(player: Player, path: Path, name: str, training: dict) -> None:
 
 def simulator_commit() -> str:
     with tempfile.TemporaryDirectory() as tmp:
-        return simulate(Path(tmp), ['strategy = "book_card"'], 1, 0, tables=False).manifest["git_commit"]
+        return simulate(Path(tmp), ['strategy = "book_card"'], 1, 0).manifest["git_commit"]
 
 
 def main() -> None:

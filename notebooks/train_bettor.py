@@ -1,0 +1,272 @@
+"""Train a bettor that knows what the next round is worth, and test it with a bankroll.
+
+It learns two things about a round from the cards not yet seen, before it is dealt:
+its value to the perfect counter, which bjsim can calculate exactly but slowly, and
+the variance of the trained player's results. bjsim's `trained` bettor then bets a
+share of its bankroll by them. Run it from the repository's folder. [FR-BET-012]
+
+    python notebooks/train_bettor.py -o my_bettor.json          # some minutes
+    python notebooks/train_bettor.py --full -o my_bettor.json   # the shipped model
+    python notebooks/train_bettor.py --exam my_bettor.json      # how good is it?
+
+Both are least-squares fits on the terms of `train_player.py`. SPEC.md section 6.8
+explains the file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyarrow.parquet as pq
+
+from train_player import DECISIONS, RIDGE, RULES, TERMS, Decisions, Player, ratio, simulate, simulator_commit, terms
+
+ROOT = Path(__file__).resolve().parent.parent
+PLAYER = ROOT / "strategies" / "trained_6d_s17.json"
+
+#: Round starts to value, and rounds whose results give the variance, with the first
+#: seed of each. A third as many starts are taken from tables of seven, whose shoes
+#: get deeper, and a tenth as many rounds. The exam's seeds belong to it alone: they
+#: were fixed before anything was trained.
+TRAINING = {"starts": 3_000, "seed": 163_900_000, "rounds": 5_000_000, "rounds_seed": 163_910_000}
+FULL_TRAINING = {"starts": 12_000, "seed": 163_000_000, "rounds": 40_000_000, "rounds_seed": 163_500_000}
+HELD_OUT = {"starts": 1_500, "seed": 164_000_000}
+#: `SEEDS` says which seeds the parts of an exam use, counted from its first.
+EXAM = {"starts": 1_000, "starts_of_7": 300, "rounds": 50_000_000, "growth_rounds": 20_000_000,
+        "counter_rounds": 2_000_000, "money_rounds": 100_000, "seed": 164_500_000}
+FULL_EXAM = {"starts": 5_000, "starts_of_7": 1_500, "rounds": 200_000_000, "growth_rounds": 100_000_000,
+             "counter_rounds": 20_000_000, "money_rounds": 1_000_000, "seed": 169_000_000}
+SEEDS = {"edge": 100_001, "edge_of_7": 100_007, "runs": 200_001, "growth": 210_000, "kelly_growth": 220_000, "money": 300_001}
+
+#: What FR-BET-012 and FR-BET-014 ask for.
+MIN_EXPLAINED, MAX_RUIN, MIN_ERRORS = 0.95, 0.05, 3
+UNITS, SESSION, MIN_BET, MAX_BET = 1000, 500, 1, 12
+
+BATCH = 10_000_000
+#: Rounds from one valued start to the next. Neither divides evenly into a shoe.
+EVERY = {1: 21, 7: 27}
+
+
+def seats(count: int, strategy: Path | str, bettor: str = '"flat"') -> list[str]:
+    name = strategy.as_posix() if isinstance(strategy, Path) else strategy
+    return [f"strategy = {json.dumps(name)}\nbettor = {bettor}"] * count
+
+
+def bets(seat_list: list[str], rounds: int, seed: int, columns: list[str], extra: str = "", options: str = "", chunk=10_000):
+    """Simulate and yield the bets table, file by file."""
+    done = 0
+    while done < rounds:
+        size = min(BATCH, rounds - done)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = f'{extra}[output]\nbets = "parquet"\n{options}'
+            run = simulate(Path(tmp), seat_list, size, seed + done // BATCH, output, chunk)
+            for path in run.bets_files:
+                yield pq.read_table(path, columns=columns)
+        done += size
+
+
+def unseen(table) -> np.ndarray:
+    return table["remaining_by_rank"].combine_chunks().flatten().to_numpy().reshape(-1, 10)
+
+
+def valued_starts(starts: int, seed: int, table_seats: int = 1):
+    """Unseen cards before a deal, the round's exact value, and the chunk of each."""
+    every = EVERY[table_seats]
+    cards, values, chunk = [], [], []
+    columns = ["remaining_by_rank", "round_ev", "seat"]
+    options = f"round_ev = true\nsample_every = {every}\n"
+    for i, t in enumerate(bets(seats(table_seats, PLAYER), starts * every, seed, columns, "", options, every * 50)):
+        # Every seat at the table has the same cards to go by.
+        first = t["seat"].to_numpy() == 0
+        cards.append(unseen(t)[first])
+        values.append(t["round_ev"].to_numpy()[first].astype(np.float64))
+        chunk += [i] * first.sum()
+    return np.concatenate(cards), np.concatenate(values), np.array(chunk)
+
+
+def solve(squares: np.ndarray, products: np.ndarray) -> np.ndarray:
+    diagonal = np.diag(squares).copy()
+    diagonal[0] = 0  # the constant is not held back
+    return np.linalg.solve(squares + RIDGE * np.diag(diagonal), products)
+
+
+def explained(edge: np.ndarray, starts) -> tuple[float, float]:
+    """The share of the variance of the exact values that the model explains, and its
+    standard error with chunks as the sample."""
+    cards, values, chunk = starts
+    missed = (values - terms(cards) @ edge) ** 2
+    spread = (values - values.mean()) ** 2
+    share, error = ratio(np.bincount(chunk, missed), np.bincount(chunk, spread))
+    return 1 - share, error
+
+
+def train(starts: int, seed: int, rounds: int, rounds_seed: int) -> dict:
+    single, several = valued_starts(starts, seed), valued_starts(starts // 3, seed + 100_000, 7)
+    cards, values = (np.concatenate(both) for both in list(zip(single, several))[:2])
+    x = terms(cards)
+    edge = solve(x.T @ x, x.T @ values)
+    print(f"{len(cards):,} round starts valued", flush=True)
+
+    squares, products = np.zeros((TERMS, TERMS)), np.zeros(TERMS)
+    for count, size, first in ((1, rounds, rounds_seed), (7, rounds // 10, rounds_seed + 100_000)):
+        for t in bets(seats(count, PLAYER), size, first, ["remaining_by_rank", "net"], chunk=100_000):
+            x = terms(unseen(t))
+            squares += x.T @ x
+            products += x.T @ t["net"].to_numpy().astype(np.float64) ** 2
+        print(f"{size:,} rounds read at tables of {count}", flush=True)
+    # The few deepest shoes are left out, as `train_player.py` does.
+    return {"edge": edge, "variance": solve(squares, products), "min_unseen": int(np.quantile(cards.sum(axis=1), 0.001))}
+
+
+def write(model: dict, path: Path, name: str, training: dict) -> None:
+    head = {"format": "bjsim-bettor", "format_version": 1, "feature_version": 1, "name": name,
+            "rules": {**RULES, "seats": 1}, "training": training, "min_unseen": model["min_unseen"]}
+    text = json.dumps(head, indent=1)[:-2]
+    for what in ("edge", "variance"):
+        text += f',\n "{what}": [' + ",".join(f"{w:.6g}" for w in model[what]) + "]"
+    path.write_text(text + "\n}\n", encoding="utf-8", newline="\n")
+
+
+def bankroll(units: int = UNITS) -> str:
+    return f"[betting]\nmin_bet = {MIN_BET}\nmax_bet = {MAX_BET}\n[bankroll]\nunits = {units}\nsession_rounds = {SESSION}\n"
+
+
+def error_of(interval: dict) -> float:
+    return (interval["ci_95_upper"] - interval["ci_95_lower"]) / 2 / 1.96
+
+
+def log_growth(bettor: str, rounds: int, seed: int) -> tuple[float, float]:
+    """The mean logarithm of a session's last bankroll over its first, with its
+    standard error. Kelly bets aim at this. A ruined seat counts as left with one
+    minimum bet, since the logarithm of nothing has no value."""
+    grown = []
+    columns = ["chunk_id", "session_in_chunk", "bankroll_start", "net"]
+    for t in bets(seats(1, PLAYER, bettor), rounds, seed, columns, bankroll(), chunk=100_000):
+        chunk, session, start, net = (t[c].to_numpy() for c in columns)
+        first = np.flatnonzero(np.r_[True, (np.diff(session.astype(np.int64)) != 0) | (np.diff(chunk.astype(np.int64)) != 0)])
+        last = np.r_[first[1:], len(session)] - 1
+        grown.append(np.log(np.maximum(start[last] + net[last], MIN_BET) / start[first]))
+    grown = np.concatenate(grown)
+    return float(grown.mean()), float(grown.std(ddof=1) / len(grown) ** 0.5)
+
+
+def loss_with_little_money(bettor: str, units: int, rounds: int, seed: int) -> dict:
+    """What the trained player gives up per round against the perfect counter, who
+    knows which doubles and splits the seat can still pay for. In units, not bets."""
+    player, lost, short, count, unpaid = Player.load(PLAYER), [], [], 0, 0
+    with tempfile.TemporaryDirectory() as tmp:
+        run = simulate(Path(tmp), seats(1, PLAYER, bettor), rounds, seed, bankroll(units) + DECISIONS)
+        for path in sorted(run.decisions_files):
+            d, t = Decisions(path), pq.read_table(path, columns=["initial_bet", "extra_bets"])
+            bet, extra = t["initial_bet"].to_numpy()[d.plays], t["extra_bets"].to_numpy()[d.plays]
+            action = d.action[d.plays]
+            if (player.choose(d) != d.action).any():
+                raise SystemExit("bjsim played a decision differently from this script")
+            evs = d.evs[d.plays]
+            chosen = evs[np.arange(len(evs)), action]
+            # A play that the seat cannot pay for has no value in the table.
+            unpaid += int((np.isnan(chosen) | (((action == 2) | (action == 3)) & (extra < 1))).sum())
+            given_up = (np.nanmax(evs, axis=1) - chosen) * bet
+            few = extra < 7  # splitting to four hands and doubling them all takes seven
+            lost.append(given_up.sum())
+            short.append(given_up[few].sum())
+            count += few.sum()
+    per_file = [rounds / len(lost)] * len(lost)
+    return {"loss": ratio(lost, per_file), "short": ratio(short, per_file), "decisions": int(count), "unpaid": unpaid}
+
+
+def exam(model: Path, starts: int, starts_of_7: int, rounds: int, growth_rounds: int, counter_rounds: int, money_rounds: int, seed: int) -> bool:
+    """The tests of FR-BET-012 and FR-BET-014, and comparisons. [FR-BET-012] [FR-BET-014]"""
+    edge = np.array(json.loads(model.read_text(encoding="utf-8"))["edge"])
+    trained = f'{{ type = "trained", model = {json.dumps(model.resolve().as_posix())} }}'
+    at = {part: seed + offset for part, offset in SEEDS.items()}
+
+    share, error = explained(edge, valued_starts(starts, at["edge"]))
+    results = {"edge": share - 1.96 * error >= MIN_EXPLAINED}
+    print(f"edge explained: {share:.2%} ± {1.96 * error:.2%} at a table of one", flush=True)
+    share, error = explained(edge, valued_starts(starts_of_7, at["edge_of_7"], 7))
+    print(f"                {share:.2%} ± {1.96 * error:.2%} at a table of seven", flush=True)
+
+    print(f"\n{UNITS:,} units, sessions of {SESSION} rounds, bets of {MIN_BET} to {MAX_BET}. Per 1,000 rounds, with 95% intervals:")
+    print(f"{'player':17}{'bettor':9}{'net':>16}{'per bet':>18}{'bet':>6}{'SD':>6}{'SCORE':>14}{'ruined sessions':>20}{'drawdown':>14}")
+    runs = {}
+    for i, (name, strategy, bettor, size) in enumerate((
+        ("trained", PLAYER, trained, rounds),
+        ("trained", PLAYER, '"spread"', rounds),
+        ("trained", PLAYER, '"kelly"', rounds),
+        ("basic_computed", "basic_computed", '"flat"', rounds),
+        ("basic_computed", "basic_computed", '"spread"', rounds),
+        ("illustrious_18", "illustrious_18", '"spread"', rounds),
+        ("perfect_counter", "perfect_counter", trained, counter_rounds),
+    )):
+        with tempfile.TemporaryDirectory() as tmp:
+            chunk = 100_000 if size == rounds else 10_000
+            r = simulate(Path(tmp), seats(1, strategy, bettor), size, at["runs"] + i, bankroll(), chunk).manifest["seats"][0]
+        kind = "trained" if bettor == trained else bettor.strip('"')
+        runs[name, kind] = r
+        per_bet, ruin, fall = r["return_per_initial_bet"], r["sessions"]["risk_of_ruin"], r["sessions"]["mean_drawdown"]
+        score = f"{r['score']['value']:.1f} ± {1.96 * error_of(r['score']):.1f}" if r["score"] else "none"
+        print(f"{name:17}{kind:9}{1000 * r['mean_net']:>+9.2f} ± {1960 * error_of(r):.2f}"
+              f"{per_bet['value']:>+10.3%} ± {1.96 * error_of(per_bet):.3%}{r['mean_initial_bet']:>6.2f}{r['std_dev']:>6.2f}{score:>14}"
+              f"{ruin['value']:>9.4%} (<{ruin['ci_95_upper']:.4%}){fall['value']:>8.1f} ± {1.96 * error_of(fall):.1f}", flush=True)
+
+    ours, spread = runs["trained", "trained"]["score"], runs["trained", "spread"]["score"]
+    results["SCORE"] = False
+    if ours and spread:
+        gain, error = ours["value"] - spread["value"], float(np.hypot(error_of(ours), error_of(spread)))
+        results["SCORE"] = gain > MIN_ERRORS * error
+        print(f"\nSCORE above the spread's: {gain:+.1f} ± {1.96 * error:.1f}, {gain / error:.1f} standard errors")
+    results["ruin"] = runs["trained", "trained"]["sessions"]["risk_of_ruin"]["ci_95_upper"] <= MAX_RUIN
+
+    (ours, our_error), (kelly, kelly_error) = (log_growth(b, growth_rounds, at[part]) for b, part in ((trained, "growth"), ('"kelly"', "kelly_growth")))
+    gain, error = ours - kelly, float(np.hypot(our_error, kelly_error))
+    results["growth"] = gain > MIN_ERRORS * error
+    print(f"growth per session: {ours:.3%} ± {1.96 * our_error:.3%}, half Kelly on the true count {kelly:.3%} ± {1.96 * kelly_error:.3%}, "
+          f"{gain / error:.1f} standard errors apart", flush=True)
+
+    print("\nlost by the trained player against the perfect counter with the same money, in units per round:")
+    for i, (name, bettor, units) in enumerate((("trained", trained, UNITS), ("trained", trained, 200), ("spread", '"spread"', 200))):
+        m = loss_with_little_money(bettor, units, money_rounds, at["money"] + i)
+        results["affordable"] = results.get("affordable", True) and m["unpaid"] == 0
+        print(f"  {units:>5,} units, {name:8} {m['loss'][0]:.7f} ± {1.96 * m['loss'][1]:.7f}, of which {m['short'][0]:.7f} in the {m['decisions']:,} "
+              f"decisions with less than 7 more bets at hand; {m['unpaid']} plays it could not pay for", flush=True)
+    for test, passed in results.items():
+        print(f"{test}: {'PASSED' if passed else 'NOT PASSED'}")
+    return all(results.values())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("-o", "--output", type=Path, help="train, and write the model to this .json file")
+    parser.add_argument("--name", help="the model's name in manifests; the file's name if left out")
+    parser.add_argument("--exam", type=Path, metavar="MODEL", help="test this model file")
+    parser.add_argument("--full", action="store_true", help="the size and seeds of the shipped model, or of its exam")
+    args = parser.parse_args()
+    if (args.output is None) == (args.exam is None):
+        parser.error("give either -o to train or --exam to test")
+    if args.exam:
+        raise SystemExit(0 if exam(args.exam, **(FULL_EXAM if args.full else EXAM)) else 1)
+
+    chosen = FULL_TRAINING if args.full else TRAINING
+    model = train(**chosen)
+    share, error = explained(model["edge"], valued_starts(**HELD_OUT))
+    training = {
+        "script": "notebooks/train_bettor.py",
+        "simulator_commit": simulator_commit(),
+        "edge_from": "the perfect counter's value of the next round (round_ev)",
+        "variance_from": f"results of strategies/{PLAYER.name}, SHA-256 {hashlib.sha256(PLAYER.read_bytes()).hexdigest()}",
+        **chosen,
+        "ridge": RIDGE,
+        "held_out": {**HELD_OUT, "variance_explained": round(share, 5), "standard_error": round(error, 5)},
+    }
+    write(model, args.output, args.name or args.output.stem, training)
+    print(f"explains {share:.2%} ± {1.96 * error:.2%} of how the next round's value varies, on held-out shoes\nwrote {args.output}")
+
+
+if __name__ == "__main__":
+    main()
