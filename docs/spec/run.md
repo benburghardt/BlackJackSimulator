@@ -1,7 +1,7 @@
 # Run Specification
 
 **Domain code:** `RUN`
-**Owns:** Experiment runner, chunking, parallelism, streaming aggregation, output formats (Parquet/CSV/Excel), CLI, Python bindings.
+**Owns:** Experiment runner, chunking, parallelism, streaming aggregation, sweeps, CLI, Python bindings.
 **Related:** [SPEC.md](../../SPEC.md) §8–11
 
 ## Context
@@ -188,7 +188,7 @@ point 0, equals point 0 of a sweep.
 A sweep writes each point's `manifest.json` and rows to
 `<run dir>/point-NNN/`, a `sweep.json` index at the top (per point: params,
 directory, per-seat results) with the run's `run_id`, and, with `excel_summary`, one `summary.xlsx`
-for the whole sweep (`FR-IO-015`). Every hands and decisions row carries its `config_id`, and
+for the whole sweep (`FR-IO-015`). Every row of its tables carries its `config_id`, and
 each point's manifest records `config_id` and the swept values. A run without
 a sweep keeps the single-directory layout.
 
@@ -202,8 +202,8 @@ manifest and rows, plus `sweep.json` and `summary.xlsx`.
 `bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` runs an experiment
 file, with or without a sweep, with the same overrides as the CLI. The result exposes
 `summary` (a pandas DataFrame, one row per point × seat, with a column per
-swept key), `run_id`, `hands_path`/`decisions_path`,
-`hands_files`/`decisions_files` (`FR-IO-006`), `output_dir`, `summary_path`,
+swept key), `run_id`, `hands_path`/`decisions_path`/`bets_path`,
+`hands_files`/`decisions_files`/`bets_files` (`FR-IO-006`), `output_dir`, `summary_path`,
 `manifest` and `points`. The GIL is released while simulating.
 `bjsim.columns(table, role=)` lists the columns of a table (`FR-IO-020`).
 
@@ -246,8 +246,11 @@ episodes always terminate.
 information (§14.5) is four files in `experiments/value_of_information/`,
 because seat strategies are not sweepable. `experiments/betting/` compares the
 bettors of `bet.md`: three files for the count spread, one per playing strategy,
-one for half Kelly, one for Martingale and one for the oracle that chooses its
-bets (`FR-BET-011`).
+one for half Kelly, one for Martingale, one for the oracle that chooses its
+bets (`FR-BET-011`), two for the trained bettor (`FR-BET-013`), one of them with a
+small bankroll, and one for sitting out (`FR-BET-015`).
+`experiments/trained_player.toml` sets the trained player against basic strategy
+(`FR-STRAT-029`).
 
 **Acceptance:** Every file under `experiments/` runs to completion with
 reduced rounds.
@@ -485,7 +488,7 @@ the test, gives for basic strategy: for 6 decks with S17, H17, late surrender,
 ## Out of scope
 
 - Sweeping `[experiment]`, `[output]` or a seat's strategy name
-- Vectorized environments
+- Vectorized environments of our own. Gymnasium's wrappers do that (`FR-RUN-021`)
 - Training a model, and playing a trained one: domain `STRAT`, see
   [strat.md](strat.md)
 - Bettors and bankroll: domain `BET`, see [bet.md](bet.md)
