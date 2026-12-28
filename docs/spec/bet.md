@@ -332,7 +332,9 @@ predicts what the next round is worth per unit bet to the player that will play 
   round's result is far too noisy to learn an edge from.
 
 **Acceptance:** It explains at least 95% of the variance of the exact values of
-5,000 round starts on held-out shoes, seed 169100001.
+5,000 round starts on held-out shoes, seed 169100001, at the lower end of the 95%
+interval. For information, the same is measured at a table of seven: 1,500 round
+starts, seed 169100007.
 
 **Notes:** A study before M16 explained 98.1% with a linear and 99.8% with a squared
 regression, against 88.8% for the true count.
@@ -363,19 +365,31 @@ bet for the predicted edge of `FR-BET-012` and the current bankroll.
 **Status:** draft
 **Behavior:** At equal table limits and bankroll, the trained player with the
 trained bettor has a higher SCORE than the trained player with the default `spread`
-(`FR-BET-003`), and goes broke in at most 5% of sessions.
+(`FR-BET-003`), and goes broke in at most 5% of sessions. Its bankroll grows faster than with half
+Kelly on the true count (`FR-BET-004`).
 
 **Acceptance:** One seat, bets of 1 to 12 units, a 1,000-unit bankroll and sessions
-of 500 rounds:
+of 500 rounds. `python notebooks/train_bettor.py --exam FILE --full` measures all of
+these. Sizes and seeds were fixed before the shipped model was trained:
 
 | | Rounds | Seed | Passes when |
 |---|---|---|---|
 | SCORE, trained bettor and spread | 200,000,000 each | 169200001 and 169200002 | The difference is above 0 by more than 3 standard errors |
 | Risk of ruin, trained bettor | The first of those runs | | The upper end of its 95% interval is at most 5% |
+| Growth: the mean over sessions of the logarithm of the last bankroll over the first, trained bettor and `kelly` | 100,000,000 each | From 169210000 and 169220000, one for each 10,000,000 | The difference is above 0 by more than 3 standard errors |
+| Doubles and splits that the seat could not pay for: trained bettor with 1,000 and with 200 units, spread with 200 | 1,000,000 each | 169300001 to 169300003 | There are none |
+
+For information, not to pass or fail:
+
+| | Rounds | Seed |
+|---|---|---|
+| Trained player with `kelly`; `basic_computed` flat and with the spread; `illustrious_18` with the spread | 200,000,000 each | 169200003 to 169200006 |
+| `perfect_counter` with the trained bettor | 20,000,000 | 169200007 |
+| What the trained player gives up against a perfect counter with the same money | The runs with 1,000 and 200 units above | |
 
 **Notes:** The owner set half Kelly, the 5% per session and SCORE as the measure.
-Bankroll and session are those of the shipped half-Kelly experiment:
-`<TBD — ask owner>` whether they are the ones that matter.
+The bankroll, the session and the bet limits are proposed, not yet confirmed by the
+owner. The first two are those of the shipped half-Kelly experiment.
 
 A study with unlimited funds had SCORE 47 against 35. It did not test a bankroll.
 
