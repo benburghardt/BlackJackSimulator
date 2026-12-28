@@ -564,7 +564,7 @@ class ChooseBetsTests(unittest.TestCase):
         section = guide.split("### Let the agent choose its bets")[1].split("\n## ")[0]
         blocks = [re.sub("(?m)^  ", "", b) if b.startswith("  ") else b
                   for b in re.findall(r"```python\n(.*?)```", section, re.S)]
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 4)
         scope, out, folder = {}, io.StringIO(), os.getcwd()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
             os.chdir(tmp)
@@ -576,6 +576,10 @@ class ChooseBetsTests(unittest.TestCase):
         mine, simulators = out.getvalue().splitlines()
         self.assertEqual(mine, simulators)
         self.assertRegex(mine, r"^-?\d+\.\d units in 100 sessions")
+
+        # The guide's last environment lets the agent sit out. [FR-RUN-022]
+        _, info = scope["env"].reset(seed=1)
+        self.assertEqual(info["action_mask"][bjsim.gym.BET], 1)
 
         env = scope["LogGrowth"](gymnasium.make("bjsim/Blackjack-v0", choose_bets=True, bankroll={"units": 50}))
         for seed in range(5):
