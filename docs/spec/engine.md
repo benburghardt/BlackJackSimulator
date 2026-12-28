@@ -250,6 +250,35 @@ an ace is then offered insurance, like any other hand.
 
 ---
 
+### FR-ENGINE-012 — A play the table does not allow stops the run with an error
+
+**Status:** active
+**Behavior:** A strategy that chooses an action the rules do not allow for the
+hand is faulty. The run stops, in release builds too, and the error names the
+strategy and its seat, the action, the hand, the dealer's up card, the actions
+allowed, and the chunk and round. No play is put in its place.
+
+**Constraints:**
+- A chart's fallback codes, and standing where a chart hits split aces that may
+  not be hit, are settled by the strategy before this. They are not errors.
+- For a play in an oracle's look-ahead, the round is the one in which the oracle
+  looked ahead.
+- This covers early surrender, the other seats' plays in an oracle's look-ahead,
+  live tables, replays and the other seats of `Env`.
+- Insurance and even money are answered with yes or no, which is always legal.
+  The engine refuses an answer of another kind.
+- The chunks under way are finished, no new one is started, and the error is that
+  of the first faulty chunk, whatever the number of threads. Row files written
+  until then stay, without a manifest.
+
+**Acceptance:** A strategy that doubles a three-card hand stops a run with the
+same message for any number of threads, and no built-in strategy does so under any
+rules.
+
+**Decision:** [ADR-0017](../decisions/0017-illegal-plays-stop-the-run.md)
+
+---
+
 ### NFR-ENGINE-001 — No heap allocation per round in hot path
 
 **Status:** active

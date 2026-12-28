@@ -75,8 +75,9 @@ columns, their order and their roles are those of SPEC §9.2.
 
 **Status:** active
 
-`OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`
-(format: `"parquet"`/`"csv"`/`"both"`/`"none"`), `sample_every` (default 1),
+`OutputConfig` in `bj-sim` parses `[output]` TOML section with `hands`, `decisions`,
+and `bets` (`FR-IO-030`; format: `"parquet"`/`"csv"`/`"both"`/`"none"`),
+`round_ev` (bool, default false, `FR-IO-030`), `sample_every` (default 1),
 `excel_summary` (bool, default false), `events_jsonl_rounds` (default 0,
 `FR-IO-016`), and `counter_ev` (bool, default false, `FR-IO-022`).
 
@@ -96,7 +97,7 @@ collected and written. All other rounds run with zero collector overhead.
 **Status:** active
 
 `bjsim replay --run DIR --chunk K --round R [--events]` reads `manifest.json`,
-extracts the stored config TOML (including any run overrides), recreates the
+takes the resolved config (`FR-IO-025`, including any run overrides), recreates the
 Table/RNGs from seed derivation (using the manifest's `config_id` for a sweep
 point, whose `DIR` is its `point-NNN` directory),
 plays rounds 0..=R, and prints the target round's result as JSON. With `--events`,
@@ -107,11 +108,11 @@ before it.
 - A chunk or round outside the run is rejected, naming the last valid index.
   With a bankroll a chunk can end early (`FR-BET-006`), so its last round is
   known only after playing it.
-- The manifest stores the config as written, without the defaults that filled
-  the rest. If a default has changed since the run, replay can give other
-  rounds than it recorded. M12 changed several, such as even money
-  (`FR-ENGINE-011`) and insurance for `random` (`FR-STRAT-019`), so this
-  applies to runs from before it.
+- An older manifest holds the config only as written, and replays with today's
+  defaults. If one has changed since the run, replay can give other rounds than
+  it recorded. M12 changed several, such as even money (`FR-ENGINE-011`) and
+  insurance for `random` (`FR-STRAT-019`).
+- A folder without a manifest is reported as such: its run may not have finished.
 - The manifest says how chunk seeds were derived. A run from before that changed
   (ADR-0014) is refused with a message, since replay would deal other cards. Its
   `events.jsonl` still opens in the viewer.
@@ -252,9 +253,10 @@ the end buckets hold everything beyond them.
 
 **Status:** active
 
-Text dump of manifest JSON and resolved config TOML.
+Text dump of the manifest JSON, the config TOML as run, and the resolved config
+TOML (`FR-IO-025`).
 
-**Acceptance:** Both full text bodies are present and readable.
+**Acceptance:** All full text bodies are present and readable.
 
 ### FR-IO-015 — Sweep sheet: one row per sweep point and seat
 
@@ -456,6 +458,35 @@ manifests, its `sweep.json` and every row.
 **Notes:** Two runs of one experiment differ in `run_id`, so it is left out
 when checking that results are identical (`NFR-RUN-002`).
 
+### FR-IO-030 — A bets table has one row per bet, recorded before the deal
+
+**Status:** active
+
+With `bets` set in `[output]`, a run writes one row for each seat and round with
+what the seat knew when it bet: the unseen cards by value, the counts, its
+bankroll and the table limits, and then the bet and the round's result. SPEC §9.5
+lists the columns.
+
+**Constraints:**
+- Rounds without a decision, such as a dealer blackjack, have a row too. The
+  decisions table lacks them, so edges measured from it are biased.
+- A ruined seat places no bets, so it has no rows for the rest of its session. Its
+  last row shows the ruin: `bankroll_start` plus `net` is less than `min_bet`.
+- Columns have roles, and rows carry the same keys and `fold` as the other tables
+  (`FR-IO-020`), so they can be joined.
+- `round_ev = true` adds the exact value of the round about to be dealt, for
+  training `FR-BET-012`: what the perfect counter expects to win per initial bet,
+  insurance included, if it can pay for every double and split. It is off by
+  default because it is slow, about half a second of one core per row, so it goes
+  with a high `sample_every`. It needs `bets`, a dealer who checks for blackjack,
+  and no early surrender.
+
+**Acceptance:** Every row agrees with the rows of the other tables for its round,
+bets and results of all rows add up to the run's, and `round_ev` agrees with the
+perfect counter's results.
+
+**Depends on:** `FR-IO-019`
+
 ## Non-functional requirements
 
 ### NFR-IO-001 — Zero overhead when output is "none"
@@ -501,6 +532,52 @@ new ones and be read as part of them.
 
 **Related:** `FR-IO-006`, `FR-IO-023`
 
+### FR-IO-025 — The manifest holds every setting, and identifies the files its seats read
+
+**Status:** active
+
+Beside the config as run, `manifest.json` has `resolved_config`: the same
+experiment with every default filled in, down to the options of wrapped
+strategies and of bettors. Replay and the viewer play from it, so a default that
+changes later does not change an old run. `strategy_files` lists each file a
+seat's strategy or bettor reads, with its size and SHA-256.
+
+**Constraints:**
+- Replay and the viewer refuse a file whose contents differ from the recorded
+  ones, comments and line ends included, and name it.
+- Manifests without these fields open as before: with today's defaults, and
+  without a check of the files.
+- `random` with an `insurance` option may not have `p_insurance`, so that default
+  is not recorded there, although it still decides on even money.
+- The built-in charts are part of the simulator and are identified by its commit
+  (`FR-RUN-019`), not here.
+
+**Acceptance:** Every option of every strategy that has a default is in
+`resolved_config`, and an experiment read back from it plays the same rounds.
+
+**Decision:** [ADR-0018](../decisions/0018-manifest-records-settings-files-and-rows.md)
+
+### FR-IO-026 — The manifest counts the rows and files of each table
+
+**Status:** active
+
+`tables` in the manifest has, for `hands`, `decisions` and `bets` when written, the rows
+and, for each format, the number of part files and their size in bytes.
+
+**Constraints:**
+- `RunResult` raises an error when files of the table it is asked for are missing
+  or of another size, or when there are more than the run wrote. It checks the format whose files it lists.
+- `bjsim replay` warns and goes on, since it does not read the tables.
+- Sizes are compared, not contents. Manifests without `tables` are not checked.
+- Rows per part file are not listed; a Parquet file holds its own count.
+
+**Acceptance:** The counts match the rows read back from the files. Deleting or
+cutting short a part file is reported, with the folder and what is missing.
+
+**Decision:** [ADR-0018](../decisions/0018-manifest-records-settings-files-and-rows.md)
+
+**Related:** `FR-IO-006`, `FR-RUN-012`
+
 ## Crate architecture
 
 ```
@@ -508,7 +585,7 @@ bj-core  ←  bj-strategy  ←  bj-sim  ←  bj-io  ←  bj-cli
                                                ←  bj-py
 ```
 
-- **bj-sim**: Row structs (`HandRow`, `DecisionRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
+- **bj-sim**: Row structs (`HandRow`, `DecisionRow`, `BetRow`), `RoundCollector`, `OutputConfig`, `ExcelAccumulator`, round regeneration (`replay`), the event-log format (`event_log`, also read by `bj-viz`)
 - **bj-io**: The tables' columns with their roles, Parquet writer (zstd), CSV writer, Excel summary writer
 - **bj-io** `run`: output directory setup, chunk writer callback, manifests, sweep layout, Excel writing — shared by the CLI and Python
 - **bj-cli**: argument parsing, printing
@@ -521,4 +598,5 @@ so bj-sim doesn't depend on bj-io.
 - Per-situation sheets (`EV_seat<i>_<strategy>`, `ActionEV_s<i>_<strategy>`,
   Count_buckets) for sweep
   points — run a single point as a plain experiment for that detail
-- Training a model, or loading one back into the simulator
+- Training a model, or loading one back into the simulator: domain `STRAT`, see
+  [strat.md](strat.md)

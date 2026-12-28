@@ -248,7 +248,7 @@ fn recording_does_not_change_the_play() {
     ];
     let mut c = config(300, EARLY, "", &seats);
     let play = |c: &ExperimentConfig, write: bool| {
-        let writer: &bj_sim::ChunkWriterFn = &|_, _, _| Ok(());
+        let writer: &bj_sim::ChunkWriterFn = &|_, _, _, _| Ok(());
         let r = run_experiment(c, write.then_some(writer)).unwrap();
         r.seat_accumulators.iter().map(|a| (a.net.mean, a.net.m2, a.total_hands)).collect::<Vec<_>>()
     };
@@ -273,6 +273,9 @@ fn play_stacked(rules: &Rules, order: Vec<Card>) -> Vec<DecisionRow> {
         true_count: 0.0,
         cards_remaining: table.shoe().cards_remaining(),
         session: None,
+        remaining_by_value: *table.shoe().remaining_by_value(),
+        limits: Default::default(),
+        session_rounds: None,
     });
     coll.set_stakes(&[bj_core::table::Stake::UNIT]);
     let mut step = table.begin_round(&mut ());
@@ -576,7 +579,7 @@ fn decisions_are_the_same_without_hands() {
         let c = config(500, EARLY, &output, &[EXPLORE_ALL, "strategy = \"book_card\""]);
         let seen = std::sync::Arc::new(std::sync::Mutex::new((0, String::new())));
         let sink = seen.clone();
-        let writer = move |_, hands: &[HandRow], decisions: &[DecisionRow]| {
+        let writer = move |_, hands: &[HandRow], decisions: &[DecisionRow], _: &[bj_sim::BetRow]| {
             *sink.lock().unwrap() = (hands.len(), format!("{decisions:?}"));
             Ok(())
         };

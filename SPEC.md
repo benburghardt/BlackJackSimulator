@@ -25,7 +25,7 @@ bjsim is a high-throughput blackjack simulator. Its purpose is to measure, with 
 | **1** | Simulation engine, rule configuration, playing strategies, data output (Parquet/CSV + Excel summary). **Question answered: which situations and decisions improve your odds?** All bets are flat. | Built (M1–M8); corrections and missing options in M11–M12 |
 | 2 | Visual display (Tauri desktop app) that plays and replays rounds | Built (M9–M10, M15) |
 | 3 | Betting strategies (count-based spreads, progressions, Kelly). **Question answered: how do you maximize return and confidence?** | Built (M13); workbook sheets and table columns in M14 |
-| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment built (M14); training and running models: future |
+| 4 | Machine learning: models and reinforcement-learning agents trained on simulation data and run live inside the engine | Data and a Gymnasium environment built (M14); a trained player with trained bets built (M16) |
 
 ### 1.1 Phase 1 goals
 1. Simulate 10M–100M+ rounds per run on a normal desktop in minutes.
@@ -69,7 +69,7 @@ House edges for sensible strategies are 0.3–2%. Small differences, such as a c
 | Columnar output | `arrow` + `parquet` crates | zstd compression, one file per chunk |
 | CSV | `csv` crate | Optional mirror of the raw tables |
 | Excel | `rust_xlsxwriter` | Summary workbook only |
-| CLI | `clap` (derive) | |
+| CLI | `clap` (derive) | A plain progress line on stderr for long runs (`FR-RUN-020`) |
 | Errors | `thiserror` (libs), `anyhow` (bin) | |
 | Testing | built-in tests, `proptest` | Section 12 |
 
@@ -87,7 +87,7 @@ bjsim/
 │   ├── bj-cli/                # `bjsim` binary
 │   ├── bj-py/                 # PyO3 bindings (maturin)
 │   └── bj-viz/                # visualizer (Section 15)
-├── strategies/                # chart files (TOML)
+├── strategies/                # chart files (TOML) and trained models (JSON)
 │   ├── book_card.toml         # transcription of the provided card (Section 6.3)
 │   └── ...
 ├── experiments/               # example experiment configs
@@ -128,7 +128,7 @@ Derived values: `hard_total`, `best_total`, `is_soft` (an ace counted as 11 with
 ### 3.4 Actions
 `Hit`, `Stand`, `Double`, `Split`, `Surrender`, plus the round-level decisions `TakeInsurance(bool)` and `TakeEvenMoney(bool)`.
 
-The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: panic in debug builds, and undefined in release, where the check is left out. `Env` returns an error instead.
+The engine computes an `allowed_actions` bitmask for every decision from the rules and hand state. A strategy may only return an allowed action. If it returns an illegal one, that is a **bug**: the run stops with an error naming the strategy, the hand and the action, in debug and release builds alike (`FR-ENGINE-012`, ADR-0017). A chart cell asking for an action that is not available is not a bug: its fallback code applies first (Section 6.2).
 
 ---
 
@@ -306,6 +306,7 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 | `explore` | At a seat's **first** decision on its original two cards, takes a uniformly random legal action, then follows `base`, on split hands too. Scope `all` randomizes every play. Produces unbiased per-situation, per-action EV estimates, so basic strategy can be checked empirically. | `base`, `base_params`, `scope` = `first_decision` (default) \| `all` |
 | `oracle_hole` | Sees the dealer's hole card. Picks the action with the highest EV given the dealer's full two-card hand (Section 7). Takes insurance exactly when the dealer has blackjack (with US peek this affects only the insurance decision). | `mode` = `approx` \| `exact` |
 | `oracle_shoe` | Knows the exact order of the remaining shoe. Searches its own decision tree and picks the line with the best **realized** result for its seat this round (Section 6.6), or over the shoe (`FR-STRAT-025`). | `objective` = `round` (default) \| `shoe`, `round_cost` (default 0, `shoe` only), `choose_bets` (default false, `shoe` only, `FR-BET-011`) |
+| a path ending in `.json` | A trained model (Section 6.7) | |
 | `illustrious_18` | Basic strategy for the active rules, except for the 18 Hi-Lo deviations of Schlesinger's Illustrious 18, insurance among them (`FR-STRAT-024`). | |
 | `perfect_counter` | Knows the exact composition of the unseen cards, but no future card and not the hole card. Picks the action with the highest EV, and insures exactly when more than a third of the unseen cards are tens (`FR-STRAT-026`). | |
 
@@ -318,6 +319,35 @@ Insurance defaults to never for every strategy except the oracles, `illustrious_
 - **Constraint:** at most **one** `oracle_shoe` per table, because nested oracles would recurse without end. The loader rejects configs that break this.
 - **Side effects:** because the oracle changes which cards later seats receive, output must report the **other seats' results at oracle tables separately**, which lets the "oracle's impact on the table" be measured.
 - **Performance:** expect roughly 10–1,000× slower than chart strategies. A benchmark is required. Add memoization keyed by (shoe position, hand state) if needed.
+
+### 6.7 Trained models
+A path ending in `.json` is a trained model (`FR-STRAT-028`, `FR-STRAT-029`): what each action is worth, as a function of the unseen cards. `notebooks/train_player.py` writes it.
+
+| Field | Holds |
+|---|---|
+| `format`, `format_version` | `"bjsim-player"`, 1 |
+| `feature_version` | 1: the terms below |
+| `name` | The strategy id: lower-case letters, digits, `_` and `-`, at most 40 |
+| `rules` | Every key of Section 4. All but `seats` must equal the table's |
+| `min_unseen` | The number of unseen cards that all but the deepest 0.1% of the training had. With fewer, `basic_computed` plays. At most a full shoe |
+| `insurance` | Weights of the value of taking insurance |
+| `hands` | One entry for each hard total 4–21 and soft total 12–21 (`total`, `soft`) against each up-card (`up`, ace 1): weights for `hit`, `stand` and `double`, or `null` where there was too little data |
+| `splits` | One entry for each `pair` value 1–10 against each `up`: weights for `split`, or `null` |
+| `training` | Anything about how it was made. Not read |
+
+A value, in initial bets, is the sum of 66 **terms** times their weights. With *u* the unseen cards of a value (ace 1, tens 10) and *n* all unseen cards, the inputs are *x*₁…*x*₉ = 10 (*u*/*n* − 1/13) for aces to nines, and *x*₁₀ = 52/*n*. The share of tens follows from the others. The terms are 1, then *x*₁…*x*₁₀, then the products *x*ᵢ*x*ⱼ with *i* ≤ *j*, ordered by *i*, then *j*. Surrender is worth −0.5. Ties go in the order Stand > Hit > Double > Split > Surrender.
+
+If any legal action has no weights, `basic_computed` makes the decision.
+
+### 6.8 Trained bettors
+`bettor = { type = "trained", model = "FILE.json" }` bets by a model of the next round (`FR-BET-012`, `FR-BET-013`). `notebooks/train_bettor.py` writes the file. Its header, `min_unseen` and `training` are as in Section 6.7, with `format` `"bjsim-bettor"`, and it has two more fields:
+
+| Field | Holds |
+|---|---|
+| `edge` | Weights of the round's expected net |
+| `variance` | Weights of the variance of its net. Must be above 0 for a full shoe |
+
+Both are per unit of the initial bet, and sums over the 66 terms of Section 6.7 for the cards unseen before the deal, the burned one among them. The edge assumes a player that plays and insures as `perfect_counter` does and can pay for every double and split. The bet is `fraction` × bankroll × edge ÷ variance, rounded down to whole units and moved into the table limits. It is the table minimum if the edge is not positive or fewer than `min_unseen` cards are unseen.
 
 ---
 
@@ -370,7 +400,9 @@ dir = "runs/{name}/{timestamp}"
 hands = "parquet"            # parquet | csv | both | none
 decisions = "parquet"        # parquet | csv | both | none
 sample_every = 1             # write 1 of every N rounds (aggregates always use all rounds)
+bets = "none"                # parquet | csv | both | none
 counter_ev = false           # add the perfect counter's EV of each action to decisions; slow
+round_ev = false             # add the perfect counter's EV of the next round to bets; very slow
 excel_summary = true
 events_jsonl_rounds = 0
 
@@ -393,7 +425,7 @@ Aggregates are computed **during** the run, not by reading the output back, so s
 - true-count bucket (integers −10…+10, clamped) by seat. This is recorded for Phase 3, and it already shows how a strategy's edge changes with the count.
 
 ### 8.4 Run manifest
-Each run directory contains `manifest.json` with the config as run (overrides applied), git commit, software version, seed, start and end time, throughput and each seat's results. Any round of the run can be replayed from the manifest.
+Each run directory contains `manifest.json` with the full resolved config, the config as run (overrides applied), git commit, software version, seed, start and end time, throughput, row counts and each seat's results. Any round of the run can be replayed from the manifest and the chart and model files it names, which it identifies by their SHA-256.
 
 ---
 
@@ -500,6 +532,25 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 
 Charts in Excel are optional. The tables come first.
 
+### 9.5 `bets` table: one row per bet
+What a seat knew when it bet, and how the round went (`FR-IO-030`). Written to `bets/` and `bets_csv/` with `bets = "parquet" | "csv" | "both"`; about 17 MB of Parquet for a million rounds of one seat. Roles and units are as in §9.1.
+
+| Column | Type | Role | Notes |
+|---|---|---|---|
+| `run_id`, `config_id`, `chunk_id`, `shoe_id`, `session_in_chunk`, `round_in_session`, `round_in_chunk`, `seat` | as in `hands` | key | `chunk_id`, `round_in_chunk` and `seat` identify a row, and join it to the other tables |
+| `fold` | u8 | key | As in `hands` |
+| `table_sees_hidden` | bool | key | As in `hands` |
+| `min_bet`, `max_bet` | u32 | feature | The table limits |
+| `bankroll_start` | f64 | feature | The seat's money before the bet. Null without a bankroll |
+| `rounds_left` | u32 | feature | Rounds the session can still last, this one included. Null without a bankroll |
+| `rc_start`, `tc_start`, `cards_remaining_start`, `penetration_start` | as in `hands` | feature | |
+| `remaining_by_rank` | fixed list\<u16\>[10] | feature | Unseen cards by value before the deal, ace first. The burn card counts as unseen |
+| `seats_active` | u8 | feature | Seats that bet |
+| `strategy_id` | string | action | Who plays the round. The bettor is in the manifest's `params` |
+| `initial_bet` | f32 | action | The bet |
+| `round_ev` | f32 | reference | What the round is worth to the perfect counter before its deal, per initial bet. Null unless `round_ev` is on |
+| `net` | f32 | outcome | The seat's net of the round, with splits, doubles and insurance |
+
 ---
 
 ## 10. CLI (`bjsim`)
@@ -576,6 +627,7 @@ Phase 1 only needs to show that `Env` works using the state machine from Section
 | M13 | Betting and funds: bettors, table limits, bankroll sessions, risk results | Every `BET` requirement is active |
 | M14 | History and ML data: Excel summary, Parquet tables (declined early surrenders included), example notebook, Gymnasium environment | `FR-IO-019`..`024` and `FR-RUN-017`..`019` are active, first proof included |
 | M15 | Visualizer: strategy chart, bets, bankroll and bankroll chart, small fixes | `FR-VIZ-008`..`013` are active |
+| M16 | A trained player, in five steps: (1) a trainer for plays, (2) playing its model, (3) a table of bets, (4) a model of the next round's edge and bets sized from it, (5) tests with a bankroll | (1–2) `FR-STRAT-027`..`031`, (3) `FR-IO-030`, (4) `FR-BET-012`..`013` and (5) `FR-BET-014` are active |
 
 M14 follows M13 because the table formats should change once, after the betting design is settled. Results from before the M11 fixes may change, and old runs need not stay replayable.
 
@@ -601,7 +653,7 @@ The original design constraints on Phase 1, with what has since been built.
 
 **Phase 3: betting strategies.** Built as M13 (`docs/spec/bet.md`); count-based play deviations are in M12. The original outline: a new `BetStrategy` trait (`fn bet(&mut self, ctx: &BetContext) -> f32`) that receives the bankroll, counts and history. Count-based play deviations would also come here (the `on_event` hook already exists). Output adds bankroll paths, risk of ruin, N0, SCORE and Kelly fractions. Phase 1 requirement: the bet is a field on `Hand`, not hard-coded to 1 outside the default bettor, and counts are already recorded.
 
-**Phase 4: machine learning.** M14 delivers the data and a Gymnasium environment for playing decisions. The first proof is discovering basic strategy from outcomes; the owner's longer-term goal is to perform better than basic strategy. Bet sizing by a model comes later, and training a model or loading one back into the simulator is out of scope for now. The original outline: train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models. Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
+**Phase 4: machine learning.** M14 delivers the data and a Gymnasium environment for playing decisions. The first proof is discovering basic strategy from outcomes; the owner's longer-term goal is to perform better than basic strategy. M16 trains a player on the perfect counter's EVs and plays it as a strategy ([ADR-0016](docs/decisions/0016-trained-player-from-counter-evs.md)), and sizes its bets from a model of the next round's edge. The original outline: train on the `decisions` table (supervised and offline RL), plus online RL through `bjsim.Env`. Trained policies will be loaded back as strategies, either through ONNX (`ort` crate) or as small custom Rust models (M16 chose the second). Phase 1 requirement: `decisions` includes the full state, legal-action mask, reference actions and outcome labels, and `Env` runs on the same engine code.
 
 ---
 

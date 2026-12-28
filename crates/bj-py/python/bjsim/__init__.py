@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import warnings
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -30,7 +31,7 @@ ACTIONS = ("H", "S", "D", "P", "R")
 
 
 def columns(table: str, role: Optional[str] = None) -> list[str]:
-    """Columns of the ``"hands"`` or ``"decisions"`` table, in order. [FR-IO-020]
+    """Columns of the ``"hands"``, ``"decisions"`` or ``"bets"`` table, in order. [FR-IO-020]
 
     ``role`` keeps those of one role: ``key``, ``feature``, ``action``,
     ``reference`` or ``outcome``. Only features may be inputs to a model that is
@@ -96,13 +97,24 @@ class RunResult:
     def hands_files(self) -> list[Path]:
         """Every file of the hands table, those of all sweep points included:
         Parquet if it was written, otherwise CSV. ``pandas.read_parquet`` and
-        ``pyarrow.dataset.dataset`` take the list as one table. [FR-IO-006]"""
+        ``pyarrow.dataset.dataset`` take the list as one table. Raises
+        ``RuntimeError`` if some are missing or cut short, so that part of the data
+        cannot pass for all of it. [FR-IO-006] [FR-IO-026]"""
         return self._files("hands")
 
     @property
     def decisions_files(self) -> list[Path]:
         """Like :attr:`hands_files`, for the decisions table."""
         return self._files("decisions")
+
+    @property
+    def bets_path(self) -> Optional[Path]:
+        return self._rows_path("bets")
+
+    @property
+    def bets_files(self) -> list[Path]:
+        """Like :attr:`hands_files`, for the bets table. [FR-IO-030]"""
+        return self._files("bets")
 
     def _files(self, table: str) -> list[Path]:
         if self.output_dir is None:
@@ -114,6 +126,14 @@ class RunResult:
             manifest = d / "manifest.json"
             if manifest.exists() and json.loads(manifest.read_text(encoding="utf-8"))["run_id"] != self.run_id:
                 raise RuntimeError(f"{d} now holds another run")
+        problems = [
+            message
+            for d, p in zip(points, self.points)
+            for message in _bjsim.table_problems(d, json.dumps(p["manifest"].get("tables", {})), table)
+        ]
+        if problems:
+            more = f" (and {len(problems) - 1} more like it)" if len(problems) > 1 else ""
+            raise RuntimeError(f"the {table} table is not as the run wrote it: {problems[0]}{more}")
         for pattern in (f"{table}/*.parquet", f"{table}_csv/*.csv"):
             files = [f for d in points for f in sorted(d.glob(pattern))]
             if files:
@@ -188,15 +208,21 @@ def run(
     seed: Optional[int] = None,
     threads: Optional[int] = None,
     out: Optional[str] = None,
+    progress: bool = False,
 ) -> RunResult:
     """Run an experiment file (with or without a ``[sweep]``). [FR-RUN-012]
 
     Keyword arguments override the file, like the CLI flags of ``bjsim run``.
     ``out`` must not hold another run (FR-IO-024).
+    ``progress=True`` shows on ``sys.stderr`` how far a run of more than about two
+    seconds has got. [FR-RUN-020]
     A chart file that does not fit the rules, or leaves rows out, gives a
     ``UserWarning``.
     """
-    raw = json.loads(_bjsim.run_json(str(path), rounds=rounds, seed=seed, threads=threads, out=out))
+    show = _show_progress if progress else None
+    raw = json.loads(
+        _bjsim.run_json(str(path), rounds=rounds, seed=seed, threads=threads, out=out, show_progress=show)
+    )
     _warn(raw["warnings"])
     return RunResult(raw)
 
@@ -255,6 +281,12 @@ class Env:
     @property
     def skipped_net(self) -> float:
         return self._env.skipped_net
+
+
+def _show_progress(text: str) -> None:
+    """[FR-RUN-020]"""
+    sys.stderr.write(text)
+    sys.stderr.flush()
 
 
 def _warn(messages: list[str]) -> None:

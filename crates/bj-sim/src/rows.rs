@@ -57,6 +57,37 @@ pub struct HandRow {
     pub seats_active: u8,
 }
 
+/// One row per bet, for a seat and round. All but the net was known before the
+/// deal. What each column means is in SPEC §9.5. `run_id` is added by the writer.
+/// [FR-IO-030]
+#[derive(Debug, Clone)]
+pub struct BetRow {
+    pub config_id: u32,
+    pub chunk_id: u32,
+    pub shoe_id: u32,
+    pub session_in_chunk: Option<u32>,
+    pub round_in_session: Option<u32>,
+    pub round_in_chunk: u32,
+    pub seat: u8,
+    pub fold: u8,
+    pub table_sees_hidden: bool,
+    pub strategy_id: Arc<str>,
+    pub min_bet: u32,
+    pub max_bet: u32,
+    pub bankroll_start: Option<f64>,
+    /// Of the session, this one included.
+    pub rounds_left: Option<u32>,
+    pub rc_start: i16,
+    pub tc_start: f32,
+    pub cards_remaining_start: u16,
+    pub penetration_start: f32,
+    pub remaining_by_rank: [u16; 10],
+    pub seats_active: u8,
+    pub initial_bet: f32,
+    pub round_ev: Option<f32>,
+    pub net: f32,
+}
+
 /// What a decision was about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DecisionKind {

@@ -1,6 +1,6 @@
-//! The columns of the hands and decisions tables, each with the value a row has
+//! The columns of the hands, decisions and bets tables, each with the value a row has
 //! there. Parquet and CSV files are both written from these lists; what a column
-//! means is in SPEC §9.1 and §9.2. [FR-IO-001] [FR-IO-002]
+//! means is in SPEC §9.1, §9.2 and §9.5. [FR-IO-001] [FR-IO-002] [FR-IO-030]
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use arrow::array::*;
 use arrow::datatypes::{DataType, Field, Schema};
 
-use bj_sim::rows::{DecisionRow, HandRow};
+use bj_sim::rows::{BetRow, DecisionRow, HandRow};
 
 /// What a column may be used for. [FR-IO-020]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +260,34 @@ pub(crate) const DECISIONS: &[Column<DecisionRow>] = columns! { DecisionRow;
     "out_seat_net" Outcome F32 = |r| r.out_seat_net;
 };
 
+/// SPEC §9.5. [FR-IO-030]
+pub(crate) const BETS: &[Column<BetRow>] = columns! { BetRow;
+    "run_id" Key RunId;
+    "config_id" Key U32 = |r| r.config_id;
+    "chunk_id" Key U32 = |r| r.chunk_id;
+    "shoe_id" Key U32 = |r| r.shoe_id;
+    "session_in_chunk" Key OptU32 = |r| r.session_in_chunk;
+    "round_in_session" Key OptU32 = |r| r.round_in_session;
+    "round_in_chunk" Key U32 = |r| r.round_in_chunk;
+    "seat" Key U8 = |r| r.seat;
+    "fold" Key U8 = |r| r.fold;
+    "table_sees_hidden" Key Bool = |r| r.table_sees_hidden;
+    "min_bet" Feature U32 = |r| r.min_bet;
+    "max_bet" Feature U32 = |r| r.max_bet;
+    "bankroll_start" Feature OptF64 = |r| r.bankroll_start;
+    "rounds_left" Feature OptU32 = |r| r.rounds_left;
+    "rc_start" Feature I16 = |r| r.rc_start;
+    "tc_start" Feature F32 = |r| r.tc_start;
+    "cards_remaining_start" Feature U16 = |r| r.cards_remaining_start;
+    "penetration_start" Feature F32 = |r| r.penetration_start;
+    "remaining_by_rank" Feature Ranks = |r| &r.remaining_by_rank;
+    "seats_active" Feature U8 = |r| r.seats_active;
+    "strategy_id" Action Str = |r| &r.strategy_id;
+    "initial_bet" Action F32 = |r| r.initial_bet;
+    "round_ev" Reference OptF32 = |r| r.round_ev;
+    "net" Outcome F32 = |r| r.net;
+};
+
 /// A feature's value, for callers that want it outside a table.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FeatureValue<'a> {
@@ -311,7 +339,12 @@ pub fn decisions_schema() -> Schema {
     schema_of(DECISIONS)
 }
 
-/// Name and role of each column of `"hands"` or `"decisions"`. [FR-IO-020]
+/// Arrow schema for the bets table. Each field's metadata holds its role.
+pub fn bets_schema() -> Schema {
+    schema_of(BETS)
+}
+
+/// Name and role of each column of `"hands"`, `"decisions"` or `"bets"`. [FR-IO-020]
 pub fn column_roles(table: &str) -> Option<Vec<(&'static str, Role)>> {
     fn roles<R>(columns: &[Column<R>]) -> Vec<(&'static str, Role)> {
         columns.iter().map(|c| (c.name, c.role)).collect()
@@ -319,6 +352,7 @@ pub fn column_roles(table: &str) -> Option<Vec<(&'static str, Role)>> {
     match table {
         "hands" => Some(roles(HANDS)),
         "decisions" => Some(roles(DECISIONS)),
+        "bets" => Some(roles(BETS)),
         _ => None,
     }
 }
@@ -341,13 +375,13 @@ mod tests {
     /// this order and with these roles.
     #[test]
     fn the_spec_lists_these_columns() {
-        // [FR-IO-001] [FR-IO-002] [FR-IO-020]
+        // [FR-IO-001] [FR-IO-002] [FR-IO-020] [FR-IO-030]
         let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../SPEC.md")).unwrap();
         let section = |from: &str, to: &str| {
             let start = spec.find(from).unwrap();
             &spec[start..start + spec[start..].find(to).unwrap()]
         };
-        for (table, text) in [("hands", section("### 9.1", "### 9.2")), ("decisions", section("### 9.2", "### 9.3"))] {
+        for (table, text) in [("hands", section("### 9.1", "### 9.2")), ("decisions", section("### 9.2", "### 9.3")), ("bets", section("### 9.5", "\n---"))] {
             let mut listed = Vec::new();
             for line in text.lines().filter(|l| l.starts_with("| `")) {
                 let cells: Vec<_> = line.split('|').map(str::trim).collect();

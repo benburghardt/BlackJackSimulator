@@ -142,10 +142,23 @@ impl OutputFormat {
         matches!(self, OutputFormat::Csv | OutputFormat::Both)
     }
 
+    /// As in an experiment file.
+    pub fn name(self) -> &'static str {
+        match self {
+            OutputFormat::Parquet => "parquet",
+            OutputFormat::Csv => "csv",
+            OutputFormat::Both => "both",
+            OutputFormat::None => "none",
+        }
+    }
+
     pub fn is_none(self) -> bool {
         matches!(self, OutputFormat::None)
     }
 }
+
+/// The output directory unless `dir` names another. `bj-io` fills in the braces.
+pub const DEFAULT_OUTPUT_DIR: &str = "runs/{name}/{timestamp}";
 
 /// Output configuration. [FR-IO-003]
 #[derive(Debug, Clone)]
@@ -153,6 +166,8 @@ pub struct OutputConfig {
     pub dir: Option<String>,
     pub hands: OutputFormat,
     pub decisions: OutputFormat,
+    /// One row per bet (`FR-IO-030`).
+    pub bets: OutputFormat,
     pub sample_every: u64,
     /// Write `summary.xlsx` (`FR-IO-008`, `FR-IO-015`).
     pub excel_summary: bool,
@@ -161,12 +176,14 @@ pub struct OutputConfig {
     /// Record the perfect counter's EV of each legal action with every decision
     /// (`FR-IO-022`).
     pub counter_ev: bool,
+    /// Record what the round about to be dealt is worth with every bet (`FR-IO-030`).
+    pub round_ev: bool,
 }
 
 impl OutputConfig {
-    /// Whether any per-round output is requested (hands/decisions tables).
+    /// Whether any per-round output is requested (hands/decisions/bets tables).
     pub fn wants_row_output(&self) -> bool {
-        !self.hands.is_none() || !self.decisions.is_none()
+        !self.hands.is_none() || !self.decisions.is_none() || !self.bets.is_none()
     }
 
     /// Whether any output at all is requested (rows, excel summary or event log).
@@ -238,6 +255,8 @@ struct RawOutput {
     #[serde(default)]
     decisions: Option<String>,
     #[serde(default)]
+    bets: Option<String>,
+    #[serde(default)]
     sample_every: Option<u64>,
     #[serde(default)]
     excel_summary: Option<bool>,
@@ -245,6 +264,8 @@ struct RawOutput {
     events_jsonl_rounds: Option<u64>,
     #[serde(default)]
     counter_ev: bool,
+    #[serde(default)]
+    round_ev: bool,
 }
 
 fn parse_output_format(s: &str) -> Result<OutputFormat, SimError> {
@@ -263,8 +284,16 @@ fn parse_output_format(s: &str) -> Result<OutputFormat, SimError> {
 impl ExperimentConfig {
     /// Parse an experiment config from TOML text. [FR-RUN-001]
     pub fn from_toml(text: &str) -> Result<Self, SimError> {
-        let raw: RawConfig = toml::from_str(text)?;
+        Self::from_raw(toml::from_str(text)?)
+    }
 
+    /// An experiment that has been parsed already, such as the one in a manifest.
+    /// [FR-IO-025]
+    pub fn from_table(table: toml::Table) -> Result<Self, SimError> {
+        Self::from_raw(table.try_into()?)
+    }
+
+    fn from_raw(raw: RawConfig) -> Result<Self, SimError> {
         if raw.sweep.is_some() {
             return Err(SimError::Config(
                 "config has a [sweep] section; expand it with sweep::expand_sweep first".into(),
@@ -316,6 +345,10 @@ impl ExperimentConfig {
                     Some(s) => parse_output_format(s)?,
                     None => OutputFormat::None,
                 };
+                let bets = match o.bets.as_deref() {
+                    Some(s) => parse_output_format(s)?,
+                    None => OutputFormat::None,
+                };
                 let sample_every = o.sample_every.unwrap_or(1);
                 if sample_every == 0 {
                     return Err(SimError::Config("sample_every must be > 0".into()));
@@ -326,24 +359,38 @@ impl ExperimentConfig {
                         "output: counter_ev adds columns to the decisions table, so it needs `decisions`".into(),
                     ));
                 }
+                // [FR-IO-030]
+                if o.round_ev {
+                    if bets.is_none() {
+                        return Err(SimError::Config(
+                            "output: round_ev is a column of the bets table, so it needs `bets`".into(),
+                        ));
+                    }
+                    bj_strategy::RoundEv::new(&rules)
+                        .map_err(|why| SimError::Config(format!("output: round_ev can be calculated {why}")))?;
+                }
                 OutputConfig {
                     dir: o.dir,
                     hands,
                     decisions,
+                    bets,
                     sample_every,
                     excel_summary: o.excel_summary.unwrap_or(false),
                     events_jsonl_rounds: o.events_jsonl_rounds.unwrap_or(0),
                     counter_ev: o.counter_ev,
+                    round_ev: o.round_ev,
                 }
             }
             None => OutputConfig {
                 dir: None,
                 hands: OutputFormat::None,
                 decisions: OutputFormat::None,
+                bets: OutputFormat::None,
                 sample_every: 1,
                 excel_summary: false,
                 events_jsonl_rounds: 0,
                 counter_ev: false,
+                round_ev: false,
             },
         };
 

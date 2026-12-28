@@ -1,18 +1,22 @@
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::aggregator::SeatAccumulator;
 use crate::betting::Betting;
-use crate::chunk::{run_chunk, ChunkResult};
+use bj_strategy::Strategy;
+
+use crate::chunk::{try_run_chunk, ChunkResult};
 use crate::collector::RoundCollector;
 use crate::config::ExperimentConfig;
 use crate::error::SimError;
 use crate::excel_aggregator::ExcelAccumulator;
+use crate::progress::Progress;
 use crate::reference::{FirstPlays, ReferenceCharts};
 use crate::resolve::{resolve_seats, resolve_strategy};
-use crate::rows::{HandRow, DecisionRow};
+use crate::rows::{BetRow, DecisionRow, HandRow};
 
 /// Final result of an experiment run. [FR-RUN-006]
 #[derive(Debug, Clone)]
@@ -31,8 +35,8 @@ pub struct ExperimentResult {
 }
 
 /// Callback invoked after each chunk completes with collected rows.
-/// Arguments: (chunk_idx, hand_rows, decision_rows)
-pub type ChunkWriterFn = dyn Fn(u64, &[HandRow], &[DecisionRow]) -> Result<(), SimError> + Send + Sync;
+/// Arguments: (chunk_idx, hand_rows, decision_rows, bet_rows)
+pub type ChunkWriterFn = dyn Fn(u64, &[HandRow], &[DecisionRow], &[BetRow]) -> Result<(), SimError> + Send + Sync;
 
 /// Merges chunk results in chunk order, whatever order they finish in.
 /// [NFR-RUN-002]
@@ -68,6 +72,32 @@ impl ChunkResult {
     }
 }
 
+/// What stopped a run: of the chunks that failed, the first in the run. Chunks are
+/// started in order, and those under way are finished, so it does not depend on
+/// the number of threads.
+#[derive(Default)]
+struct Failure(Mutex<Option<(u64, SimError)>>);
+
+impl Failure {
+    fn report(&self, chunk_idx: u64, error: SimError) {
+        let mut first = self.0.lock().unwrap();
+        if first.as_ref().is_none_or(|(chunk, _)| chunk_idx < *chunk) {
+            *first = Some((chunk_idx, error));
+        }
+    }
+}
+
+/// `play`, with a panic turned into an error. An oracle's look-ahead has no other
+/// way to report an illegal play. [FR-ENGINE-012]
+fn or_panic<T>(chunk: u64, play: impl FnOnce() -> Result<T, SimError>) -> Result<T, SimError> {
+    // Nothing the chunk was working on is used after a failure.
+    catch_unwind(AssertUnwindSafe(play)).unwrap_or_else(|payload| {
+        let text = payload.downcast_ref::<String>().cloned();
+        let text = text.or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()));
+        Err(SimError::Panicked { chunk, message: text.unwrap_or_else(|| "unknown reason".into()) })
+    })
+}
+
 /// Run a complete experiment with rayon parallelism. [FR-RUN-006]
 ///
 /// When `chunk_writer` is `Some`, the collector is enabled and rows are
@@ -76,14 +106,33 @@ pub fn run_experiment(
     config: &ExperimentConfig,
     chunk_writer: Option<&ChunkWriterFn>,
 ) -> Result<ExperimentResult, SimError> {
+    run_experiment_with(config, chunk_writer, None)
+}
+
+/// [`run_experiment`], keeping `progress` up to date. [FR-RUN-020]
+pub fn run_experiment_with(
+    config: &ExperimentConfig,
+    chunk_writer: Option<&ChunkWriterFn>,
+    progress: Option<&Progress>,
+) -> Result<ExperimentResult, SimError> {
+    let resolve = || config.seats.iter().map(|seat| resolve_strategy(seat, &config.rules)).collect();
+    run_strategies(config, resolve_seats(config)?, &resolve, chunk_writer, progress)
+}
+
+/// `strategies` are the seats' strategies, and `resolve` makes them again for each
+/// thread, since `Box<dyn Strategy>` is Send+Clone but not Sync.
+fn run_strategies(
+    config: &ExperimentConfig,
+    strategies: Vec<Box<dyn Strategy>>,
+    resolve: &(dyn Fn() -> Result<Vec<Box<dyn Strategy>>, SimError> + Sync),
+    chunk_writer: Option<&ChunkWriterFn>,
+    progress: Option<&Progress>,
+) -> Result<ExperimentResult, SimError> {
     let num_seats = config.seats.len();
     let wants_row_output = config.output.wants_row_output() && chunk_writer.is_some();
     let wants_excel = config.output.excel_summary;
     let sample_every = config.output.sample_every;
 
-    // Resolved here to validate and get IDs, and again in each thread, since
-    // Box<dyn Strategy> is Send+Clone but not Sync.
-    let strategies = resolve_seats(config)?;
     let strategy_ids = strategies.iter().map(|s| s.id().to_string()).collect();
     Betting::from_config(config)?;
 
@@ -133,13 +182,15 @@ pub fn run_experiment(
         .map_err(|e| SimError::Config(format!("failed to create thread pool: {e}")))?;
 
     let rules = &config.rules;
-    let seats = &config.seats;
     let config_id = config.config_id;
     // Each sweep point has its own random stream; point 0 uses the master seed. [FR-RUN-010]
     let seed = crate::seed::derive_point_seed(config.seed, config.config_id);
 
-    // Collect write errors from the parallel closure.
-    let write_error: Mutex<Option<SimError>> = Mutex::new(None);
+    // An illegal play or a write error, from the parallel closure.
+    let failure = Failure::default();
+    if let Some(progress) = progress {
+        progress.start(threads);
+    }
 
     // Dispatch chunks in parallel. [FR-RUN-006]
     // Threads take the chunks in order and results are merged in chunk order:
@@ -154,10 +205,8 @@ pub fn run_experiment(
     };
     let merger = Mutex::new(OrderedMerge { merged: empty, next: 0, waiting: BTreeMap::new() });
 
-    pool.broadcast(|_| {
-        // Each thread resolves its own strategies to avoid a Sync requirement.
-        let strategies: Vec<_> =
-            seats.iter().map(|seat| resolve_strategy(seat, rules).unwrap()).collect();
+    pool.broadcast(|worker| {
+        let strategies = resolve().unwrap();
         let betting = Betting::from_config(config).unwrap();
 
         loop {
@@ -171,7 +220,9 @@ pub fn run_experiment(
                 chunk_rounds
             };
 
-            let result = {
+            let progress = progress.map(|p| p.chunk(worker.index()));
+
+            let result = or_panic(chunk_idx, || {
                 // Create per-chunk excel accumulators when needed. [FR-IO-008]
                 let mut excel_accs: Option<Vec<ExcelAccumulator>> = if wants_excel {
                     Some(
@@ -198,51 +249,61 @@ pub fn run_experiment(
                     if config.output.counter_ev {
                         collector = collector.with_counter_ev(rules);
                     }
+                    // [FR-IO-030]
+                    if !config.output.bets.is_none() {
+                        collector = collector.with_bets(config.output.round_ev.then_some(rules));
+                        if config.output.hands.is_none() && config.output.decisions.is_none() {
+                            collector = collector.without_decisions();
+                        }
+                    }
 
-                    let result = run_chunk(
+                    let result = try_run_chunk(
                         rules, &strategies, &betting, seed, chunk_idx, rounds,
                         Some(&mut collector), sample_every,
                         excel_accs.as_mut(),
                         refs.as_ref(),
-                    );
+                        progress,
+                    )?;
 
                     // Write collected rows via callback. [FR-IO-006]
                     if let Some(writer) = chunk_writer {
-                        if let Err(e) = writer(chunk_idx, &collector.hand_rows, &collector.decision_rows) {
-                            let mut err = write_error.lock().unwrap();
-                            if err.is_none() {
-                                *err = Some(e);
-                            }
-                        }
+                        writer(chunk_idx, &collector.hand_rows, &collector.decision_rows, &collector.bet_rows)?;
                     }
 
-                    ChunkResult {
+                    Ok(ChunkResult {
                         rounds: result.rounds,
                         seat_accumulators: result.seat_accumulators,
                         excel_accumulators: excel_accs,
-                    }
+                    })
                 } else {
                     // No row output — but may still need excel accumulators. [NFR-IO-001]
-                    let result = run_chunk(
+                    let result = try_run_chunk(
                         rules, &strategies, &betting, seed, chunk_idx, rounds, None, 1,
                         excel_accs.as_mut(),
                         refs.as_ref(),
-                    );
-                    ChunkResult {
+                        progress,
+                    )?;
+                    Ok(ChunkResult {
                         rounds: result.rounds,
                         seat_accumulators: result.seat_accumulators,
                         excel_accumulators: excel_accs,
-                    }
+                    })
                 }
-            };
-            merger.lock().unwrap().push(chunk_idx, result);
+            });
+            match result {
+                Ok(result) => merger.lock().unwrap().push(chunk_idx, result),
+                Err(e) => {
+                    failure.report(chunk_idx, e);
+                    // Nobody starts another chunk.
+                    next_chunk.store(num_chunks, Ordering::Relaxed);
+                }
+            }
         }
     });
     let merged = merger.into_inner().unwrap().merged;
 
-    // Check for write errors.
-    if let Some(err) = write_error.into_inner().unwrap() {
-        return Err(err);
+    if let Some((_, error)) = failure.0.into_inner().unwrap() {
+        return Err(error);
     }
 
     Ok(ExperimentResult {
@@ -259,17 +320,103 @@ pub fn run_experiment(
 mod tests {
     use super::*;
     use crate::config::{OutputConfig, OutputFormat, SeatConfig};
+    use bj_core::{Action, DecisionView};
+    use bj_strategy::SeatRng;
     use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// Doubles every hand, allowed or not, once it has three cards.
+    #[derive(Clone)]
+    struct Faulty;
+
+    impl Strategy for Faulty {
+        fn id(&self) -> &str {
+            "faulty"
+        }
+
+        fn decide(&mut self, view: &DecisionView, _: &mut SeatRng) -> Action {
+            if view.num_cards > 2 { Action::Double } else { Action::Hit }
+        }
+    }
+
+    /// A run in which `Faulty` sits beside `neighbor`.
+    fn faulty_run(neighbor: &str, threads: usize) -> (Result<ExperimentResult, SimError>, u64) {
+        let text = format!(
+            "[experiment]\nname = 'f'\nrounds = 100_000\nseed = 5\nchunk_rounds = 100\nthreads = {threads}\n\
+             [[seats]]\nstrategy = '{neighbor}'\n[[seats]]\nstrategy = 'book_card'\n[output]\nhands = 'csv'\n"
+        );
+        let config = ExperimentConfig::from_toml(&text).unwrap();
+        let resolve = || {
+            let neighbor = resolve_strategy(&config.seats[0], &config.rules)?;
+            Ok(vec![neighbor, Box::new(Faulty) as Box<dyn Strategy>])
+        };
+        let written = Arc::new(AtomicU64::new(0));
+        let count = written.clone();
+        let writer = move |_: u64, _: &[HandRow], _: &[DecisionRow], _: &[BetRow]| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        let result = run_strategies(&config, resolve().unwrap(), &resolve, Some(&writer), None);
+        (result, written.load(Ordering::Relaxed))
+    }
+
+    /// The error names the strategy, the hand and the play, whatever the number of
+    /// threads, and the rest of the run is not played. [FR-ENGINE-012]
+    #[test]
+    fn an_illegal_play_stops_the_run() {
+        let messages: Vec<String> = [1, 4]
+            .into_iter()
+            .map(|threads| {
+                let (result, written) = faulty_run("book_card", threads);
+                assert!(written < 10, "{written} chunks were finished");
+                result.unwrap_err().to_string()
+            })
+            .collect();
+        assert_eq!(messages[0], messages[1]);
+        for part in ["strategy faulty at seat 1", "chose Double", "allowed: Hit, Stand", "chunk 0, round "] {
+            assert!(messages[0].contains(part), "{}", messages[0]);
+        }
+    }
+
+    /// Also when only an oracle's look-ahead asks for it. [FR-ENGINE-012]
+    #[test]
+    fn an_illegal_play_in_a_look_ahead_stops_the_run() {
+        for seat in ["oracle_shoe'\nobjective = 'round", "oracle_shoe'\nobjective = 'shoe"] {
+            let message = faulty_run(seat, 2).0.unwrap_err().to_string();
+            for part in ["strategy faulty at seat 1", "chose Double", "look-ahead", "chunk 0, round "] {
+                assert!(message.contains(part), "{message}");
+            }
+        }
+    }
+
+    /// Counted while the run goes on, and complete at its end. [FR-RUN-020]
+    #[test]
+    fn progress_reaches_the_rounds_of_the_run() {
+        for bankroll in ["", "[bankroll]\nunits = 5\nsession_rounds = 50\n"] {
+            let text = format!(
+                "[experiment]\nname = 'p'\nrounds = 2350\nseed = 5\nchunk_rounds = 100\nthreads = 3\n\
+                 {bankroll}[[seats]]\nstrategy = 'book_card'\n"
+            );
+            let config = ExperimentConfig::from_toml(&text).unwrap();
+            let progress = Progress::default();
+            assert_eq!(progress.rounds(), 0);
+            let result = run_experiment_with(&config, None, Some(&progress)).unwrap();
+            assert_eq!(progress.rounds(), 2350);
+            assert_eq!(result.total_rounds < 2350, !bankroll.is_empty());
+        }
+    }
 
     fn test_output_config() -> OutputConfig {
         OutputConfig {
             dir: None,
             hands: OutputFormat::None,
             decisions: OutputFormat::None,
+            bets: OutputFormat::None,
             sample_every: 1,
             excel_summary: false,
             events_jsonl_rounds: 0,
             counter_ev: false,
+            round_ev: false,
         }
     }
 

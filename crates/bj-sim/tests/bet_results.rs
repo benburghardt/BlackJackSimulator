@@ -26,7 +26,7 @@ fn rounds(mut config: ExperimentConfig) -> Vec<Round> {
     config.output.hands = OutputFormat::Csv;
     let rows = Arc::new(Mutex::new(BTreeMap::new()));
     let sink = Arc::clone(&rows);
-    let on_chunk = move |chunk, hands: &[HandRow], _: &[bj_sim::DecisionRow]| {
+    let on_chunk = move |chunk, hands: &[HandRow], _: &[bj_sim::DecisionRow], _: &[bj_sim::BetRow]| {
         sink.lock().unwrap().insert(chunk, hands.to_vec());
         Ok(())
     };

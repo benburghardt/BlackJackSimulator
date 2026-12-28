@@ -1,0 +1,30 @@
+# Does the trained player beat basic strategy? [FR-STRAT-029]
+# Both sit at one table at flat bets, so the Compare sheet has the difference with
+# its interval. The model plays only the rules below: see SPEC §6.7.
+
+[experiment]
+name = "trained_player"
+rounds = 50_000_000
+seed = 20261230
+threads = 0
+chunk_rounds = 50_000
+
+[rules]
+decks = 6
+dealer_hits_soft_17 = false
+blackjack_payout = 1.5
+penetration = 0.75
+surrender = "late"
+double_after_split = true
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+
+[[seats]]
+strategy = "basic_computed"
+
+[output]
+dir = "runs/{name}/{timestamp}"
+hands = "none"
+decisions = "none"
+excel_summary = true

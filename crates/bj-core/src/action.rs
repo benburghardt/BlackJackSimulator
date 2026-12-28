@@ -145,6 +145,15 @@ impl AllowedActions {
     }
 }
 
+/// The actions by name, for messages.
+impl std::fmt::Display for AllowedActions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<String> =
+            Action::ALL.into_iter().filter(|a| self.is_allowed(*a)).map(|a| format!("{a:?}")).collect();
+        f.write_str(&if names.is_empty() { "do nothing".into() } else { names.join(", ") })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,8 @@
 // [FR-STRAT-001] [NFR-STRAT-001]
 
-use bj_core::action::Action;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
+use bj_core::action::{Action, AllowedActions};
 use bj_core::card::Card;
 use bj_core::event::GameEvent;
 use bj_core::view::{DecisionView, InsuranceView};
@@ -10,6 +12,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 
 use crate::bettor::BetLimits;
 use crate::chart::CompiledChart;
+use crate::trained::TrainedModel;
 
 /// Per-seat RNG, seeded from chunk seed + seat index.
 pub type SeatRng = Xoshiro256PlusPlus;
@@ -61,6 +64,115 @@ pub fn visible_hole_card(strategy: &dyn Strategy, table: &Table) -> Option<Card>
     } else {
         None
     }
+}
+
+/// A play that a strategy chose and the table does not allow. That is a fault in
+/// the strategy, so nobody plays on after one. [FR-ENGINE-012]
+#[derive(Debug, Clone, PartialEq)]
+pub struct IllegalPlay {
+    pub strategy: String,
+    pub seat: usize,
+    pub hand_idx: usize,
+    pub action: Action,
+    /// Card values, ace 1.
+    pub cards: Vec<u8>,
+    pub dealer_up: u8,
+    pub allowed: AllowedActions,
+    /// Asked about early surrender, before the hand is played.
+    pub early_surrender: bool,
+    /// Found while an oracle looked ahead, perhaps to a later round.
+    pub look_ahead: bool,
+}
+
+impl std::fmt::Display for IllegalPlay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let cards: Vec<String> = self.cards.iter().map(u8::to_string).collect();
+        write!(
+            f,
+            "the strategy {} at seat {} is faulty: it chose {:?}, which is not allowed, for hand {} ({}) \
+             against a dealer {}{}{}; allowed: {}",
+            self.strategy,
+            self.seat,
+            self.action,
+            self.hand_idx,
+            cards.join(", "),
+            self.dealer_up,
+            if self.early_surrender { " when offered early surrender" } else { "" },
+            if self.look_ahead { " in an oracle's look-ahead" } else { "" },
+            self.allowed,
+        )
+    }
+}
+
+impl std::error::Error for IllegalPlay {}
+
+/// Check what `strategy` answered to `view`. Everything that applies a strategy's
+/// play calls this first. Insurance and even money are answered yes or no, which
+/// are both legal. [FR-ENGINE-012]
+#[inline]
+pub fn check_play(
+    strategy: &dyn Strategy,
+    table: &Table,
+    seat: usize,
+    hand_idx: usize,
+    view: &DecisionView,
+    action: Action,
+) -> Result<(), Box<IllegalPlay>> {
+    if view.allowed.is_allowed(action) {
+        return Ok(());
+    }
+    Err(illegal_play(strategy, table, seat, hand_idx, view, action))
+}
+
+#[cold]
+#[inline(never)]
+fn illegal_play(
+    strategy: &dyn Strategy,
+    table: &Table,
+    seat: usize,
+    hand_idx: usize,
+    view: &DecisionView,
+    action: Action,
+) -> Box<IllegalPlay> {
+    Box::new(IllegalPlay {
+        strategy: strategy.id().to_string(),
+        seat,
+        hand_idx,
+        action,
+        cards: view.cards.iter().map(|c| c.value()).collect(),
+        dealer_up: view.dealer_up.value(),
+        allowed: view.allowed,
+        early_surrender: table.is_early_surrender_offer(),
+        look_ahead: false,
+    })
+}
+
+/// Another seat's play in an oracle's look-ahead. `decide` has no way to report an
+/// error, so an illegal play unwinds to [`catch_look_ahead`]. [FR-ENGINE-012]
+pub(crate) fn look_ahead_play(
+    strategy: &mut dyn Strategy,
+    table: &Table,
+    seat: usize,
+    hand_idx: usize,
+    view: &DecisionView,
+    rng: &mut SeatRng,
+) -> Action {
+    let action = strategy.decide(view, rng);
+    if let Err(mut fault) = check_play(strategy, table, seat, hand_idx, view, action) {
+        fault.look_ahead = true;
+        resume_unwind(fault);
+    }
+    action
+}
+
+/// Run `play`, in which strategies are asked, and return the illegal play that an
+/// oracle's look-ahead came upon. What `play` was working on is half done then.
+/// Any other panic goes on. [FR-ENGINE-012]
+pub fn catch_look_ahead<T>(play: impl FnOnce() -> T) -> Result<T, Box<IllegalPlay>> {
+    catch_unwind(AssertUnwindSafe(play)).map_err(|payload| match payload.downcast::<IllegalPlay>() {
+        Ok(fault) => fault,
+        Err(other) => resume_unwind(other),
+    })
 }
 
 /// Context provided to oracle_shoe before each decide()/insurance()/even_money() call. [NFR-STRAT-003]
@@ -147,6 +259,12 @@ pub trait Strategy: Send + CloneStrategy {
     /// The chart it plays from, if it has one. It may depart from it. Wrappers
     /// must forward this. [FR-VIZ-008]
     fn chart(&self) -> Option<&CompiledChart> {
+        None
+    }
+
+    /// The trained model it plays, if any. Wrappers must forward this.
+    /// [FR-STRAT-030]
+    fn model(&self) -> Option<&TrainedModel> {
         None
     }
 

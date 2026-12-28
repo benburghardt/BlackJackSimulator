@@ -3,12 +3,15 @@
     python -m unittest discover -s crates/bj-py/tests -v
 """
 
+import contextlib
 import csv
 import importlib.util
+import io
 import math
 import shutil
 import statistics
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -317,6 +320,78 @@ excel_summary = true
             self.assertEqual({p["manifest"]["run_id"] for p in swept.points}, {swept.run_id})
             self.assertRegex(swept.manifest["git_commit"], "^([0-9a-f]{40}(-dirty)?|unknown)$")
 
+    def test_missing_rows_are_an_error(self):
+        """[FR-IO-026]"""
+        text = (
+            '[experiment]\nname = "m"\nrounds = 300\nseed = 1\nchunk_rounds = 100\n'
+            '[[seats]]\nstrategy = "book_card"\n[output]\nhands = "both"\ndecisions = "csv"\nbets = "parquet"\n'
+            '[sweep]\n"rules.decks" = [1, 2]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.toml"
+            path.write_text(text)
+            res = bjsim.run(path, out=str(Path(tmp) / "out"))
+            tables = res.points[1]["manifest"]["tables"]
+            self.assertEqual(tables["hands"]["parquet"]["files"], 3)
+            with open(res.decisions_files[0], encoding="utf-8") as f:
+                self.assertGreater(len(f.readlines()), 1)
+            # The lists hold Parquet, so the CSV copy may go.
+            shutil.rmtree(Path(res.points[0]["output_dir"]) / "hands_csv")
+            self.assertEqual(len(res.hands_files), 6)
+            mine = Path(res.points[0]["output_dir"]) / "hands" / "mine.parquet"
+            mine.write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, "4 files, but the run wrote only 3: take out"):
+                res.hands_files
+            mine.unlink()
+            res.hands_files[4].unlink()
+            with self.assertRaisesRegex(RuntimeError, "hands table is not as the run wrote it.*point-001.*2 files.*wrote 3"):
+                res.hands_files
+            with self.assertRaisesRegex(RuntimeError, "not as the run wrote it"):
+                res.hands_path
+            cut = res.decisions_files[0]
+            cut.write_bytes(cut.read_bytes()[:-20])
+            with self.assertRaisesRegex(RuntimeError, "cut short"):
+                res.decisions_files
+            cut = res.bets_files[0]
+            cut.write_bytes(cut.read_bytes()[:-20])
+            with self.assertRaisesRegex(RuntimeError, "bets table is not as the run wrote it.*cut short"):
+                res.bets_files
+            cut.unlink()
+            with self.assertRaisesRegex(RuntimeError, "bets table is not as the run wrote it.*2 files.*wrote 3"):
+                res.bets_path
+
+    def test_manifest_holds_every_setting(self):
+        """[FR-IO-025]"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.toml"
+            path.write_text('[experiment]\nname = "s"\nrounds = 100\nseed = 1\n[[seats]]\nstrategy = "random"\n')
+            config = bjsim.run(path).manifest["resolved_config"]
+        self.assertEqual(config["rules"]["decks"], 6)
+        self.assertEqual(config["seats"][0]["params"]["p_insurance"], 0.5)
+
+    def test_progress_is_shown_only_when_asked(self):
+        """[FR-RUN-020]"""
+        text = (
+            '[experiment]\nname = "p"\nrounds = %d\nseed = 1\nchunk_rounds = 1000\nthreads = 1\n'
+            '[[seats]]\nstrategy = "perfect_counter"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.toml"
+            path.write_text(text % 1000)
+            # Enough rounds for about five seconds here.
+            start = time.perf_counter()
+            bjsim.run(path)
+            path.write_text(text % int(1000 * max(1, 5 / (time.perf_counter() - start))))
+            for progress in (False, True):
+                shown = io.StringIO()
+                with contextlib.redirect_stderr(shown):
+                    bjsim.run(path, progress=progress)
+                if progress:
+                    self.assertRegex(shown.getvalue(), r"^\r\d+%, [\d,.]+ rounds/s, .* left")
+                    self.assertTrue(shown.getvalue().endswith(" \r"))
+                else:
+                    self.assertEqual(shown.getvalue(), "")
+
     def test_a_directory_holds_one_run(self):
         """[FR-IO-024]"""
         text = (
@@ -347,7 +422,7 @@ excel_summary = true
 
         text = (
             '[experiment]\nname = "d"\nrounds = 300\nseed = 1\nchunk_rounds = 100\n'
-            '[[seats]]\nstrategy = "random"\n[output]\nhands = "both"\ndecisions = "both"\n'
+            '[[seats]]\nstrategy = "random"\n[output]\nhands = "both"\ndecisions = "both"\nbets = "both"\n'
             '[sweep]\n"rules.decks" = [1, 2]\n'
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -360,6 +435,11 @@ excel_summary = true
                 role = field.metadata[b"bjsim.role"].decode()
                 self.assertIn(field.name, bjsim.columns("decisions", role=role))
             self.assertEqual(set(table["config_id"].to_pylist()), {0, 1})
+            # [FR-IO-030]
+            bets = ds.dataset([str(f) for f in res.bets_files]).to_table()
+            self.assertEqual(bets.column_names, bjsim.columns("bets"))
+            self.assertEqual(bets.num_rows, 600)
+            self.assertEqual(res.bets_path, res.output_dir)
             # A point's directory is a dataset too, with the CSV files beside it.
             first = pd.read_parquet(Path(res.points[0]["output_dir"]) / "hands")
             self.assertEqual(first["round_in_chunk"].max(), 99)

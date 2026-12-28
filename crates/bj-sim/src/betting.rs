@@ -3,7 +3,7 @@
 
 use rand::Rng;
 
-use bj_core::{GameEvent, Observer, RoundResult, Stake, Step, Table};
+use bj_core::{GameEvent, Observer, RoundResult, Rules, Stake, Step, Table};
 use bj_strategy::{
     BetLimits, BetView, Bettor, FlatBettor, OracleContext, RoundMoney, SeatRng, Strategy,
 };
@@ -67,9 +67,9 @@ pub struct Betting {
 
 impl Betting {
     /// Resolve each seat's bettor. `config` must have been validated.
-    pub fn new(config: BettingConfig, seats: &[SeatConfig]) -> Result<Self, SimError> {
+    pub fn new(config: BettingConfig, seats: &[SeatConfig], rules: &Rules) -> Result<Self, SimError> {
         let bettors =
-            seats.iter().map(|s| resolve_bettor(s, &config)).collect::<Result<Vec<_>, _>>()?;
+            seats.iter().map(|s| resolve_bettor(s, &config, rules)).collect::<Result<Vec<_>, _>>()?;
         Ok(Self::with_bettors(config, bettors))
     }
 
@@ -94,7 +94,7 @@ impl Betting {
     }
 
     pub fn from_config(config: &ExperimentConfig) -> Result<Self, SimError> {
-        Self::new(config.betting, &config.seats)
+        Self::new(config.betting, &config.seats, &config.rules)
     }
 
     /// Rounds used up of a chunk's length: those played, and those left of the
@@ -119,6 +119,15 @@ impl Betting {
     /// Each seat's net and total initial bets in the current session. [FR-IO-010]
     pub(crate) fn session_totals(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.sessions.iter().map(|s| (s.net, s.bets))
+    }
+
+    pub fn limits(&self) -> BetLimits {
+        self.limits
+    }
+
+    /// How many rounds a session lasts at most.
+    pub fn session_rounds(&self) -> Option<u32> {
+        self.bankroll.map(|b| b.session_rounds as u32)
     }
 
     pub fn has_bankroll(&self) -> bool {
@@ -207,6 +216,7 @@ impl Betting {
             running_count: table.counter().running_count(),
             true_count: table.counter().true_count(cards_remaining),
             cards_remaining,
+            remaining_by_value: *table.shoe().remaining_by_value(),
         };
         let seats = self.bettors.iter_mut().zip(&self.sessions).zip(&mut self.chosen);
         for (((bettor, session), chosen), stake) in seats.zip(&mut self.stakes) {

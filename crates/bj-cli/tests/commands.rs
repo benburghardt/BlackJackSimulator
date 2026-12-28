@@ -92,6 +92,27 @@ fn bench_prints_rounds_per_second() {
     assert!(text.starts_with("dealer_mimic: ") && text.contains(" rounds/sec"), "{text}");
 }
 
+// [FR-STRAT-029]
+#[test]
+fn a_trained_model_is_validated_timed_and_described() {
+    const MODEL: &str = "strategies/trained_6d_s17.json";
+    let out = bjsim(&["validate", "experiments/trained_player.toml"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let text = String::from_utf8_lossy(&bjsim(&["bench", "--strategy", MODEL]).stdout).into_owned();
+    assert!(text.contains(" rounds/sec") && text.contains("the model's own rules"), "{text}");
+
+    let out = bjsim(&["strategy", "show", MODEL]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    for part in ["trained_6d_s17", "no chart", "sha256: ", "decks = 6", "surrender = \"late\"", "held_out"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let out = bjsim(&["strategy", "diff", "book_card", MODEL]);
+    assert!(!out.status.success() && stderr(&out).contains("no chart"), "{}", stderr(&out));
+    let missing = bjsim(&["strategy", "show", "missing.json"]);
+    assert!(stderr(&missing).contains("missing.json"), "{}", stderr(&missing));
+}
+
 /// The dollar value adds dollars to what is shown and changes nothing else.
 /// [FR-BET-009] [FR-BET-010]
 #[test]
@@ -302,4 +323,52 @@ fn run_says_when_an_output_folder_gets_nothing() {
     assert!(!run(text, &[]));
     assert!(!run(&format!("{text}[output]\nhands = 'csv'\n"), &out));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Not in a terminal, so standard error holds no progress, whatever the option
+/// says, and standard output is the manifest alone. [FR-RUN-020]
+#[test]
+fn a_piped_run_shows_no_progress() {
+    let config = Path::new(env!("CARGO_TARGET_TMPDIR")).join("quiet.toml");
+    // Long enough to be shown.
+    std::fs::write(
+        &config,
+        "[experiment]\nname = 'q'\nrounds = 1_000\nseed = 1\nchunk_rounds = 100\nthreads = 1\n\
+         [[seats]]\nstrategy = 'perfect_counter'\n",
+    )
+    .unwrap();
+    for option in [&[][..], &["--no-progress"]] {
+        let out = bjsim(&[&["run", config.to_str().unwrap()], option].concat());
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(!stderr(&out).contains('\r') && !stderr(&out).contains("rounds/s,"), "{}", stderr(&out));
+        bj_sim::Manifest::from_json(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    }
+}
+
+/// [FR-IO-026] [FR-IO-005]
+#[test]
+fn replay_warns_about_missing_tables_and_names_an_unfinished_run() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (config, dir) = (tmp.join("tables.toml"), tmp.join("tables"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::write(
+        &config,
+        "[experiment]\nname = 't'\nrounds = 200\nseed = 1\nchunk_rounds = 100\n\
+         [[seats]]\nstrategy = 'book_card'\n[output]\nhands = 'csv'\n",
+    )
+    .unwrap();
+    let dir = dir.to_str().unwrap();
+    assert!(bjsim(&["run", config.to_str().unwrap(), "--out", dir]).status.success());
+    let replay = || bjsim(&["replay", "--run", dir, "--chunk", "1", "--round", "3"]);
+    let whole = replay();
+    assert!(whole.status.success() && whole.stderr.is_empty(), "{}", stderr(&whole));
+
+    std::fs::remove_file(Path::new(dir).join("hands_csv/part-000000.csv")).unwrap();
+    let missing = replay();
+    assert!(missing.status.success(), "a replay does not need the tables");
+    assert!(stderr(&missing).starts_with("warning: ") && stderr(&missing).contains("wrote 2"), "{}", stderr(&missing));
+    assert_eq!(missing.stdout, whole.stdout);
+
+    std::fs::remove_file(Path::new(dir).join("manifest.json")).unwrap();
+    assert!(stderr(&replay()).contains("the run did not finish"));
 }

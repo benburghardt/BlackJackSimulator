@@ -1,5 +1,8 @@
 // [FR-BET-001]
 
+use bj_core::card::NUM_VALUES;
+
+
 /// The smallest and largest initial bet the table takes, in units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BetLimits {
@@ -22,6 +25,8 @@ pub struct BetView {
     pub running_count: i16,
     pub true_count: f32,
     pub cards_remaining: usize,
+    /// Unseen cards by value, the burned ones among them.
+    pub remaining_by_value: [u16; NUM_VALUES],
 }
 
 /// Enables cloning `Box<dyn Bettor>`.
@@ -56,6 +61,7 @@ pub trait Bettor: Send + CloneBettor {
     fn fixed_units(&self) -> Option<u32> {
         None
     }
+
 
     /// The seat's total net of the round it last bet on, splits, doubles and
     /// insurance included. Not called for rounds it sits out.
@@ -186,13 +192,14 @@ mod tests {
     use super::*;
 
     fn view(bankroll: f64, true_count: f32) -> BetView {
-        BetView { bankroll, limits: BetLimits::default(), running_count: 0, true_count, cards_remaining: 200 }
+        BetView { true_count, ..counted(bankroll, 0, 200) }
     }
 
     /// The table a seat sees with `cards_remaining` cards left.
     fn counted(bankroll: f64, running_count: i16, cards_remaining: usize) -> BetView {
         let true_count = running_count as f32 / (cards_remaining as f32 / 52.0);
-        BetView { bankroll, limits: BetLimits::default(), running_count, true_count, cards_remaining }
+        let remaining_by_value = [0; NUM_VALUES];
+        BetView { bankroll, limits: BetLimits::default(), running_count, true_count, cards_remaining, remaining_by_value }
     }
 
     #[test]

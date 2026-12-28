@@ -4,17 +4,21 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bj_sim::aggregator::SeatAccumulator;
-use bj_sim::config::OutputConfig;
+use bj_sim::config::DEFAULT_OUTPUT_DIR;
 use bj_sim::manifest::ManifestSweepParam;
+use bj_sim::resolved::strategy_files;
 use bj_sim::{
-    expand_sweep, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError, SweepPoint,
+    expand_sweep, BetRow, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError,
+    SweepPoint,
 };
 
 use crate::error::IoError;
 use crate::excel_writer::{self, SweepSheetPoint};
-use crate::{csv_writer, parquet_writer};
+use crate::progress::{ProgressLine, ShowProgress};
+use crate::tables::TableWriter;
 
 /// The commit this was built from: see `build.rs`. [FR-RUN-019]
 pub const GIT_COMMIT: &str = env!("BJSIM_GIT_COMMIT");
@@ -100,14 +104,7 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
         // Say which point failed, as `expand_sweep` does. [FR-RUN-009]
         let resolved = bj_sim::resolve::resolve_seats(&point.config)
             .and_then(|_| bj_sim::Betting::from_config(&point.config));
-        resolved.map_err(|e| match expansion.is_sweep {
-            true => bj_sim::SimError::Config(format!(
-                "sweep point {} ({}): {e}",
-                point.config_id,
-                bj_sim::sweep::describe(&point.params)
-            )),
-            false => e,
-        })?;
+        resolved.map_err(|e| in_point(expansion.is_sweep, point, e))?;
         for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -115,6 +112,15 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
         }
     }
     Ok(CheckedExperiment { expansion, warnings })
+}
+
+/// Name the point of a sweep that `error` is about.
+fn in_point(is_sweep: bool, point: &SweepPoint, error: SimError) -> SimError {
+    if !is_sweep {
+        return error;
+    }
+    let params = bj_sim::sweep::describe(&point.params);
+    SimError::SweepPoint { id: point.config_id, params, error: Box::new(error) }
 }
 
 /// Check an experiment file. See [`check_experiment_text`].
@@ -130,8 +136,18 @@ pub fn run_experiment_file(
     overrides: &RunOverrides,
     on_point: &mut dyn FnMut(u32, usize, &str),
 ) -> Result<RunOutcome, IoError> {
+    run_experiment_file_with(path, overrides, on_point, None)
+}
+
+/// [`run_experiment_file`], showing the progress of a long run. [FR-RUN-020]
+pub fn run_experiment_file_with(
+    path: &Path,
+    overrides: &RunOverrides,
+    on_point: &mut dyn FnMut(u32, usize, &str),
+    show_progress: Option<ShowProgress>,
+) -> Result<RunOutcome, IoError> {
     let text = std::fs::read_to_string(path)?;
-    run_experiment_text(&text, overrides, on_point)
+    run(&text, overrides, on_point, show_progress)
 }
 
 /// Run an experiment given its TOML text. See [`run_experiment_file`].
@@ -139,6 +155,15 @@ pub fn run_experiment_text(
     text: &str,
     overrides: &RunOverrides,
     on_point: &mut dyn FnMut(u32, usize, &str),
+) -> Result<RunOutcome, IoError> {
+    run(text, overrides, on_point, None)
+}
+
+fn run(
+    text: &str,
+    overrides: &RunOverrides,
+    on_point: &mut dyn FnMut(u32, usize, &str),
+    show_progress: Option<ShowProgress>,
 ) -> Result<RunOutcome, IoError> {
     let CheckedExperiment { expansion, warnings } = check_experiment_text(text, overrides)?;
     let first = &expansion.points[0].config;
@@ -148,7 +173,7 @@ pub fn run_experiment_text(
     let wants_excel = output.excel_summary;
 
     let base_dir = if output.wants_output() {
-        let template = output.dir.as_deref().unwrap_or("runs/{name}/{timestamp}");
+        let template = output.dir.as_deref().unwrap_or(DEFAULT_OUTPUT_DIR);
         let dir = resolve_output_dir(template, &name);
         if holds_a_run(&dir)? {
             return Err(IoError::DirectoryInUse(dir));
@@ -160,6 +185,8 @@ pub fn run_experiment_text(
     };
 
     let total = expansion.points.len();
+    let rounds = expansion.points.iter().map(|p| p.config.rounds).sum();
+    let mut progress = show_progress.map(|show| ProgressLine::new(total, rounds, show));
     let mut outcomes = Vec::with_capacity(total);
     for point in expansion.points {
         on_point(point.config_id, total, &bj_sim::sweep::describe(&point.params));
@@ -182,14 +209,29 @@ pub fn run_experiment_text(
             config.output.excel_summary = false;
         }
 
-        let writer = match &point_dir {
-            Some(d) if config.output.wants_row_output() => Some(make_chunk_writer(d, &config.output, &run_id)?),
-            _ => None,
+        let tables = match &point_dir {
+            Some(d) => Some(Arc::new(TableWriter::new(d, &config.output, &run_id)?)),
+            None => None,
         };
+        let writer: Option<Box<ChunkWriterFn>> = tables.clone().map(|tables| -> Box<ChunkWriterFn> {
+            Box::new(move |chunk: u64, hands: &[HandRow], decisions: &[DecisionRow], bets: &[BetRow]| {
+                tables.write(chunk, hands, decisions, bets)
+            })
+        });
+        // Before playing: an error here must not cost a run, and the files are those
+        // it plays from. [FR-IO-025]
+        let resolved_config = point.config.resolved()?;
+        let strategy_files = strategy_files(&config.seats)?;
 
         let threads_used = if config.threads == 0 { rayon::current_num_threads() } else { config.threads };
         let start = chrono::Utc::now();
-        let mut result = bj_sim::run_experiment(&config, writer.as_deref())?;
+        let mut result = match &mut progress {
+            None => bj_sim::run_experiment(&config, writer.as_deref()),
+            Some(line) => line.during(point.config_id as usize, config.rounds, |progress| {
+                bj_sim::run_experiment_with(&config, writer.as_deref(), Some(progress))
+            }),
+        }
+        .map_err(|e| in_point(expansion.is_sweep, &point, e))?;
         let end = chrono::Utc::now();
         result.output_dir = point_dir.clone();
 
@@ -197,6 +239,9 @@ pub fn run_experiment_text(
             Manifest::build(&config, &result, start, end, threads_used, point.config_toml.clone());
         manifest.run_id = run_id.clone();
         manifest.git_commit = GIT_COMMIT.into();
+        manifest.resolved_config = Some(resolved_config);
+        manifest.strategy_files = strategy_files;
+        manifest.tables = tables.map(|t| t.written()).unwrap_or_default();
         manifest.sweep_params = point
             .params
             .iter()
@@ -310,7 +355,7 @@ fn holds_a_run(dir: &Path) -> std::io::Result<bool> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let found = match &*name {
             "manifest.json" | "sweep.json" | "events.jsonl" | "summary.xlsx" => true,
-            "hands" | "hands_csv" | "decisions" | "decisions_csv" if path.is_dir() => {
+            "hands" | "hands_csv" | "decisions" | "decisions_csv" | "bets" | "bets_csv" if path.is_dir() => {
                 let mut files = path.read_dir()?;
                 files.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("part-")))
             }
@@ -331,49 +376,6 @@ fn new_run_id() -> String {
     // The standard library seeds each `RandomState` at random.
     let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
     format!("{}-{:08x}", chrono::Utc::now().format("%Y%m%dT%H%M%S"), random as u32)
-}
-
-/// Build the per-chunk row writer for one point directory. Each format has a
-/// directory of its own, so that either can be read as one dataset. [FR-IO-006]
-fn make_chunk_writer(dir: &Path, output: &OutputConfig, run_id: &str) -> Result<Box<ChunkWriterFn>, IoError> {
-    let table_dir = |name: &str, wanted: bool| -> Result<Option<PathBuf>, IoError> {
-        let path = dir.join(name);
-        if wanted {
-            std::fs::create_dir_all(&path)?;
-        }
-        Ok(wanted.then_some(path))
-    };
-    let hands = table_dir("hands", output.hands.wants_parquet())?;
-    let hands_csv = table_dir("hands_csv", output.hands.wants_csv())?;
-    let decisions = table_dir("decisions", output.decisions.wants_parquet())?;
-    let decisions_csv = table_dir("decisions_csv", output.decisions.wants_csv())?;
-    let run_id = run_id.to_string();
-
-    Ok(Box::new(move |chunk_idx: u64, hand_rows: &[HandRow], decision_rows: &[DecisionRow]| {
-        let part = |dir: &Path, extension: &str| dir.join(format!("part-{chunk_idx:06}.{extension}"));
-        let write = || -> Result<(), IoError> {
-            // [FR-IO-001]
-            if !hand_rows.is_empty() {
-                if let Some(d) = &hands {
-                    parquet_writer::write_hands_parquet(&part(d, "parquet"), &run_id, hand_rows)?;
-                }
-                if let Some(d) = &hands_csv {
-                    csv_writer::write_hands_csv(&part(d, "csv"), &run_id, hand_rows)?;
-                }
-            }
-            // [FR-IO-002]
-            if !decision_rows.is_empty() {
-                if let Some(d) = &decisions {
-                    parquet_writer::write_decisions_parquet(&part(d, "parquet"), &run_id, decision_rows)?;
-                }
-                if let Some(d) = &decisions_csv {
-                    csv_writer::write_decisions_csv(&part(d, "csv"), &run_id, decision_rows)?;
-                }
-            }
-            Ok(())
-        };
-        write().map_err(|e| SimError::Io(std::io::Error::other(e.to_string())))
-    }))
 }
 
 #[cfg(test)]
@@ -435,20 +437,20 @@ excel_summary = true
     }
 
     // [FR-RUN-011] [FR-IO-023] [FR-IO-006] Merged points and runs stay
-    // distinguishable in both tables, and each format has its own directory.
+    // distinguishable in every table, and each format has its own directory.
     #[test]
     fn rows_carry_their_run_and_config_id() {
         use arrow::array::{Array, StringArray, UInt32Array};
         let tmp = tempfile::tempdir().unwrap();
         let text = sweep_text(tmp.path())
-            .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"")
+            .replace("hands = \"parquet\"", "hands = \"both\"\ndecisions = \"both\"\nbets = \"both\"")
             .replace("excel_summary = true", "");
         let out = run_experiment_text(&text, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
         assert!(out.run_id.len() > 20);
         assert_eq!(out.sweep_index()["run_id"], out.run_id);
         for p in &out.points {
             assert_eq!(p.manifest.run_id, out.run_id);
-            for table in ["hands", "decisions"] {
+            for table in ["hands", "decisions", "bets"] {
                 let dir = p.output_dir.as_ref().unwrap();
                 for (dir, extension) in [(dir.join(table), "parquet"), (dir.join(format!("{table}_csv")), "csv")] {
                     let names: Vec<_> = dir.read_dir().unwrap().map(|f| f.unwrap().path()).collect();
@@ -529,7 +531,7 @@ excel_summary = true
         }
 
         // What an interrupted run leaves counts too: rows without a manifest.
-        for part in ["hands/part-000000.parquet", "decisions_csv/part-000003.csv", "point-002/decisions/part-000001.parquet"] {
+        for part in ["hands/part-000000.parquet", "decisions_csv/part-000003.csv", "point-002/decisions/part-000001.parquet", "bets/part-000000.parquet", "bets_csv/part-000000.csv"] {
             let tmp = tempfile::tempdir().unwrap();
             let file = tmp.path().join(part);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -545,7 +547,7 @@ excel_summary = true
         assert_eq!(std::fs::read(tmp.path().join("notes.txt")).unwrap(), b"mine");
     }
 
-    /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002]
+    /// Both files say the same, missing values and lists included. [FR-IO-001] [FR-IO-002] [FR-IO-030]
     #[test]
     fn parquet_and_csv_hold_the_same_rows() {
         use arrow::array::{Array, ArrayRef, AsArray};
@@ -575,10 +577,10 @@ excel_summary = true
             let text_of = format!(
                 "[experiment]\nname = \"same\"\nrounds = 400\nseed = 2\n[rules]\nsurrender = \"early_all\"\n{money}\
                  [[seats]]\nstrategy = \"random\"\nbettor = \"spread\"\n\
-                 [output]\ndir = \"{dir}\"\nhands = \"both\"\ndecisions = \"both\"\ncounter_ev = true\n"
+                 [output]\ndir = \"{dir}\"\nhands = \"both\"\ndecisions = \"both\"\nbets = \"both\"\ncounter_ev = true\n"
             );
             run_experiment_text(&text_of, &RunOverrides::default(), &mut |_, _, _| {}).unwrap();
-            for table in ["hands", "decisions"] {
+            for table in ["hands", "decisions", "bets"] {
                 let file = std::fs::File::open(tmp.path().join(table).join("part-000000.parquet")).unwrap();
                 let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
                     .unwrap()

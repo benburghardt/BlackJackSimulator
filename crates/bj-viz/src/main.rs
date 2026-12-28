@@ -61,8 +61,8 @@ struct Opened {
 #[derive(Serialize)]
 struct OpenError {
     message: String,
-    /// A relative chart path was not found, so the user has to say which folder
-    /// it starts in.
+    /// A relative chart path was not found, or led to a file that the run did not
+    /// play from, so the user has to say which folder it starts in.
     needs_chart_folder: bool,
 }
 
@@ -111,7 +111,7 @@ fn open(
     })
     .ok_or_else(|| OpenError { needs_chart_folder: false, message: BUG.into() })?
     .map_err(|e| OpenError {
-        needs_chart_folder: matches!(e, SimError::ChartNotFound { .. }),
+        needs_chart_folder: e.depends_on_folder(),
         message: e.to_string(),
     })?;
     let opened = Opened {

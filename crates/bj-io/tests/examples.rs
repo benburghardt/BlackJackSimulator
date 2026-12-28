@@ -23,9 +23,11 @@ const ROUNDS: u64 = 500;
 
 #[test]
 fn every_example_experiment_runs_end_to_end() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments");
+    // Paths in the files, such as a model's, start from the repository's folder.
+    // This is the only test here, so no other one sees the change.
+    std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let mut files = Vec::new();
-    experiment_files(&root, &mut files);
+    experiment_files(Path::new("experiments"), &mut files);
     files.sort();
     assert!(files.len() >= 10, "expected the SPEC §14 experiments, found {files:?}");
 

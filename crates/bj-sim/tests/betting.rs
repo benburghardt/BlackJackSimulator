@@ -40,7 +40,7 @@ fn run(config: &ExperimentConfig) -> (ExperimentResult, BTreeMap<u64, Vec<HandRo
     config.output.hands = bj_sim::OutputFormat::Csv;
     let rows = Arc::new(Mutex::new(BTreeMap::new()));
     let sink = Arc::clone(&rows);
-    let on_chunk = move |chunk, hands: &[HandRow], _: &[bj_sim::DecisionRow]| {
+    let on_chunk = move |chunk, hands: &[HandRow], _: &[bj_sim::DecisionRow], _: &[bj_sim::BetRow]| {
         sink.lock().unwrap().insert(chunk, hands.to_vec());
         Ok(())
     };
@@ -468,7 +468,7 @@ fn agent_environment_bets_like_a_run() {
         AgentEnv::with_betting(config.rules.clone(), seats, config.betting, config.seed).unwrap();
     let mut played = 0;
     loop {
-        let mut obs = env.reset();
+        let mut obs = env.reset().unwrap();
         let index = (played + env.skipped_rounds) as usize;
         if index >= nets.len() {
             break;

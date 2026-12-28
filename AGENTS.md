@@ -21,10 +21,9 @@ crates/
   bj-cli/        `bjsim` binary (clap CLI)
   bj-py/         `bjsim` Python package (PyO3 + maturin); Python API in python/bjsim/
   bj-viz/        Phase 2 visualizer: Tauri shell (src/) + vanilla TS frontend (ui/); table logic is bj-sim::live and bj-sim::replay
-strategies/      Chart files (TOML); book_card.toml is the reference card
+strategies/      Chart files (TOML; book_card.toml is the reference card) and trained models (JSON, written by a script)
+notebooks/       Example notebook, and the scripts that learn from simulated rounds
 experiments/     Experiment config files (TOML)
-notebooks/       Example notebook, and the script that finds basic strategy from recorded outcomes
-notebooks/       Example notebook, and the script that finds basic strategy
 docs/            Documentation set
   how-to-use.md  User guide
   spec/          Requirements by domain
@@ -71,7 +70,8 @@ Constants: `UPPER_SNAKE_CASE`.
 beyond std and the listed Cargo deps.
 
 **Errors.** Domain code returns `BjError` via `thiserror`. No panics in the
-public API except on debug assertions for impossible states.
+public API except on debug assertions for impossible states, and in
+`Table::apply`, which refuses an illegal answer in release builds too (ADR-0017).
 
 ## Commands
 
@@ -90,7 +90,7 @@ cd crates/bj-viz && cargo tauri dev
 # Python bindings (from the repo root; .venv is git-ignored)
 python -m venv .venv && .venv/Scripts/python -m pip install maturin pandas
 .venv/Scripts/python -m pip install -e "crates/bj-py[parquet,gym,notebook]"    # extras are optional; tests that need a missing one are skipped
-.venv/Scripts/python -m unittest discover -s crates/bj-py/tests
+.venv/Scripts/python -m unittest discover -s crates/bj-py/tests   # the trainer's tests need the parquet extra
 ```
 
 `--workspace` builds every member, `bj-viz` included, so always pass
@@ -109,6 +109,9 @@ Run `clippy` before considering any change complete.
 - Do not commit `.env` or anything containing secrets.
 - All money values are `f64` units, where 1 unit is the table minimum bet. Never assume a bet is 1.
 - `Table` must remain `Clone` — required by oracle strategies.
+- Never edit a model in `strategies/` by hand. Make it again with `train_player.py --full`,
+  or `train_bettor.py --full` for bets, commit it, then examine it on new seeds
+  (`FR-STRAT-031`, `FR-BET-014`).
 - No heap allocation in the round hot path (`SmallVec`, not `Vec`, for per-hand data).
 
 ## Documentation contract
