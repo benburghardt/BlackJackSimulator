@@ -501,7 +501,7 @@ Rules you leave out have their [defaults](#rules), which are the model's too. Th
 number of seats is up to you. The model chooses plays and insurance. It does not
 choose bets: give the seat a [bettor](#bettors) for that, such as the
 [trained one](#play-them) that comes with it. At flat bets it loses
-about 0.09% of a bet per round, where basic strategy loses 0.36%. In the rare hands it saw
+about 0.11% of a bet per round, where basic strategy loses 0.36% (each ± 0.01%). In the rare hands it saw
 too little of in training, and in the last cards of a very deep shoe, it plays
 basic strategy.
 
@@ -1405,6 +1405,7 @@ they vary. It needs the shipped trained player, whose results it uses:
 ```bash
 .venv/Scripts/python notebooks/train_bettor.py -o my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --exam my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --tuned my_bets.json
 ```
 
 Each takes about five minutes on a fast computer. The last lines of the training say
@@ -1427,7 +1428,8 @@ The test plays sessions of 500 rounds with 1,000 units and bets of 1 to 12:
 | `-o`, `--output FILE.json` | | Train, and write the model here |
 | `--name` | the file's name | The model's name in manifests: lower-case letters, digits, `_` and `-` |
 | `--exam FILE.json` | | Test this model instead |
-| `--full` | off | The size of the shipped model (10 minutes), or of its test (half an hour) |
+| `--tuned FILE.json` | | Compare this model with count bets tuned to its rules instead. Nothing to pass |
+| `--full` | off | The size of the shipped model (10 minutes), of its test or of the comparison (half an hour each) |
 
 SPEC [section 6.8](../SPEC.md) explains the file.
 
@@ -1465,7 +1467,8 @@ bjsim run my_trained_bets.toml --out runs/my_trained_bets
 ```
 
 Put your own files in their place to play those. `experiments/betting/trained_bets.toml`
-compares the same player with trained bets, the count spread and Kelly on the count.
+compares the same player with trained bets and with the default count spread and
+Kelly on the count.
 The [visualizer](#18-the-visualizer) plays such a table too.
 
 ### Read the results
@@ -1488,7 +1491,22 @@ rounds with 1,000 units is below 0.001%.
   weighs the win against the swings. A million rounds are too few to compare two good
   bettors: their intervals overlap, and either may come out ahead.
 - **Play and bets both matter.** With the same spread, trained play raises SCORE from 12 to
-  37. Trained bets raise it from there to 46.
+  37.
+- **The count bets above are the defaults, not tuned to this game.** They expect too
+  little of a high count here and raise the bet too late. Tuned, they make up two
+  thirds of the gap, as a later and larger test shows (a billion rounds each, all with the
+  trained player):
+
+  | Bets | SCORE | Bankroll growth per session |
+  |---|---|---|
+  | Trained | 46.7 ± 0.8 | 0.93% |
+  | `{ type = "kelly", base_edge = -0.0027, edge_per_count = 0.0067 }` | 41.9 ± 0.8 | 0.87% |
+  | `{ type = "spread", steps = [[1, 2], [2, 4], [3, 8], [4, 12]] }` | 41.6 ± 0.8 | 0.88% |
+  | `"spread"` | 33.4 ± 0.7 | 0.64% |
+  | `"kelly"` | 31.4 ± 0.7 | 0.56% |
+
+  So the trained bets are worth about 5 points of SCORE more than a well-tuned count,
+  not the 13 to 15 that the defaults suggest.
 - **Money sets the bets.** Half Kelly bets a share of the bankroll, so with 200 units
   the bets hardly leave the minimum, and the spread then wins more, at a small risk
   of ruin.

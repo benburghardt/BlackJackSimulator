@@ -668,12 +668,14 @@ passed (± is the 95% interval):
 |---|---|
 | Gap closed | 99.867% ± 0.014% |
 | Loss on its own path | 0.0000039 ± 0.0000004 units per round |
-| Results | −0.000882 per round, against −0.003572 for `basic_computed` (seed 169000004): 0.002691 better, 16.6 standard errors |
+| Results | −0.000882 per round, against −0.003572 for `basic_computed` (seed 169000004): 0.00269 ± 0.00032 better, 16.6 standard errors |
 
 At flat bets it still loses to the house, only less than the book does.
 
 A larger run after the exam, with 1,000,000,000 rounds each for the trained player
-(seed 170300001) and `basic_computed` (170300002), narrows down both results.
+(seed 170300001) and `basic_computed` (170300002), narrows down the results:
+−0.001133 ± 0.000071 against −0.003588 ± 0.000071 per round, 0.00246 ± 0.00010
+better. The exam's difference was a little high, but within its interval.
 
 **Depends on:** `FR-STRAT-027`, `FR-STRAT-029`
 

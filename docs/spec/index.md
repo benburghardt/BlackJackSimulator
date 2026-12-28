@@ -15,6 +15,8 @@ What the system must do. For how to use it, see the
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
 | `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-015`     |
 
+`FR-IO-027` to `FR-IO-029` were skipped and have never had a meaning.
+
 ## Status legend
 
 | Status      | Meaning                                            |

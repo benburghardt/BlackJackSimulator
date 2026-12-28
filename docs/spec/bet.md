@@ -448,6 +448,23 @@ there is nothing to pass:
 | SCORE and the other results | 1,000,000,000 | 170200001 to 170200005 |
 | Growth | 500,000,000 | From 170210000, 170211000 and so on to 170214000, one for each 10,000,000 |
 
+It was run once. Per 1,000 rounds, with 95% intervals:
+
+| Bets | Net, units | Return per initial bet | Average bet | SCORE | Growth per session | SCORE of the trained bets above it | Their growth above it |
+|---|---|---|---|---|---|---|---|
+| Trained | +25.79 ± 0.23 | +1.243% ± 0.011% | 2.07 | 46.7 ± 0.8 | 0.932% ± 0.016% | | |
+| Tuned `kelly` | +24.01 ± 0.23 | +1.170% ± 0.011% | 2.05 | 41.9 ± 0.8 | 0.865% ± 0.016% | 4.9 ± 1.2, 8.2 standard errors | 0.067% ± 0.023%, 5.8 standard errors |
+| Spread, one count earlier | +24.86 ± 0.24 | +1.205% ± 0.012% | 2.06 | 41.6 ± 0.8 | 0.879% ± 0.017% | 5.1 ± 1.2, 8.7 standard errors | 0.053% ± 0.023%, 4.4 standard errors |
+| Default `kelly` | +14.48 ± 0.16 | +0.958% ± 0.011% | 1.51 | 31.4 ± 0.7 | 0.562% ± 0.011% | 15.4 ± 1.1 | 0.371% ± 0.020% |
+| Default spread | +17.28 ± 0.18 | +1.087% ± 0.012% | 1.59 | 33.4 ± 0.7 | 0.639% ± 0.013% | 13.3 ± 1.1 | 0.293% ± 0.021% |
+
+No session was ruined. The trained bets are better than tuned count bets, but only
+about a third of their SCORE lead over the defaults is due to the model; the rest is
+had by tuning the count bets. The spread did better in the exam (36.6) than here by
+3.4 standard errors, more than chance usually gives. 600,000,000 development rounds
+gave 33.5, and their scatter agreed with the reported errors, so the exam's run
+probably flattered the spread.
+
 **With 200 units half Kelly hardly leaves the minimum bet.** In 50 million development
 rounds with a quickly trained model, SCORE was 1.2 with the trained bets and 30.9 with the spread, which went broke
 in 0.54% of sessions. The trained bets are for a bankroll large against the minimum.
