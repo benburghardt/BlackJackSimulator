@@ -1,15 +1,15 @@
 # bjsim: Blackjack Strategy Simulator Specification
 
 **Owner:** Ben Burghardt
-**Status:** M1–M15 built (Section 13)
+**Status:** M1–M16 built (Section 13)
 **Audience:** Claude Code (implementer) and future contributors
 
 ---
 
 ## 0. How to use this document (for Claude Code)
 
-- Milestones M1–M15 are built. The owner approved M11–M15 on 2026-12-26: they finished Phases 1 and 2, built Phase 3, and prepared data for Phase 4. Build nothing beyond them without the owner's approval.
-- Sections 1–12 were written for Phase 1. For M11–M15, `docs/spec/` holds the requirements and wins where the two differ.
+- Milestones M1–M16 are built. The owner approved M11–M15 on 2026-12-26: they finished Phases 1 and 2, built Phase 3, and prepared data for Phase 4. The owner approved M16, the trained player, after that ([ADR-0016](docs/decisions/0016-trained-player-from-counter-evs.md)). Build nothing beyond them without the owner's approval.
+- Sections 1–12 were written for Phase 1. For M11–M16, `docs/spec/` holds the requirements and wins where the two differ.
 - Work through the milestones in **Section 13** in order. Each milestone ends with passing tests and a short summary of what changed.
 - When this spec is ambiguous, choose the option that keeps the engine **deterministic, fast and observable**, and record the decision in `docs/DECISIONS.md`.
 - Never trade correctness for speed. A wrong blackjack rule invalidates every result built on top of it.
@@ -241,7 +241,7 @@ pub trait Strategy: Send + CloneBox {
 Every seat has its **own RNG stream**, derived from the chunk seed and the seat index. As a result, adding a random seat does not change the cards or decisions of any other seat, and oracle look-ahead can clone seat RNGs to replay exactly.
 
 ### 6.2 Chart strategies (file-defined)
-Chart files are TOML with three tables: `hard` (rows 4–21), `soft` (13–21) and `pairs` (2-2 … A-A). The columns are dealer up-cards `2,3,4,5,6,7,8,9,T,A`.
+Chart files are TOML with three tables: `hard` (rows 4–21), `soft` (12–21) and `pairs` (2-2 … A-A). The columns are dealer up-cards `2,3,4,5,6,7,8,9,T,A`.
 
 **Cell codes:**
 
@@ -310,7 +310,7 @@ For any `Rules`, generate a total-dependent basic strategy chart using the EV ca
 | `illustrious_18` | Basic strategy for the active rules, except for the 18 Hi-Lo deviations of Schlesinger's Illustrious 18, insurance among them (`FR-STRAT-024`). | |
 | `perfect_counter` | Knows the exact composition of the unseen cards, but no future card and not the hole card. Picks the action with the highest EV, and insures exactly when more than a third of the unseen cards are tens (`FR-STRAT-026`). | |
 
-Insurance defaults to never for every strategy except the oracles, `illustrious_18` and `perfect_counter`, and every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
+Insurance defaults to never for every strategy except the oracles, `illustrious_18`, `perfect_counter`, trained models and `random`. `noisy` and `explore` go by their base. Every strategy can override it with `insurance = "never" | "always" | {p = 0.x}`.
 
 ### 6.6 `oracle_shoe` details
 - The seat receives a `table_snapshot` (a clone of the `Table`, including other seats' strategies and RNG states).
@@ -347,7 +347,7 @@ If any legal action has no weights, `basic_computed` makes the decision.
 | `edge` | Weights of the round's expected net |
 | `variance` | Weights of the variance of its net. Must be above 0 for a full shoe |
 
-Both are per unit of the initial bet, and sums over the 66 terms of Section 6.7 for the cards unseen before the deal, the burned one among them. The edge assumes a player that plays and insures as `perfect_counter` does and can pay for every double and split. The bet is `fraction` × bankroll × edge ÷ variance, rounded down to whole units and moved into the table limits. It is the table minimum if the edge is not positive or fewer than `min_unseen` cards are unseen.
+Both are per unit of the initial bet, and sums over the 66 terms of Section 6.7 for the cards unseen before the deal, the burned one among them. The edge assumes a player that plays and insures as `perfect_counter` does and can pay for every double and split. The bet is `fraction` × bankroll × edge ÷ variance, rounded down to whole units and moved into the table limits. If the edge is not positive or fewer than `min_unseen` cards are unseen, it is the table minimum, or nothing where the seat may sit out (`FR-BET-015`).
 
 ---
 
@@ -516,7 +516,7 @@ Action codes: 0 hit, 1 stand, 2 double, 3 split, 4 surrender, 5 insurance declin
 | `out_seat_net` | f32 | outcome | Seat's total net for the round, including splits and insurance |
 
 ### 9.3 Files
-- `runs/<name>/<ts>/hands/part-<chunk>.parquet` (zstd), and likewise `decisions/`. With `csv` selected, a `.csv` file per chunk in `hands_csv/` and `decisions_csv/`.
+- `runs/<name>/<ts>/hands/part-<chunk>.parquet` (zstd), and likewise `decisions/` and `bets/`. With `csv` selected, a `.csv` file per chunk in `hands_csv/`, `decisions_csv/` and `bets_csv/`.
 - Size: a million rounds of one seat take about 18 MB of Parquet for `hands` and 29 MB for `decisions`, or about 10 times that as CSV. `counter_ev` adds about 20 MB. Small chunks cost some space: 10,000 rounds each instead of 100,000 add about 10%. Use `sample_every` or turn `decisions` off for very large sweeps.
 
 ### 9.4 Excel summary (`summary.xlsx`)
@@ -558,7 +558,7 @@ What a seat knew when it bet, and how the round went (`FR-IO-030`). Written to `
 
 ## 10. CLI (`bjsim`)
 ```
-bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR] [--events N]
+bjsim run <experiment.toml> [--rounds N] [--seed S] [--threads T] [--out DIR] [--events N] [--no-progress]
 bjsim replay --run DIR --chunk K --round R [--events]
 bjsim strategy show <id|path>                 # print the chart grid
 bjsim strategy compute --rules <rules.toml> -o chart.toml
