@@ -1,6 +1,6 @@
 # ADR-0020 — A session is the episode when an agent chooses its bets
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-27
 **Requirements:** FR-RUN-021
 
@@ -11,8 +11,11 @@ initial bet, and rounds without a decision are skipped. None of that suits an ag
 that bets: every round has a decision, a bet matters through the money it leaves for
 later rounds, and a reward per initial bet would not show the size of the bet.
 
-The owner asked for models that choose their own bets. What follows was chosen while
-building it and has not been confirmed by the owner.
+The owner asked for models that choose their own bets. On 2026-12-27 the owner
+confirmed two of the choices below: a session's last round terminates the episode, and
+the reward is in plain units, with log growth left to a wrapper. The others are
+recommendations made while building it. They were followed under the owner's general
+go-ahead and not put to the owner one by one.
 
 ## Decision
 

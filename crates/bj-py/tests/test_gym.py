@@ -486,7 +486,7 @@ class ChooseBetsTests(unittest.TestCase):
                 os.chdir(folder)
         mine, simulators = out.getvalue().splitlines()
         self.assertEqual(mine, simulators)
-        self.assertRegex(mine, r"^-\d+\.\d units in 100 sessions")
+        self.assertRegex(mine, r"^-?\d+\.\d units in 100 sessions")
 
         env = scope["LogGrowth"](gymnasium.make("bjsim/Blackjack-v0", choose_bets=True, bankroll={"units": 50}))
         for seed in range(5):

@@ -350,9 +350,10 @@ agent for a bet before every deal, and then for its plays as before.
 - Spaces, observations, rewards and infos without the option match those recorded
   before it existed.
 
-**Notes:** The owner asked for models that choose their own bets. The constraints on
-actions, episodes, rewards and termination are proposed in ADR-0020 and not yet
-confirmed by the owner.
+**Notes:** On 2026-12-27 the owner confirmed that the session's last round terminates
+the episode, and that the reward is in plain units, with log growth left to a wrapper.
+The other constraints follow ADR-0020's recommendations under the owner's general
+go-ahead; they were not put to the owner one by one.
 
 **Depends on:** `FR-RUN-017`, `FR-BET-006`, `FR-IO-030`
 **Decision:** [ADR-0020](../decisions/0020-a-session-is-the-episode-when-an-agent-bets.md)

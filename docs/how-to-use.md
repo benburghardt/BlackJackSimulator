@@ -1317,7 +1317,8 @@ plays the hand as before. An episode is a whole session ([chapter 8](#8-bets-and
 by default 200 units, bets of 1 to 12 and at most 500 rounds. Change that with
 `bankroll=` and `betting=`.
 
-This agent bets more when the true count is high, and plays like the dealer:
+This agent bets more when the true count is high, and plays basic strategy: of the
+legal plays, the one with the highest EV in the computed chart.
 
 ```python
 import gymnasium
@@ -1326,6 +1327,9 @@ import bjsim.gym
 
 SESSIONS = 100
 env = gymnasium.make("bjsim/Blackjack-v0", choose_bets=True)
+SITUATION = ["p_total", "p_soft", "p_pair", "dealer_up"]
+chart = bjsim.chart_evs().set_index(SITUATION).fillna(-9)   # never legal: never best
+chart = {tuple(map(int, row.Index)): np.array(row[1:]) for row in chart.itertuples()}
 
 def policy(obs, mask):
     kind = bjsim.gym.DECISION_KINDS[obs["decision_kind"]]
@@ -1338,7 +1342,8 @@ def policy(obs, mask):
         return min(bjsim.gym.BET + units, most)
     if kind == "insurance":
         return 5                                      # decline
-    return 0 if obs["p_total"][0] < 17 else 1         # hit or stand
+    evs = chart[tuple(int(obs[name][0]) for name in SITUATION)]
+    return np.argmax(np.where(mask[:5], evs, -10))    # the codes of H, S, D, P, R
 
 total, ruined = 0.0, 0
 for i in range(SESSIONS):
@@ -1351,7 +1356,7 @@ for i in range(SESSIONS):
 print(f"{total:.1f} units in {SESSIONS} sessions, {ruined} ruined")
 ```
 
-The simulator has the same player, `dealer_mimic` with the `spread` bettor. With
+The simulator has the same player, `basic_computed` with the `spread` bettor. With
 the same seed, and all sessions in one chunk, it plays the same cards, so both
 print the same line:
 
@@ -1366,13 +1371,17 @@ chunk_rounds = {SESSIONS * 500}
 seed = 1
 [bankroll]
 [[seats]]
-strategy = "dealer_mimic"
+strategy = "basic_computed"
 bettor = "spread"
 """)
 run = bjsim.run("same_player.toml").summary.iloc[0]
 print(f"{run['mean_net'] * run['rounds']:.1f} units in {run['sessions']} sessions, "
       f"{run['risk_of_ruin'] * run['sessions']:.0f} ruined")
 ```
+
+A hundred sessions show that the two agree, not how good the player is: with other
+seeds the total is often a loss. Over 20 million rounds this player wins about 7 units
+per 1,000 rounds, and with flat bets of 1 unit it loses about 4.
 
 - Action `bjsim.gym.BET + n` (10 + n) bets n units; the other actions keep their
   codes. The mask covers both, and marks only bets within the table limits and the
