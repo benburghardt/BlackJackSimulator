@@ -99,6 +99,28 @@ fn every_option_with_a_default_is_filled_in() {
     assert_eq!(nested["seats"][0]["params"]["base_params"]["p_insurance"], Value::Float(0.5));
 }
 
+/// The settings and their values, as the guide and FR-BET-002 to FR-BET-005 have them.
+#[test]
+fn the_defaults_of_each_bettor_are_these() {
+    for (bettor, want) in [
+        ("'flat'", "type = 'flat'\nunits = 2"),
+        ("'martingale'", "type = 'martingale'\nunits = 2"),
+        (
+            "'spread'",
+            "type = 'spread'\nunits = 2\nsteps = [[2.0, 2], [3.0, 4], [4.0, 8], [5.0, 12]]",
+        ),
+        ("'kelly'", "type = 'kelly'\nfraction = 0.5\nbase_edge = -0.005\nedge_per_count = 0.005"),
+        ("{ type = 'trained', model = 'BETS' }", "type = 'trained'\nmodel = 'BETS'\nfraction = 0.5"),
+    ] {
+        let seat = format!("[betting]\nmin_bet = 2\n[bankroll]\n[[seats]]\nstrategy = 'book_card'\nbettor = {bettor}\n");
+        let resolved = config(&seat.replace("BETS", BETS)).resolved().unwrap();
+        let want: Table = want.replace("BETS", BETS).parse().unwrap();
+        assert_eq!(resolved["seats"][0]["params"]["bettor"], Value::Table(want), "{bettor}");
+    }
+    let unknown = config("[[seats]]\nstrategy = 'book_card'\nbettor = 'lucky'\n").resolved().unwrap_err().to_string();
+    assert!(unknown.contains("bettor: unknown type") && unknown.contains("lucky"), "{unknown}");
+}
+
 /// Would fail for a new setting of a bettor that `resolved.rs` does not know.
 #[test]
 fn every_setting_of_a_bettor_is_filled_in() {
@@ -199,6 +221,12 @@ fn a_changed_chart_file_is_refused() {
     for error in [shown(&json, &[]).unwrap_err(), RunReplay::from_manifest(&json).err().unwrap().to_string()] {
         assert!(error.contains("chart.toml has changed since this run") && error.contains(&file.sha256), "{error}");
     }
+    // The viewer may ask for another folder only if the path depends on it. [FR-VIZ-012]
+    let opened = |json: &str, folders: &[PathBuf]| Player::open_with_charts_in("manifest.json", json, folders);
+    assert!(!opened(&json, &[]).err().unwrap().depends_on_folder());
+    let by_name = json.replace(&path, "chart.toml");
+    assert!(opened(&by_name, std::slice::from_ref(&dir)).err().unwrap().depends_on_folder());
+    assert!(opened(&by_name, &[dir.join("none")]).err().unwrap().depends_on_folder());
     // An older manifest does not know, as before.
     let recorded = std::mem::take(&mut manifest.strategy_files);
     assert!(shown(&manifest.to_json(), &[]).is_ok());

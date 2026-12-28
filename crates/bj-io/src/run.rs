@@ -11,7 +11,8 @@ use bj_sim::config::DEFAULT_OUTPUT_DIR;
 use bj_sim::manifest::ManifestSweepParam;
 use bj_sim::resolved::strategy_files;
 use bj_sim::{
-    expand_sweep, BetRow, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SweepPoint,
+    expand_sweep, BetRow, ChunkWriterFn, DecisionRow, Expansion, HandRow, Manifest, RunOverrides, SimError,
+    SweepPoint,
 };
 
 use crate::error::IoError;
@@ -103,14 +104,7 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
         // Say which point failed, as `expand_sweep` does. [FR-RUN-009]
         let resolved = bj_sim::resolve::resolve_seats(&point.config)
             .and_then(|_| bj_sim::Betting::from_config(&point.config));
-        resolved.map_err(|e| match expansion.is_sweep {
-            true => bj_sim::SimError::Config(format!(
-                "sweep point {} ({}): {e}",
-                point.config_id,
-                bj_sim::sweep::describe(&point.params)
-            )),
-            false => e,
-        })?;
+        resolved.map_err(|e| in_point(expansion.is_sweep, point, e))?;
         for w in bj_sim::resolve::chart_warnings(&point.config.seats, &point.config.rules)? {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -118,6 +112,15 @@ pub fn check_experiment_text(text: &str, overrides: &RunOverrides) -> Result<Che
         }
     }
     Ok(CheckedExperiment { expansion, warnings })
+}
+
+/// Name the point of a sweep that `error` is about.
+fn in_point(is_sweep: bool, point: &SweepPoint, error: SimError) -> SimError {
+    if !is_sweep {
+        return error;
+    }
+    let params = bj_sim::sweep::describe(&point.params);
+    SimError::SweepPoint { id: point.config_id, params, error: Box::new(error) }
 }
 
 /// Check an experiment file. See [`check_experiment_text`].
@@ -227,7 +230,8 @@ fn run(
             Some(line) => line.during(point.config_id as usize, config.rounds, |progress| {
                 bj_sim::run_experiment_with(&config, writer.as_deref(), Some(progress))
             }),
-        }?;
+        }
+        .map_err(|e| in_point(expansion.is_sweep, &point, e))?;
         let end = chrono::Utc::now();
         result.output_dir = point_dir.clone();
 

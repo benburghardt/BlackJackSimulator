@@ -30,6 +30,10 @@ fn load<F: DeserializeOwned, M>(
     check: fn(F) -> Result<M, ModelError>,
 ) -> Result<Arc<M>, SimError> {
     let fail = |why: String| SimError::Model { file: file.into(), why };
+    // A run finds the files to record by this. [FR-IO-025]
+    if !file.ends_with(".json") {
+        return Err(fail("its name must end in .json".into()));
+    }
     let bytes = std::fs::read(file).map_err(|e| fail(format!("cannot read it: {e}")))?;
     let header: ModelHeader =
         serde_json::from_slice(&bytes).map_err(|e| fail(format!("not a trained model: {e}")))?;

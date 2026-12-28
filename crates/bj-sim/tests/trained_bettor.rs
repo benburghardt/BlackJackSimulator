@@ -124,6 +124,7 @@ fn a_bad_model_or_table_is_refused_with_what_is_wrong() {
         (trained(&file, ", units = 3"), "", "trained has no param 'units'"),
         ("'trained'".into(), "", "needs a 'model'"),
         (trained("gone.json", ""), "", "model file gone.json"),
+        (trained(&dir.write("edge.model", &model()), ""), "", "must end in .json"),
         (changed("format", json!("bjsim-player")), "", "expected \"bjsim-bettor\""),
         (changed("format_version", json!(2)), "", "format_version is 2"),
         (changed("surprise", json!(2)), "", "unknown field `surprise`"),

@@ -111,7 +111,7 @@ fn open(
     })
     .ok_or_else(|| OpenError { needs_chart_folder: false, message: BUG.into() })?
     .map_err(|e| OpenError {
-        needs_chart_folder: matches!(e, SimError::ChartNotFound { .. } | SimError::FileChanged { .. }),
+        needs_chart_folder: e.depends_on_folder(),
         message: e.to_string(),
     })?;
     let opened = Opened {

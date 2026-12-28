@@ -89,7 +89,7 @@ fn seat_params(seat: &SeatConfig, rules: &Rules, limits: BetLimits) -> Result<Ta
     // An oracle that chooses its bets has no bettor. Without `insurance`, the
     // strategy answers for itself.
     if params.get("choose_bets").and_then(Value::as_bool) != Some(true) {
-        params.insert("bettor".into(), bettor(seat.params.get("bettor"), limits));
+        params.insert("bettor".into(), bettor(seat.params.get("bettor"), limits)?);
     }
     Ok(params)
 }
@@ -130,8 +130,8 @@ fn option_default(strategy: &str, option: &str, params: &Table, rules: &Rules, i
     })
 }
 
-/// The table form of a seat's `bettor`, which `resolve_bettor` has accepted.
-fn bettor(given: Option<&Value>, limits: BetLimits) -> Value {
+/// The table form of a seat's `bettor`, with its defaults.
+fn bettor(given: Option<&Value>, limits: BetLimits) -> Result<Value, SimError> {
     let mut filled = match given {
         Some(Value::Table(t)) => t.clone(),
         Some(kind) => [("type".to_string(), kind.clone())].into_iter().collect(),
@@ -152,12 +152,13 @@ fn bettor(given: Option<&Value>, limits: BetLimits) -> Value {
         ],
         Some("flat" | "martingale") => vec![units],
         Some("trained") => vec![("fraction", kelly.fraction.into())],
-        _ => vec![],
+        // As `resolve_bettor` does, so that no type can be added there alone.
+        _ => return Err(SimError::Strategy(format!("bettor: unknown type in {filled}"))),
     };
     for (option, value) in defaults {
         filled.entry(option).or_insert(value);
     }
-    filled.into()
+    Ok(filled.into())
 }
 
 /// A file outside the experiment that a strategy or bettor reads, by its contents.
@@ -201,7 +202,7 @@ pub fn check_files(recorded: &[StrategyFile], seats: &[SeatConfig], located: &[S
             let Some(file) = recorded.iter().find(|f| f.path == *name) else { continue };
             let Ok(data) = std::fs::read(Path::new(&path)) else { continue };
             if sha256_hex(&data) != file.sha256 {
-                return Err(SimError::FileChanged { path, sha256: file.sha256.clone() });
+                return Err(SimError::FileChanged { path, sha256: file.sha256.clone(), recorded: file.path.clone() });
             }
         }
     }

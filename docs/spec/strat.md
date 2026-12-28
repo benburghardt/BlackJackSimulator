@@ -586,6 +586,8 @@ shoes.
 
 **Constraints:**
 - Loading a model never runs code from it.
+- A file whose name does not end in `.json` is refused, a bettor's model too: runs
+  find the files to record by it (`FR-IO-025`).
 - Loading checks the whole file. Each of these is an error that names the file and
   what is wrong: another format or input version, an unknown or missing field, a
   hand that is missing, given twice or impossible, a wrong number of weights, and
