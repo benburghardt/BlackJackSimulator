@@ -15,6 +15,7 @@ never runs out of money.
 min_bet = 1
 max_bet = 12
 dollars_per_unit = 25    # optional, display only
+sit_out = false          # true: seats may bet nothing (FR-BET-015)
 
 [bankroll]               # present: bankroll sessions; absent: unlimited funds
 units = 200
@@ -36,7 +37,8 @@ bettor = { type = "trained", model = "FILE.json", fraction = 0.5 }   # model has
 
 `units` is the bet to start from: the table minimum unless set. For `spread` it
 is the bet below the first step. It does not scale the steps, so set `steps` too
-when raising it.
+when raising it. With `sit_out`, a spread with `units = 0` sits out below its first
+step.
 
 ## Vocabulary
 
@@ -45,6 +47,8 @@ when raising it.
 | Unit | The table minimum bet. All money inside the simulator is in units |
 | Initial bet | What a seat bets before the deal, without later doubles, splits or insurance |
 | Bettor | The part of a seat that chooses its initial bet, separate from its playing strategy |
+| Sitting out | Betting nothing by choice, with the money to play. A ruined seat sits out too, but has no choice |
+| Round at the table | One that a seat plays or sits out by choice. After ruin it is not at the table |
 | Session | One bankroll played from its starting amount until it ends (`FR-BET-006`) |
 
 ---
@@ -55,7 +59,7 @@ when raising it.
 
 **Status:** active
 **Behavior:** Before each round's deal, a seat's bettor chooses that round's
-initial bet, in whole units. The bettor is configured separately from the
+initial bet, in whole units, or none where `FR-BET-015` allows it. The bettor is configured separately from the
 playing strategy. Bets stay within the table limits, which are configurable
 and default to 1 to 12 units. A seat with no bettor configured bets the table
 minimum, 1 unit by default.
@@ -114,7 +118,8 @@ count.
 - Kelly bet = bankroll × edge ÷ 1.32, the variance of one hand (SPEC
   §1.3's standard deviation, squared). Edge = −0.5% + 0.5% × true count, both
   numbers configurable, the second not below 0. The result is rounded down to
-  whole units, and never below the table minimum.
+  whole units, and never below the table minimum. Where it may, it sits out instead
+  when the edge is not positive (`FR-BET-015`).
 
 **Notes:** With those values and a 200-unit bankroll, half Kelly stays at the
 1-unit minimum until about true count +7, so the shipped example Kelly
@@ -234,7 +239,8 @@ Definitions:
 **Constraints:**
 - Estimates carry confidence intervals (SPEC §1.3). For sessions, the
   independent sample is the session, not the round.
-- Mean net, and so N0 and SCORE, is per round played. Rounds that a session misses after
+- Mean net, and so N0 and SCORE, is per round played, or per round at the table where
+  seats may sit out (`FR-BET-016`). Rounds that a session misses after
   ruin do not count, so none of the three shows what ruin costs.
 - Return per initial bet is total net over total initial bets, never an
   average of per-session returns, which early ruins would bias.
@@ -368,7 +374,8 @@ by `FR-BET-012` and the current bankroll.
 - As for `kelly` (`FR-BET-004`), it needs a bankroll, rounds down to whole units and
   never bets below the table minimum.
 - It bets the minimum when the predicted edge is not positive, and when fewer cards
-  are unseen than in all but the deepest shoes of its training.
+  are unseen than in all but the deepest shoes of its training. Where it may, it sits
+  those rounds out instead (`FR-BET-015`).
 - It sees only the cards already shown (`FR-BET-001`). A table with other rules
   than its model's is refused.
 - Its model is recorded and checked like a player's (`FR-STRAT-030`).
@@ -501,6 +508,125 @@ A fraction above 1 bets more than is best for the growth of the bankroll. The gu
 
 **Depends on:** `FR-BET-013`, `FR-STRAT-031`
 **Decision:** [ADR-0021](../decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
+
+---
+
+### FR-BET-015 — A seat may sit out rounds where the table allows it
+
+**Status:** active
+**Behavior:** With `sit_out = true` in `[betting]`, off by default, a bettor may bet
+nothing. Its seat then gets no cards and stakes nothing in that round, but sees the
+cards dealt to the others, so its count stays right.
+
+**Constraints:**
+- With the option off, a run's rows and results are what they were without it.
+- `kelly` and `trained` sit out when the edge they expect is not positive, and bet at
+  least the minimum when it is. A `spread` with `units = 0` sits out below its first
+  step, and needs steps of its own for the bets above. `flat`, `martingale` and any
+  other spread never sit out.
+- **At least one seat must always play**, or loading fails, with an error that says how
+  to add one. If nobody bet, no cards would be dealt, the count would not move, and a
+  seat waiting for a better one would wait for ever.
+- Seats may sit out only while one that always plays can pay the minimum bet. Once
+  those are ruined, every other seat bets at least the minimum until the session ends.
+- A round sat out counts toward the length of the session, like any other.
+- `oracle_shoe` with `objective = "shoe"` is refused beside a seat that may sit out: its
+  plan must know who gets cards.
+
+**Acceptance:**
+- In every round at least one seat is dealt in, and every session ends, also when the
+  seat that always plays is ruined first.
+- Every seat that sits out has, at its next bet, the count of all cards shown meanwhile.
+- Results are identical for any number of threads, and a round without a bet can be
+  replayed.
+
+**Notes:** On 2026-12-28 the owner asked for the option, off by default, in the simulator and
+in the Python environment (`FR-RUN-022`). The rest is a recommendation, followed under the owner's
+general go-ahead and not put to the owner point by point.
+
+**Depends on:** `FR-BET-001`, `FR-BET-006`
+**Decision:** [ADR-0022](../decisions/0022-sitting-out-needs-a-seat-that-always-plays.md)
+
+---
+
+### FR-BET-016 — Results tell rounds sat out from rounds played
+
+**Status:** active
+**Behavior:** Where seats may sit out, mean net, its deviation, N0 and SCORE are per
+round **at the table**: a round sat out counts, with a net of 0. Every report also says
+how many rounds were played and how many sat out, and what the net per round played was.
+
+**Constraints:**
+- A seat that waits for good rounds wins more in each round it plays, but needs more
+  time for them. Per round at the table is the fair comparison with one that always
+  bets.
+- Return per initial bet and mean initial bet are still over the rounds with a bet.
+- Reports do not change, and nothing is added to them, where seats may not sit out.
+- A voluntary sit-out is never shown as a gap, and never the same as a ruin:
+
+| Where | A seat that sat out by choice | A ruined seat |
+|---|---|---|
+| `bets` table | A row with `initial_bet` 0 and `net` 0 | No row |
+| `hands` and `decisions` tables | No rows, for it had no hand | No rows |
+| Events and event log | `BetPlaced` with an amount of 0 | The same; its bankroll tells |
+| Manifest, per seat | `sit_out`: `rounds_played`, `rounds_sat_out`, `net_per_round_played` with its interval. `total_rounds` counts both | Its missed rounds are in no count |
+| `bjsim run`, Python `summary`, workbook | The same numbers, and how often at each true count | |
+| `bjsim replay` | `"sat_out": true` | Not marked |
+| Visualizer | "Sits this round out", and a level line in the chart | "Ruined", and the line ends |
+
+**Acceptance:** Results worked out from the `bets` rows alone equal the reported ones.
+
+**Notes:** See [what sitting out is worth](#what-sitting-out-is-worth).
+
+**Depends on:** `FR-BET-009`, `FR-BET-015`, `FR-IO-030`
+**Decision:** [ADR-0022](../decisions/0022-sitting-out-needs-a-seat-that-always-plays.md)
+
+#### What sitting out is worth
+
+`python notebooks/train_bettor.py --sit-out FILE --full` plays the same bets with a bet in
+every round and with sitting out. The trained player sits beside a `basic_computed` seat with
+flat bets in both cases, under the models' rules, with bets of 1 to 12 units and sessions of 500 rounds.
+The fractions are those the guide recommends, 0.5 at 200 units for contrast, and for sitting
+out also 1.5 and 0.3, chosen from development runs. Sizes and seeds were fixed before the runs, and
+there is nothing to pass:
+
+| Each of the twelve settings | Rounds | Seed |
+|---|---|---|
+| Net, SCORE, risk of ruin and share played | 1,000,000,000 | 190200001 to 190200014, without 190200003 and 190200009 |
+| Losing sessions | 200,000,000 | From 190210000 plus 1,000 for each setting, one for each 10,000,000 |
+
+It was run once. Net is per 1,000 rounds, with 95% intervals. "Tuned" is `kelly` with the
+edge fitted in `FR-BET-014`:
+
+| Units | Bets, `fraction` | Sits out | Net at the table | Net of rounds played | Rounds played | Average bet | SCORE | Ruined sessions (upper end) | Losing sessions |
+|---|---|---|---|---|---|---|---|---|---|
+| 200 | Trained, 2.5 | no | +25.71 ± 0.24 | the same | 100% | 2.08 | 45.6 ± 0.9 | 0.0069% (0.0082%) | 48.94% ± 0.15% |
+| 200 | Trained, 2.5 | yes | +24.17 ± 0.20 | +79.35 ± 0.67 | 30.5% | 3.74 | 55.4 ± 0.9 | 0.0002% (0.0005%) | 47.72% ± 0.15% |
+| 200 | Trained, 1.5 | yes | +16.33 ± 0.14 | +53.61 ± 0.45 | 30.5% | 2.43 | 56.9 ± 1.0 | 0.0000% (0.0002%) | 46.70% ± 0.15% |
+| 200 | Trained, 0.5 | no | +1.69 ± 0.08 | the same | 100% | 1.06 | 1.7 ± 0.2 | 0.0000% (0.0002%) | 49.21% ± 0.15% |
+| 200 | Trained, 0.5 | yes | +5.57 ± 0.05 | +18.27 ± 0.17 | 30.5% | 1.15 | 47.1 ± 0.9 | 0.0000% (0.0002%) | 44.18% ± 0.15% |
+| 1,000 | Trained, 0.5 | no | +26.42 ± 0.24 | the same | 100% | 2.08 | 48.6 ± 0.9 | 0.0000% (0.0002%) | 44.62% ± 0.15% |
+| 1,000 | Trained, 0.5 | yes | +24.35 ± 0.20 | +79.90 ± 0.66 | 30.5% | 3.73 | 56.8 ± 0.9 | 0.0000% (0.0002%) | 43.77% ± 0.15% |
+| 1,000 | Trained, 0.3 | yes | +16.34 ± 0.13 | +53.62 ± 0.43 | 30.5% | 2.40 | 58.8 ± 1.0 | 0.0000% (0.0002%) | 43.33% ± 0.15% |
+| 200 | Tuned, 2.5 | no | +23.93 ± 0.24 | the same | 100% | 2.05 | 40.8 ± 0.8 | 0.0053% (0.0064%) | 49.33% ± 0.15% |
+| 200 | Tuned, 2.5 | yes | +22.68 ± 0.20 | +75.69 ± 0.67 | 30.0% | 3.72 | 50.6 ± 0.9 | 0.0002% (0.0004%) | 48.00% ± 0.15% |
+| 1,000 | Tuned, 0.5 | no | +24.41 ± 0.23 | the same | 100% | 2.06 | 42.9 ± 0.8 | 0.0000% (0.0002%) | 44.88% ± 0.15% |
+| 1,000 | Tuned, 0.5 | yes | +22.74 ± 0.20 | +75.94 ± 0.66 | 30.0% | 3.71 | 51.4 ± 0.9 | 0.0000% (0.0002%) | 44.10% ± 0.15% |
+
+At the recommended fractions sitting out raises SCORE by 8 to 10 points, and *lowers* the net
+per round at the table by 1.3 to 2.1 units per 1,000: the gain is in smaller swings, not in
+more profit. That is much less than the study of ADR-0021 suggested (46 to 72 with
+1,000 units, 1 to 67 with half Kelly at 200). It let the cards of a skipped round be dealt
+as if the seat had played. At a real table a round watched uses fewer cards, so the poor
+stretches of a shoe last longer in rounds and good counts are a smaller share of them. The
+more others play, the less that matters. In 100,000,000 development rounds each, with 1,000 units and a
+fraction of 0.5 (seeds 184100001 to 184100006):
+
+| Other seats | SCORE, always betting | SCORE, sitting out | Rounds played |
+|---|---|---|---|
+| 1 | 47.8 ± 2.7 | 60.6 ± 3.1 | 30.5% |
+| 3 | 48.7 ± 2.7 | 65.6 ± 3.2 | 33.9% |
+| 5 | 51.1 ± 2.8 | 67.1 ± 3.2 | 34.8% |
 
 ---
 

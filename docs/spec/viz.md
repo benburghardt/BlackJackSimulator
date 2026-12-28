@@ -217,6 +217,7 @@ insurance bet. With a bankroll, the session and its round are shown too.
   on the table.
 - A seat with less than the minimum bet left is marked as ruined, and sits out
   until the next session (`FR-BET-006`).
+- A seat that sits out by choice says so, and is not marked as ruined (`FR-BET-016`).
 - The session and the full bankrolls show from a chunk's first screen, before
   the first card.
 - With unlimited funds, a seat shows what it has won since the chunk began.
@@ -247,7 +248,7 @@ session.
 - Its values can be read out with the mouse or the arrow keys.
 - Each session is a line of its own, starting at the full bankroll. A ruined
   seat's line ends there, and the rounds it sits out are marked. Both can be
-  read without color.
+  read without color. The line of a seat that sits out by choice goes on, level.
 - With unlimited funds it shows what the seat has won since the chunk began, as
   one line.
 - A line longer than the drawing is wide is thinned, keeping its highest and

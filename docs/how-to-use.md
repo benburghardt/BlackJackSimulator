@@ -242,6 +242,7 @@ included.
 | Does a player trained by a program beat basic strategy? | `experiments/trained_player.toml` |
 | Can a program also learn when to bet more? | `experiments/betting/trained_bets.toml`, and [chapter 17](#17-train-a-player-and-its-bets) |
 | How should I bet with a small bankroll? | `experiments/betting/trained_bets_200_units.toml`, and [which fraction to use](#which-fraction-for-which-bankroll) |
+| What is it worth to sit out the bad rounds? | `experiments/betting/sit_out.toml`, and [sitting rounds out](#sitting-rounds-out) |
 | How likely am I to go broke? | Any experiment with a `[bankroll]` ([chapter 8](#8-bets-and-bankrolls)) |
 | Can a program learn to play from data? | [Chapter 16](#16-the-notebook-and-the-learning-script) |
 
@@ -636,6 +637,7 @@ bjsim run my_bankroll.toml --out runs/my_bankroll
 |---|---|---|---|
 | `[betting]` | `min_bet`, `max_bet` | 1, 12 | The table limits, in units |
 | | `dollars_per_unit` | none | Show amounts in dollars too. It changes no result |
+| | `sit_out` | false | Let bettors [sit rounds out](#sitting-rounds-out) |
 | `[bankroll]` | `units` | 200 | Each seat's money at the start of a session |
 | | `session_rounds` | 500 | The most rounds a session lasts |
 
@@ -752,6 +754,69 @@ are simulated, and no way to earn money: see [chapter 17](#17-train-a-player-and
 
 `experiments/betting/trained_bets_200_units.toml` plays 200 units with two fractions and
 with the count spread.
+
+### Sitting rounds out
+
+A card counter has to bet the minimum in all the rounds where the casino has the edge.
+With `sit_out = true` in `[betting]` a seat may bet nothing instead. It gets no cards, but
+sees those of the others, so it goes on counting. The option is off by default.
+
+```toml
+# my_sit_out.toml
+[experiment]
+name = "my_sit_out"
+rounds = 1_000_000
+seed = 1
+
+[rules]
+surrender = "late"
+
+[betting]
+sit_out = true
+
+[bankroll]
+units = 200
+
+[[seats]]
+strategy = "strategies/trained_6d_s17.json"
+bettor = { type = "trained", model = "strategies/trained_6d_s17_bets.json", fraction = 2.5 }
+
+[[seats]]
+strategy = "basic_computed"        # flat bets: always plays
+```
+
+- **At least one seat must always play**, or the file is refused: with nobody betting, no
+  cards are dealt and the count never changes. A seat with flat bets does it. If all such
+  seats are ruined, the others have to bet until the session ends.
+- `kelly` and `trained` sit out when they expect no edge. For `spread`, `units = 0` sits
+  out below the first step: `{ type = "spread", units = 0, steps = [[1, 1], [2, 4], [3, 12]] }`.
+  Every other bettor plays all rounds.
+- **Mean net, N0 and SCORE are per round at the table**, rounds sat out included, because
+  they take time too. So you can compare them with a seat that always bets. The results
+  also say how many rounds were played and the net of those. That number is higher only
+  because the waiting is left out of it.
+
+What it is worth, for the trained player and bettor beside one other seat, with the rules
+above:
+
+| Starting units | `fraction` | Sits out | Net per 1,000 rounds at the table | Rounds played | SCORE | Losing sessions |
+|---|---|---|---|---|---|---|
+| 200 | 2.5 | no | +25.7 | 100% | 45.6 | 49% |
+| 200 | 2.5 | yes | +24.2 | 30% | 55.4 | 48% |
+| 200 | 1.5 | yes | +16.3 | 30% | 56.9 | 47% |
+| 1,000 | 0.5 | no | +26.4 | 100% | 48.6 | 45% |
+| 1,000 | 0.5 | yes | +24.4 | 30% | 56.8 | 44% |
+
+Sitting out makes the swings smaller; it does not win more. The bad stretches of a shoe last
+longer when fewer players use up its cards. So the result depends on how many others play.
+The recommended fractions [stay the same](#which-fraction-for-which-bankroll); a smaller one is
+calmer and wins less. [FR-BET-016](spec/bet.md#what-sitting-out-is-worth) has the intervals and
+the same test for a tuned count.
+
+**This is simulated, and not a way to make money.** Many casinos do not let players sit out
+rounds or join in the middle of a shoe. Where they do, a player who only bets when the
+count is high draws attention, and can be asked to leave. Nobody here plays a hand wrong,
+loses count or tires.
 
 ## 9. Sweeps: one experiment, many settings
 
@@ -922,6 +987,10 @@ cells have these meanings:
   at all. Do not rely on either number yet.
 - The session columns are empty: there was no bankroll.
 
+Where seats may [sit rounds out](#sitting-rounds-out), there are also the rounds played and
+sat out, their share, and the net per round played. All other results per round, in every
+sheet, are per round at the table.
+
 For example, `my_bankroll.toml` in [chapter 8](#8-bets-and-bankrolls) gave this
 row:
 
@@ -1030,7 +1099,9 @@ use most:
 | `initial_bet`, `net` | `bets` | The bet, and what the round won or lost in all, insurance included |
 | `bankroll_start`, `rounds_left`, `remaining_by_rank`, `tc_start` | `bets` | What a bettor may go by: its money, the session's remaining rounds, the unseen cards, the true count |
 
-A ruined player has no rows in `bets` until the next session. The chunk, round and
+A ruined player has no rows in `bets` until the next session. One who
+[sat out](#sitting-rounds-out) by choice has a row with a bet of 0, and none in the other
+tables. The chunk, round and
 seat columns join the three tables.
 
 **A round's result is the sum of its rows:** add `net` and `insurance_net` over
@@ -1309,7 +1380,8 @@ print((total + env.skipped_net) / (1000 + env.skipped_rounds))
 - `agent_seat` is the agent's seat number. `betting=` and `bankroll=` take the
   keys of those sections as dicts; `bankroll={}` turns sessions on with the
   defaults. The seat's `bettor` makes the bets. Oracles
-  cannot join.
+  cannot join. If it may [sit out](#sitting-rounds-out), `reset()` passes over those
+  rounds, and `sat_out_rounds` counts them.
 
 ### Gymnasium
 
@@ -1431,6 +1503,17 @@ because its rules allow late surrender.
 - Action `bjsim.gym.BET + n` (10 + n) bets n units; the other actions keep their
   codes. The mask covers both, and marks only bets within the table limits and the
   bankroll.
+- With `betting={"sit_out": True}` a bet of 0 is legal too: action `bjsim.gym.BET`
+  [sits the round out](#sitting-rounds-out), for a reward of 0. The agent then needs
+  another seat that always plays, or the environment is refused:
+
+  ```python
+  env = gymnasium.make("bjsim/Blackjack-v0", choose_bets=True, betting={"sit_out": True},
+                       seats=[{"strategy": "agent"}, {"strategy": "basic_computed"}])
+  ```
+
+  A round sat out is one of the session's rounds, so the episode ends even if the agent
+  only watches. The mask leaves the action out once the other seats are ruined.
 - At a bet, `decision_kind` is 4 and the features of the hand are 0. The agent sees
   what a card counter could: the unseen cards, the counts, and `bankroll_start`.
   All observations also have `min_bet`, `max_bet` and `rounds_left`, which counts
@@ -1721,7 +1804,7 @@ again**. It also asks if the file it found has changed since the run.
   turned up, and each seat with its strategy, money, bets, plays and results. ▸
   marks the seat that played last. `≠ Hit (chart: Stand)` means that a play
   departed from the seat's chart, on purpose or by mistake. `✕ Ruined` means
-  that the seat is broke.
+  that the seat is broke. Without it, "Sits this round out" was the seat's own choice.
 - **Bankroll,** below: a line of a seat's money. The first list picks the seat,
   the second **Whole chunk** or **Latest session**. Point at the line, or select
   it and use the arrow keys, Home and End, to read single rounds. ✕ marks a
@@ -1747,6 +1830,7 @@ Seats are numbered from 1 here.
 | `cannot read chart file ...` | The path starts from the folder you are in, not from the experiment file |
 | `... is not a multiple of bankroll.session_rounds = ...` | Use the value it suggests. It can be about `rounds` or `chunk_rounds` |
 | `kelly bets a share of the bankroll, so it needs a [bankroll]` | Add a `[bankroll]` section. The same goes for `trained` |
+| `sit_out = true lets seat ... bet nothing, but no other seat always plays` | Add a seat with flat bets, such as `strategy = "basic_computed"`, or remove `sit_out` ([why](#sitting-rounds-out)) |
 | `counter_ev adds columns to the decisions table, so it needs decisions` | Set `decisions = "parquet"` |
 | `needs a table it can predict` | `oracle_shoe` with `objective = "shoe"` cannot sit with `random`, `noisy` or `explore` |
 | `the [sweep] of this experiment varies rules....` | `strategy compute` and `diff` need one set of rules. Put it in a file of its own, such as one line `decks = 2`, and give that to `--rules` |

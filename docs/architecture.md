@@ -196,7 +196,7 @@ The webview hands over a file's name and text, never its location. That is why
 relative chart paths are searched for, from the app's folder upwards, or in a
 folder the user gives (`FR-VIZ-012`).
 
-Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0008](decisions/0008-bankroll-as-independent-sessions.md), [ADR-0009](decisions/0009-oracle-shoe-objective-and-counter-split-ev.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md), [ADR-0016](decisions/0016-trained-player-from-counter-evs.md), [ADR-0017](decisions/0017-illegal-plays-stop-the-run.md), [ADR-0018](decisions/0018-manifest-records-settings-files-and-rows.md), [ADR-0019](decisions/0019-bets-from-a-learned-edge-and-variance.md), [ADR-0020](decisions/0020-a-session-is-the-episode-when-an-agent-bets.md), [ADR-0021](decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md)
+Decisions: [ADR-0001](decisions/0001-state-machine-round-engine.md), [ADR-0002](decisions/0002-split-ev-approximation.md), [ADR-0003](decisions/0003-shoe-exhaustion-reshuffles-discards.md), [ADR-0004](decisions/0004-sweep-expansion-and-seeding.md), [ADR-0005](decisions/0005-tauri-visualizer-placement.md), [ADR-0006](decisions/0006-visualizer-view-rebuilt-from-events.md), [ADR-0007](decisions/0007-replay-by-regeneration.md), [ADR-0008](decisions/0008-bankroll-as-independent-sessions.md), [ADR-0009](decisions/0009-oracle-shoe-objective-and-counter-split-ev.md), [ADR-0010](decisions/0010-limits-of-the-ev-approximation.md), [ADR-0011](decisions/0011-oracle-plans-over-exact-money.md), [ADR-0012](decisions/0012-chart-cells-from-events-and-seat-charts.md), [ADR-0013](decisions/0013-learning-from-the-decisions-table.md), [ADR-0014](decisions/0014-chunk-seeds-hash-the-master-seed.md), [ADR-0015](decisions/0015-bankrolls-from-session-start-events.md), [ADR-0016](decisions/0016-trained-player-from-counter-evs.md), [ADR-0017](decisions/0017-illegal-plays-stop-the-run.md), [ADR-0018](decisions/0018-manifest-records-settings-files-and-rows.md), [ADR-0019](decisions/0019-bets-from-a-learned-edge-and-variance.md), [ADR-0020](decisions/0020-a-session-is-the-episode-when-an-agent-bets.md), [ADR-0021](decisions/0021-small-bankrolls-use-a-larger-kelly-fraction.md), [ADR-0022](decisions/0022-sitting-out-needs-a-seat-that-always-plays.md)
 
 ## Key flows
 
@@ -229,7 +229,8 @@ Every driver (`run_chunk`, `LiveTable`, `AgentEnv`) deals through `Betting`:
    chooses its bets, it asks here, showing what a bettor would see (`FR-RUN-021`)
 3. `begin_round` asks the bettor of every seat that has not chosen its bet, moves
    the bets into the table limits and the bankroll, and deals. A ruined seat gets
-   an empty stake: no hands, no cards
+   an empty stake: no hands, no cards. One that sits out by choice gets the same, but
+   with its bankroll on it, which is how everything downstream tells the two apart
 4. `round_ended` settles the bankrolls and reports whether the session is over
 
 The engine holds each seat's bet and what is left behind it during a round, so
@@ -239,6 +240,14 @@ the table copies oracles look ahead with know what a seat can afford.
 after a number of deals. When every seat is ruined that count jumps to the end
 of the session, which keeps the number of sessions per chunk fixed
 ([ADR-0008](decisions/0008-bankroll-as-independent-sessions.md)).
+
+**Non-obvious:** A round without cards never happens: `Betting` refuses a table where
+nobody always plays, and lets seats sit out only while such a seat has money
+([ADR-0022](decisions/0022-sitting-out-needs-a-seat-that-always-plays.md)). An agent
+that chooses its bets counts as one that may sit out.
+
+**Non-obvious:** `SeatAccumulator::net` holds rounds played. Reports go through
+`table_net()` and `table_rounds()`, which add those sat out.
 
 **Non-obvious:** Bankrolls are rounded to a tenth of a unit after each round,
 the finest amount a 6:5 payout on whole units gives. Otherwise float error
@@ -253,7 +262,7 @@ interval; risk of ruin is a share, with a Wilson interval.
 the other seats are not. `AgentEnv` plays them on to the session's end when the next
 one is asked for, so that its shoes stay those of a run.
 
-Requirements: `FR-BET-001`..`FR-BET-009`, `FR-BET-011`, `NFR-BET-001`, `FR-RUN-021`
+Requirements: `FR-BET-001`..`FR-BET-009`, `FR-BET-011`, `FR-BET-015`, `FR-BET-016`, `NFR-BET-001`, `FR-RUN-021`, `FR-RUN-022`
 
 ### Split flow
 

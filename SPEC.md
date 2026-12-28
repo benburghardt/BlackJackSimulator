@@ -406,6 +406,9 @@ round_ev = false             # add the perfect counter's EV of the next round to
 excel_summary = true
 events_jsonl_rounds = 0
 
+[betting]                     # optional, like [bankroll]: docs/spec/bet.md
+sit_out = false              # true: bettors may sit rounds out
+
 [sweep]                       # optional: cartesian product over rules.*, betting.*, bankroll.* and seats[i].params.* keys
 "rules.decks" = [1, 2, 6, 8]
 "rules.dealer_hits_soft_17" = [false, true]
@@ -522,11 +525,11 @@ Generated from the streaming aggregates. One workbook per run, and a single work
 | Sheet | Contents |
 |---|---|
 | `Overview` | Per seat and strategy: rounds, hands, total wagered, net, **return per initial bet** and **return per unit wagered**, standard deviation, 95% CI, win/push/loss/blackjack/bust/surrender rates, double and split frequencies, agreement rate with `book_card` and `basic_computed` |
-| `Betting` | Per seat: mean initial bet, return per initial bet, N0, SCORE, and the bankroll sessions' risk of ruin and drawdown, with CIs |
+| `Betting` | Per seat: mean initial bet, return per initial bet, N0, SCORE, and the bankroll sessions' risk of ruin and drawdown, with CIs. Where seats may sit out, also the rounds played and sat out (`FR-BET-016`) |
 | `Compare` | Pairwise differences in return per initial bet between seats, with CIs. A cell shows "not significant" when the CI includes 0. |
 | `EV_seat<i>_<strategy>` | **A grid in the card's own layout** (rows = hand classes, columns = 2…A) of mean net and n for each cell, with green–red conditional formatting. |
 | `ActionEV_s<i>_<strategy>` | For `explore` seats, the EV ± CI of each action in each cell, the best action, and whether it matches each chart. This is the empirical basic-strategy check. |
-| `Count_buckets` | Return per initial bet and mean bet by true-count bucket per strategy. |
+| `Count_buckets` | Return per initial bet and mean bet by true-count bucket per strategy, and rounds sat out where seats may. |
 | `Sweep` | One row per sweep point: varied parameters and the key metrics per seat. |
 | `Config` | The resolved manifest. |
 
@@ -545,9 +548,9 @@ What a seat knew when it bet, and how the round went (`FR-IO-030`). Written to `
 | `rounds_left` | u32 | feature | Rounds the session can still last, this one included. Null without a bankroll |
 | `rc_start`, `tc_start`, `cards_remaining_start`, `penetration_start` | as in `hands` | feature | |
 | `remaining_by_rank` | fixed list\<u16\>[10] | feature | Unseen cards by value before the deal, ace first. The burn card counts as unseen |
-| `seats_active` | u8 | feature | Seats that bet |
+| `seats_active` | u8 | feature | Seats that bet more than 0 |
 | `strategy_id` | string | action | Who plays the round. The bettor is in the manifest's `params` |
-| `initial_bet` | f32 | action | The bet |
+| `initial_bet` | f32 | action | The bet. 0 for a round sat out by choice (`FR-BET-015`) |
 | `round_ev` | f32 | reference | What the round is worth to the perfect counter before its deal, per initial bet. Null unless `round_ev` is on |
 | `net` | f32 | outcome | The seat's net of the round, with splits, doubles and insurance |
 
