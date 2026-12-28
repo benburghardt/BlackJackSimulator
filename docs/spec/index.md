@@ -180,5 +180,5 @@ What the system must do. For how to use it, see the
 | `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions, and with `choose_bets=True` on bets | `FR-RUN-017`, `FR-RUN-021`, `FR-RUN-022` |
 | `python notebooks/train_player.py -o MODEL` / `--exam MODEL` | Train a player, or test one | `FR-STRAT-027`, `FR-STRAT-031` |
-| `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` / `--tuned MODEL` / `--fractions MODEL` / `--sit-out MODEL` | Train a bettor, test it, or compare its bets | `FR-BET-012`, `FR-BET-014`, `FR-BET-016` |
+| `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` / `--tuned MODEL` / `--fractions MODEL` / `--sit-out MODEL` / `--table-sizes MODEL` | Train a bettor, test it, or compare its bets | `FR-BET-012`, `FR-BET-014`, `FR-BET-016` |
 | `cargo tauri dev` (in `crates/bj-viz`)        | Visualizer: play a live table, a run or an event log | `FR-VIZ-001`..`013` |

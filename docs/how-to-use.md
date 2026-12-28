@@ -807,8 +807,19 @@ above:
 | 1,000 | 0.5 | no | +26.4 | 100% | 48.6 | 45% |
 | 1,000 | 0.5 | yes | +24.4 | 30% | 56.8 | 44% |
 
-Sitting out makes the swings smaller; it does not win more. The bad stretches of a shoe last
-longer when fewer players use up its cards. So the result depends on how many others play.
+Here sitting out makes the swings smaller but wins slightly less. That depends on how many
+others play, because the bad stretches of a shoe last longer when fewer players use up its
+cards. With 200 units, `fraction = 2.5` and always betting against sitting out, a separate
+test gave these nets per 1,000 rounds at the table:
+
+| Other seats | Always betting | Sitting out |
+|---|---|---|
+| 1 | +25.6 | +24.1 |
+| 3 | +25.9 | +27.7 |
+| 5 | +26.3 | +29.2 |
+
+It also wins more, even beside one other seat, where the bets otherwise hardly leave the
+minimum, as at 200 units with `fraction = 0.5`.
 The recommended fractions [stay the same](#which-fraction-for-which-bankroll); a smaller one is
 calmer and wins less. [FR-BET-016](spec/bet.md#what-sitting-out-is-worth) has the intervals and
 the same test for a tuned count.

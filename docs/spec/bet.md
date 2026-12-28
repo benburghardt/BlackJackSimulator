@@ -613,20 +613,32 @@ edge fitted in `FR-BET-014`:
 | 1,000 | Tuned, 0.5 | no | +24.41 ± 0.23 | the same | 100% | 2.06 | 42.9 ± 0.8 | 0.0000% (0.0002%) | 44.88% ± 0.15% |
 | 1,000 | Tuned, 0.5 | yes | +22.74 ± 0.20 | +75.94 ± 0.66 | 30.0% | 3.71 | 51.4 ± 0.9 | 0.0000% (0.0002%) | 44.10% ± 0.15% |
 
-At the recommended fractions sitting out raises SCORE by 8 to 10 points, and *lowers* the net
-per round at the table by 1.3 to 2.1 units per 1,000: the gain is in smaller swings, not in
-more profit. That is much less than the study of ADR-0021 suggested (46 to 72 with
-1,000 units, 1 to 67 with half Kelly at 200). It let the cards of a skipped round be dealt
-as if the seat had played. At a real table a round watched uses fewer cards, so the poor
-stretches of a shoe last longer in rounds and good counts are a smaller share of them. The
-more others play, the less that matters. In 100,000,000 development rounds each, with 1,000 units and a
-fraction of 0.5 (seeds 184100001 to 184100006):
+Beside one other seat and at the recommended fractions, sitting out raises SCORE by 8 to 10
+points and lowers the net per round at the table by 1.3 to 2.1 units per 1,000: there the
+gain is only in smaller swings. Where the bets hardly leave the minimum, as with half Kelly
+at 200 units, it raises the net too.
 
-| Other seats | SCORE, always betting | SCORE, sitting out | Rounds played |
-|---|---|---|---|
-| 1 | 47.8 ± 2.7 | 60.6 ± 3.1 | 30.5% |
-| 3 | 48.7 ± 2.7 | 65.6 ± 3.2 | 33.9% |
-| 5 | 51.1 ± 2.8 | 67.1 ± 3.2 | 34.8% |
+**How many others play decides whether it wins more.** A round watched uses fewer cards than
+one played, so the poor stretches of a shoe last longer in rounds and good counts are a
+smaller share of them. The more others play, the less that matters. `python
+notebooks/train_bettor.py --table-sizes FILE --full` measures it with the same player, rules,
+limits and sessions, beside 1, 3 or 5 of the flat `basic_computed` seats. It is a later run of its own, so
+its rows for one other seat differ from those above by chance. Sizes and seeds were
+fixed before the runs: 500,000,000 rounds for each row and case, seeds 195200001 to
+195200012. It was run once, and there is nothing to pass. Net is per 1,000 rounds at the
+table, with 95% intervals:
+
+| Units, `fraction` | Other seats | Net, always betting | Net, sitting out | Difference | SCORE, always betting | SCORE, sitting out | Rounds played |
+|---|---|---|---|---|---|---|---|
+| 200, 2.5 | 1 | +25.60 ± 0.34 | +24.10 ± 0.29 | −1.51 ± 0.45 | 45.3 ± 1.2 | 55.0 ± 1.3 | 30.5% |
+| 200, 2.5 | 3 | +25.91 ± 0.34 | +27.66 ± 0.31 | +1.75 ± 0.46 | 46.4 ± 1.2 | 63.7 ± 1.4 | 33.9% |
+| 200, 2.5 | 5 | +26.26 ± 0.34 | +29.23 ± 0.32 | +2.97 ± 0.47 | 47.7 ± 1.2 | 68.4 ± 1.5 | 34.8% |
+| 1,000, 0.5 | 1 | +26.28 ± 0.33 | +24.48 ± 0.28 | −1.80 ± 0.44 | 48.1 ± 1.2 | 57.4 ± 1.3 | 30.5% |
+| 1,000, 0.5 | 3 | +26.59 ± 0.33 | +27.55 ± 0.30 | +0.96 ± 0.45 | 49.5 ± 1.2 | 64.4 ± 1.4 | 33.9% |
+| 1,000, 0.5 | 5 | +27.31 ± 0.33 | +29.31 ± 0.31 | +2.01 ± 0.45 | 52.4 ± 1.3 | 70.4 ± 1.5 | 34.8% |
+
+This is also why the study of ADR-0021 suggested more (46 to 72 with 1,000 units): it let the
+cards of a skipped round be dealt as if the seat had played.
 
 ---
 
