@@ -127,17 +127,17 @@ every strategy, oracles included.
 **Status:** active
 
 Each chunk writes its own file per table and format:
-`hands/part-{chunk_idx:06}.parquet` and `decisions/part-{chunk_idx:06}.parquet`,
-or `.csv` files in `hands_csv/` and `decisions_csv/`.
+`part-{chunk_idx:06}.parquet` in `hands/`, `decisions/` and `bets/`, or `.csv`
+files in `hands_csv/`, `decisions_csv/` and `bets_csv/`.
 
 **Constraints:**
 - A directory holds files of one format, so `pandas.read_parquet("hands/")`
   works when both formats are written.
 - A sweep's points each have their own directories. In Python,
-  `RunResult.hands_files` and `decisions_files` list the files of all points.
+  `RunResult.hands_files`, `decisions_files` and `bets_files` list the files of all points.
 
-**Acceptance:** With both formats on, each of the four directories has one file
-per chunk and reads as one dataset.
+**Acceptance:** With both formats on, each table's two directories have one file
+per chunk and each reads as one dataset.
 
 ### FR-IO-007 — book_action reference column from book_card chart
 
@@ -494,7 +494,7 @@ perfect counter's results.
 
 **Status:** active
 
-When `output.hands = "none"` and `output.decisions = "none"`, no `RoundCollector`
+When `hands`, `decisions` and `bets` in `[output]` are all `"none"`, no `RoundCollector`
 is created and the chunk loop runs the same code path as M3. The `Option` check
 compiles to a branch-free path.
 

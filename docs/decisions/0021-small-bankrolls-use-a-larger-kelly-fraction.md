@@ -1,6 +1,6 @@
 # ADR-0021 — Small bankrolls use a larger Kelly fraction, not another bettor
 
-**Status:** accepted
+**Status:** accepted; its open question, sitting out, is settled in [ADR-0022](0022-sitting-out-needs-a-seat-that-always-plays.md)
 **Date:** 2026-12-27
 **Requirements:** FR-BET-013, FR-BET-014
 

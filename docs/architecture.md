@@ -6,8 +6,8 @@ bjsim is a Rust workspace. `bj-core` implements a deterministic blackjack
 round engine as a resumable state machine. `bj-strategy` provides the
 `Strategy` trait, chart loading/compilation, and built-in strategies.
 `bj-sim` provides the experiment runner with chunked parallelism and streaming
-aggregation. `bj-io` provides Parquet/CSV writers for per-hand and per-decision
-data, the Excel workbook, and the shared run-with-output path (`run`).
+aggregation. `bj-io` provides Parquet/CSV writers for the hands, decisions and
+bets tables, the Excel workbook, and the shared run-with-output path (`run`).
 `bj-cli` provides the `bjsim` binary and `bj-py` the `bjsim` Python package;
 both are thin layers over `bj_io::run` (and, for `Env`, `bj_sim::env`).
 `bj-viz` is the Phase 2 Tauri visualizer, a thin layer over `bj_sim::replay`;
@@ -27,7 +27,7 @@ it is outside the default build ([ADR-0005](decisions/0005-tauri-visualizer-plac
 ┌──────────▼───────────────────────────────────┐
 │                  bj-io                       │
 │                                              │
-│  Arrow schemas (hands, decisions)            │
+│  Arrow schemas (hands, decisions, bets)      │
 │  Parquet writer (zstd)                       │
 │  CSV writer                                  │
 │  Excel summary writer (rust_xlsxwriter)      │
@@ -293,7 +293,7 @@ Requirements: `FR-ENGINE-007` (split rules are configurable)
    workbook once all points finish
 
 When output is enabled, each chunk also creates a `RoundCollector` that
-captures `HandRow` and `DecisionRow` data during the round loop. After the
+captures `HandRow`, `DecisionRow` and `BetRow` data during the round loop. After the
 chunk completes, a callback writes the rows to Parquet/CSV files. The callback
 is built by `bj_io::run`, keeping `bj-sim` independent of I/O format details.
 

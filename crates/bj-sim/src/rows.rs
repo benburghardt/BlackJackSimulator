@@ -1,4 +1,4 @@
-//! Row structs for per-hand and per-decision data output. [FR-IO-001] [FR-IO-002]
+//! Row structs for per-hand, per-decision and per-bet data output. [FR-IO-001] [FR-IO-002]
 
 use std::sync::Arc;
 

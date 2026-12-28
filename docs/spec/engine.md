@@ -306,7 +306,7 @@ the oracle strategies that clone the table to explore alternatives.
 ## Out of scope
 
 - Strategy logic — lives in `STRAT` domain
-- I/O and output formats — lives in `RUN` domain
+- I/O and output formats — lives in `IO` domain
 - Choosing bets, and bankrolls: domain `BET`, see [bet.md](bet.md)
 - Continuous shuffling machine — not planned
 - A setting that costs one bet in total when the dealer beats both hands of a

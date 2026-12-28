@@ -10,7 +10,7 @@ What the system must do. For how to use it, see the
 | ---------- | --------------------------------------------------------------------------------- | --------------------- | ----------------- |
 | `ENGINE` | Cards, shoe, hands, round state machine, rules, settlement, events                | [engine.md](engine.md) | `FR-ENGINE-013` |
 | `STRAT`  | Strategy trait, chart loading, built-in strategies, EV calculator, oracles, trained players | [strat.md](strat.md)   | `FR-STRAT-032`  |
-| `RUN`    | Experiment runner, parallelism, aggregation, output formats, CLI, Python bindings | [run.md](run.md)       | `FR-RUN-023`    |
+| `RUN`    | Experiment runner, parallelism, aggregation, sweeps, CLI, Python bindings         | [run.md](run.md)       | `FR-RUN-023`    |
 | `IO`     | Parquet/CSV/Excel writers, per-round data output, event log, replay, summary workbook | [io.md](io.md)         | `FR-IO-031`     |
 | `VIZ`    | Phase 2 desktop visualizer: live tables, replaying runs and event logs            | [viz.md](viz.md)       | `FR-VIZ-014`     |
 | `BET`    | Bettors, table limits, bankroll sessions, risk results                              | [bet.md](bet.md)       | `FR-BET-017`     |
@@ -171,13 +171,13 @@ What the system must do. For how to use it, see the
 | ----------------------------------------------- | ------------------------------------- | ---------------- |
 | `bjsim run <experiment.toml>`                 | Run a simulation or sweep             | `FR-RUN-008`, `FR-RUN-009`..`011`, `FR-RUN-020`, `FR-IO-016` |
 | `bjsim replay --run DIR --chunk K --round R`  | Replay a specific round               | `FR-IO-005`    |
-| `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-*`   |
-| `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-*`   |
-| `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-*`   |
+| `bjsim strategy show <id\|path>`               | Print a strategy chart                | `FR-STRAT-009` |
+| `bjsim strategy compute --rules <rules.toml>` | Generate basic strategy chart         | `FR-STRAT-013` |
+| `bjsim strategy diff <a> <b>`                 | Show cells that differ between charts | `FR-STRAT-014` |
 | `bjsim validate <experiment.toml>`            | Check an experiment without simulating | `FR-RUN-015` |
 | `bjsim bench [--strategy id]`                 | Measure rounds per second | `FR-RUN-016` |
 | `bjsim.run(path, rounds=, seed=, threads=, out=, progress=)` (Python) | Run from a notebook          | `FR-RUN-012`   |
-| `bjsim.Env(rules=, seats=, seed=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
+| `bjsim.Env(rules=, seats=, seed=, betting=, bankroll=)` (Python)   | Step an agent seat (`reset`/`step`)   | `FR-RUN-013`   |
 | `gymnasium.make("bjsim/Blackjack-v0")` (Python, after `import bjsim.gym`) | Train an agent on playing decisions, and with `choose_bets=True` on bets | `FR-RUN-017`, `FR-RUN-021`, `FR-RUN-022` |
 | `python notebooks/train_player.py -o MODEL` / `--exam MODEL` | Train a player, or test one | `FR-STRAT-027`, `FR-STRAT-031` |
 | `python notebooks/train_bettor.py -o MODEL` / `--exam MODEL` / `--tuned MODEL` / `--fractions MODEL` / `--sit-out MODEL` / `--table-sizes MODEL` | Train a bettor, test it, or compare its bets | `FR-BET-012`, `FR-BET-014`, `FR-BET-016` |

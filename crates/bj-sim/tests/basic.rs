@@ -113,7 +113,7 @@ strategy = "book_card"
 }
 
 /// When a second ace on a split ace may only be split or stood on, no strategy
-/// answers with an illegal hit. The table checks this with a debug assertion.
+/// answers with an illegal hit. The table refuses one (`FR-ENGINE-012`).
 /// [FR-ENGINE-007]
 #[test]
 fn every_strategy_plays_legally_when_only_resplitting_aces() {

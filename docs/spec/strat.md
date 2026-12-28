@@ -1,7 +1,7 @@
 # Strategy Specification
 
 **Domain code:** `STRAT`
-**Owns:** Strategy trait, chart loading and compilation, built-in strategies, EV calculator, oracles.
+**Owns:** Strategy trait, chart loading and compilation, built-in strategies, EV calculator, oracles, trained players.
 **Related:** [SPEC.md](../../SPEC.md) §6–7
 
 ## Context
@@ -12,44 +12,6 @@ trait so the engine is agnostic to their complexity. Chart strategies are
 defined as TOML files and compiled to flat lookup tables at load time.
 
 ## Requirements
-
-| ID | Summary | Status |
-|---|---|---|
-| `FR-STRAT-001` | Strategy trait with decide/insurance/even_money/privileges/on_event | active |
-| `FR-STRAT-002` | Chart TOML format with hard/soft/pairs tables and cell codes | active |
-| `FR-STRAT-003` | Charts compile to flat lookup; no hashing in hot path | active |
-| `FR-STRAT-004` | book_card.toml transcription of SPEC §6.3 | active |
-| `FR-STRAT-005` | DealerMimic: hit below 17, never doubles/splits/surrenders | active |
-| `FR-STRAT-006` | RandomStrategy: uniform over legal actions | active |
-| `FR-STRAT-007` | NoisyStrategy: error_rate probability of random other action | active |
-| `FR-STRAT-008` | ExploreStrategy: first play on the original hand random, then follows base | active |
-| `FR-STRAT-009` | bjsim strategy show prints chart grid | active |
-| `NFR-STRAT-001` | CloneBox enables Box<dyn Strategy> cloning for oracle look-ahead | active |
-| `FR-STRAT-010` | EV calculator: exact dealer outcome distribution with S17/H17, peek conditioning | active |
-| `FR-STRAT-011` | EV calculator: player action EVs (stand, hit, double, surrender, split) | active |
-| `FR-STRAT-012` | `basic_computed` generates a total-dependent chart cached by rules hash | active |
-| `FR-STRAT-013` | `strategy compute` CLI serializes computed chart to TOML | active |
-| `FR-STRAT-014` | `strategy diff` CLI shows cell differences between two charts | active |
-| `NFR-STRAT-002` | Memoized by (composition, dealer/player state); chart computed once per rules hash | active |
-| `FR-STRAT-015` | oracle_hole: sees hole card, picks highest-EV action per known dealer hand | active |
-| `FR-STRAT-016` | oracle_shoe: brute-force tree search over own decisions via table cloning | active |
-| `NFR-STRAT-003` | Privilege wiring: populate hole_card for HOLE_CARD, pass context for SHOE_ORDER | active |
-| `NFR-STRAT-004` | EV calculator and generated charts are validated against simulation | active |
-| `FR-STRAT-017` | Each seat can set insurance to never, always or a probability | active |
-| `FR-STRAT-018` | explore scope is the first decision or every decision | active |
-| `FR-STRAT-019` | random takes insurance half the time unless told otherwise | active |
-| `FR-STRAT-020` | dealer_mimic follows the table's soft-17 rule unless told otherwise | active |
-| `FR-STRAT-021` | noisy and explore can configure their base strategy | active |
-| `FR-STRAT-022` | A chart used under rules it does not apply to gives a warning | active |
-| `FR-STRAT-023` | Loading a chart reports the rows filled in by default | active |
-| `FR-STRAT-024` | Illustrious 18: play deviates from basic strategy by the Hi-Lo true count | active |
-| `FR-STRAT-025` | Whole-shoe oracle plays the best game for a known card order | active |
-| `FR-STRAT-026` | Perfect counter plays by the exact composition of the unseen cards | active |
-| `FR-STRAT-027` | A trainer script learns a player from the perfect counter's EVs | active |
-| `FR-STRAT-028` | A trained model is one plain file that says what it was trained for | active |
-| `FR-STRAT-029` | A trained model file plays as a strategy | active |
-| `FR-STRAT-030` | A run records the model it played, and replays only with that one | active |
-| `FR-STRAT-031` | The trained player plays almost as well as the perfect counter | active |
 
 ### FR-STRAT-001 — Strategy trait with decide/insurance/even_money/privileges/on_event
 
@@ -77,7 +39,8 @@ corresponding to dealer up-cards 2–T, A.
 
 Cell codes: `H` (hit), `S` (stand), `Dh`/`D` (double else hit), `Ds` (double
 else stand), `P` (split), `Ph` (split if DAS else hit), `Rh` (surrender else
-hit), `Rs` (surrender else stand), `Rp` (surrender else split else hit).
+hit), `Rs` (surrender else stand), `Rp` (surrender else split). A
+pair that cannot be split is played by its total (`FR-STRAT-003`).
 
 Codes are resolved against `AllowedActions` at decide() time, handling rule
 variations without per-rule pre-compilation.

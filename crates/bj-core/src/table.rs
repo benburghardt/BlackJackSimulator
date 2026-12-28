@@ -463,7 +463,7 @@ impl Table {
             SurrenderRule::EarlyAll => {
                 return self.enter_early_surrender(0, obs);
             }
-            // Dealer shows ace → skip early surrender, go to insurance.
+            // Against an ace there is no offer; insurance comes next.
             SurrenderRule::EarlyExceptAce if dealer_up.value() != 1 => {
                 return self.enter_early_surrender(0, obs);
             }
