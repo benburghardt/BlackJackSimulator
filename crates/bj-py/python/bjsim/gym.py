@@ -15,6 +15,7 @@ repository root.
 from __future__ import annotations
 
 import json
+import operator
 from typing import Any, Optional
 
 import numpy as np
@@ -223,9 +224,9 @@ class BlackjackEnv(gymnasium.Env):
     def step(self, action):
         if self._table is None:
             raise gymnasium.error.ResetNeeded("call reset() before step()")
-        action = int(action)
         if self._choose_bets:
             return self._session_step(action)
+        action = int(action)
         if not 0 <= action < NUM_ACTIONS:
             raise ValueError(f"action {action} is not a code from 0 to {NUM_ACTIONS - 1}")
         raw, net, done, info = self._table.answer(action)
@@ -242,8 +243,12 @@ class BlackjackEnv(gymnasium.Env):
             for name, space in self.observation_space.items()
         }
 
-    def _session_step(self, action: int):
+    def _session_step(self, action):
         """[FR-RUN-021]"""
+        try:
+            action = operator.index(action)  # `int` would make a bet of 2.9 units one of 2
+        except TypeError:
+            raise TypeError(f"action {action!r} is not an integer") from None
         if not 0 <= action < self.action_space.n:
             raise ValueError(f"action {action} is not a code from 0 to {self.action_space.n - 1}")
         table = self._table

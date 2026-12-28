@@ -194,8 +194,16 @@ impl AgentEnv {
                 "the agent chooses its bets, so its seat cannot have a 'bettor' as well".into(),
             ));
         }
-        if !self.betting.has_bankroll() {
+        let Some(bankroll) = self.betting.bankroll_config() else {
             return Err(SimError::Config("an agent that chooses its bets needs a bankroll".into()));
+        };
+        // The agent is told the rounds left, as a `u32`.
+        if bankroll.session_rounds > u32::MAX as u64 {
+            return Err(SimError::Config(format!(
+                "bankroll: session_rounds must be at most {} for an agent that chooses its bets, got {}",
+                u32::MAX,
+                bankroll.session_rounds
+            )));
         }
         self.asks_bets = true;
         Ok(self)
@@ -665,7 +673,7 @@ mod tests {
 
     /// [FR-RUN-021]
     #[test]
-    fn choosing_bets_needs_a_bankroll_and_no_bettor() {
+    fn choosing_bets_needs_a_bankroll_of_countable_rounds_and_no_bettor() {
         let with = |params: &[(&str, &str)], bankroll| {
             let mut agent = seat("agent");
             agent.params.extend(params.iter().map(|(k, v)| (k.to_string(), toml::Value::String(v.to_string()))));
@@ -677,6 +685,11 @@ mod tests {
         assert!(with(&[], bankroll).is_none());
         assert!(with(&[], None).unwrap().to_string().contains("bankroll"));
         assert!(with(&[("bettor", "spread")], bankroll).unwrap().to_string().contains("bettor"));
+        // Its rounds left must fit what the agent is told.
+        let rounds = |session_rounds| Some(crate::BankrollConfig { session_rounds, ..Default::default() });
+        assert!(with(&[], rounds(u32::MAX as u64)).is_none());
+        let error = with(&[], rounds(1 << 32)).unwrap().to_string();
+        assert!(error.contains("session_rounds must be at most 4294967295"), "{error}");
     }
 
     #[test]
