@@ -137,7 +137,7 @@ The words in brackets are optional extras:
 
 | Extra | For |
 |---|---|
-| `parquet` | Reading the `hands` and `decisions` tables |
+| `parquet` | Reading the `hands`, `decisions` and `bets` tables |
 | `gym` | `bjsim.gym`, the Gymnasium environment |
 | `notebook` | The notebook in `notebooks/`, with Jupyter and matplotlib |
 
@@ -377,7 +377,7 @@ Without this section a run only prints its results.
 | `sample_every` | 1 | Write only every Nth round to the tables. The summary always uses all rounds |
 | `events_jsonl_rounds` | 0 | Like `--events` |
 | `counter_ev` | false | Add what a perfect card counter expects from each action to `decisions`. Slow |
-| `round_ev` | false | Add what a perfect card counter expects of the round about to be dealt to `bets`. Very slow: use a `sample_every` of 20 or more |
+| `round_ev` | false | Add what a perfect card counter expects of the round about to be dealt to `bets`. Very slow: use a `sample_every` of 20 or more. Not with `hole_card = "enhc"` or early surrender |
 
 *Parquet* is a compact table format that Python reads quickly. *CSV* opens
 anywhere but is about ten times as large; [SPEC.md](../SPEC.md) §9.3 has sizes.
@@ -462,7 +462,8 @@ excel_summary = true
 
 Limits of `oracle_shoe`: only one may sit at a table. With `objective = "shoe"`
 the other seats must play predictably, so no `random`, `noisy` or `explore`, and
-no `insurance = { p = ... }`. `round_cost` and `choose_bets` are errors without
+no `insurance = { p = ... }`, and with `sit_out = true` no bettor that
+may [sit out](#sitting-rounds-out). `round_cost` and `choose_bets` are errors without
 `objective = "shoe"`.
 With a bankroll as well, it must be alone, with flat bets or `choose_bets`, and
 without `round_cost`.
@@ -1094,11 +1095,11 @@ use most:
 
 | Column | Table | Meaning |
 |---|---|---|
-| `chunk_id`, `round_in_chunk`, `seat` | both | Which round and player. Together they name one player's round |
-| `config_id` | both | The sweep point |
-| `session_in_chunk`, `round_in_session` | both, `hands` | The session, and the round within it. Empty without a bankroll |
+| `chunk_id`, `round_in_chunk`, `seat` | all | Which round and player. Together they name one player's round |
+| `config_id` | all | The sweep point |
+| `session_in_chunk`, `round_in_session` | all; the second not in `decisions` | The session, and the round within it. Empty without a bankroll |
 | `net`, `insurance_net` | `hands` | Units won by the hand, and by insurance. Insurance is on the first hand only |
-| `initial_bet`, `bankroll_start` | both | Known before the deal |
+| `initial_bet`, `bankroll_start` | all | Known before the deal |
 | `tc_start` | `hands` | True count before the deal |
 | `start_class`, `actions`, `outcome` | `hands` | The starting hand, the plays as letters (`"HHS"`), how it ended |
 | `p_total`, `p_soft`, `p_pair`, `dealer_up` | `decisions` | The situation |
@@ -1434,7 +1435,10 @@ print(total / rounds)
   round is an episode. At its end `info` has what it has in `bjsim.Env`, and `net`
   in units and `initial_bet`. The last observation is all zeros.
 - `seats`, `betting` and `bankroll` work as for `bjsim.Env`.
-- Bets are made by the seat's `bettor`, unless you let the agent choose them.
+- Bets are made by the seat's `bettor`, unless you let the agent choose them. Where
+  that bettor may [sit out](#sitting-rounds-out), `reset` passes over those rounds and
+  `info["sat_out_rounds"]` counts them. Add them to the rounds for an average per
+  round at the table.
 
 ### Let the agent choose its bets
 
@@ -1661,9 +1665,11 @@ they vary. It needs the shipped trained player, whose results it uses:
 .venv/Scripts/python notebooks/train_bettor.py --exam my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --tuned my_bets.json
 .venv/Scripts/python notebooks/train_bettor.py --fractions my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --sit-out my_bets.json
+.venv/Scripts/python notebooks/train_bettor.py --table-sizes my_bets.json
 ```
 
-Each takes about five minutes on a fast computer. The last lines of the training say
+The first four take about five minutes each on a fast computer. The last lines of the training say
 how much of the value's rise and fall the model explains on other shoes; the Hi-Lo
 true count explains about 89%.
 
@@ -1685,6 +1691,8 @@ The test plays sessions of 500 rounds with 1,000 units and bets of 1 to 12:
 | `--exam FILE.json` | | Test this model instead |
 | `--tuned FILE.json` | | Compare this model with count bets tuned to its rules instead. Nothing to pass |
 | `--fractions FILE.json` | | Try this model with [other fractions and bankrolls](#which-fraction-for-which-bankroll) instead. Nothing to pass |
+| `--sit-out FILE.json` | | Compare this model and count bets with and without [sitting out](#sitting-rounds-out) instead. Nothing to pass |
+| `--table-sizes FILE.json` | | Try sitting out with this model beside 1, 3 and 5 other seats instead. Nothing to pass |
 | `--full` | off | The size of the shipped model (10 minutes), of its test or of a comparison (half an hour or more each) |
 
 SPEC [section 6.8](../SPEC.md) explains the file.
