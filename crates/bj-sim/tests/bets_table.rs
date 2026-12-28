@@ -95,12 +95,17 @@ fn the_other_tables_do_not_change_it_and_it_changes_nothing() {
     assert_eq!(text(&blank), text(&every));
 }
 
+/// The messages name the setting and the rule in its way. [FR-IO-030]
 #[test]
 fn round_values_need_the_table_and_rules_that_allow_them() {
     for (tables, output, why) in [
         ("", "round_ev = true", "needs `bets`"),
-        ("[rules]\nhole_card = 'enhc'", "bets = 'csv'\nround_ev = true", "us_peek"),
-        ("[rules]\nsurrender = 'early_all'", "bets = 'csv'\nround_ev = true", "early surrender"),
+        ("[rules]\nhole_card = 'enhc'", "bets = 'csv'\nround_ev = true",
+         "output: round_ev needs hole_card = \"us_peek\", but the rules have hole_card = \"enhc\""),
+        ("[rules]\nsurrender = 'early_all'", "bets = 'csv'\nround_ev = true",
+         "output: round_ev cannot be used with surrender = \"early_all\"; use \"late\" or \"none\""),
+        ("[rules]\nsurrender = 'early_except_ace'", "bets = 'csv'\nround_ev = true",
+         "output: round_ev cannot be used with surrender = \"early_except_ace\"; use \"late\" or \"none\""),
         ("", "bets = 'yes'", "expected parquet/csv/both/none"),
     ] {
         let error = config(tables, output).unwrap_err();
