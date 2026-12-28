@@ -33,7 +33,7 @@ PLAYER = ROOT / "strategies" / "trained_6d_s17.json"
 #: seed of each. A third as many starts are taken from tables of seven, whose shoes
 #: get deeper, and a tenth as many rounds. The exam's seeds belong to it alone: they
 #: were fixed before anything was trained.
-TRAINING = {"starts": 3_000, "seed": 163_900_000, "rounds": 5_000_000, "rounds_seed": 163_910_000}
+TRAINING = {"starts": 3_000, "seed": 163_800_000, "rounds": 5_000_000, "rounds_seed": 163_810_000}
 FULL_TRAINING = {"starts": 12_000, "seed": 163_000_000, "rounds": 40_000_000, "rounds_seed": 163_500_000}
 HELD_OUT = {"starts": 1_500, "seed": 164_000_000}
 #: `SEEDS` says which seeds the parts of an exam use, counted from its first.
