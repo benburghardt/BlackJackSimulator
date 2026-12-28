@@ -18,13 +18,20 @@ pub struct RoundEv {
 
 impl RoundEv {
     /// Rules under which the player decides something before the peek are refused:
-    /// their hands cannot be valued one stage at a time as here.
+    /// their hands cannot be valued one stage at a time as here. The error reads on
+    /// from the name of what needs the value, such as `round_ev`.
     pub fn new(rules: &Rules) -> Result<Self, &'static str> {
         if rules.hole_card != HoleCardRule::UsPeek {
-            return Err("only with hole_card = \"us_peek\"");
+            return Err("needs hole_card = \"us_peek\", but the rules have hole_card = \"enhc\"");
         }
-        if matches!(rules.surrender, SurrenderRule::EarlyAll | SurrenderRule::EarlyExceptAce) {
-            return Err("not with early surrender");
+        match rules.surrender {
+            SurrenderRule::EarlyAll => {
+                return Err("cannot be used with surrender = \"early_all\"; use \"late\" or \"none\"")
+            }
+            SurrenderRule::EarlyExceptAce => {
+                return Err("cannot be used with surrender = \"early_except_ace\"; use \"late\" or \"none\"")
+            }
+            SurrenderRule::None | SurrenderRule::Late => {}
         }
         Ok(RoundEv { rules: rules.clone(), plays: CounterEv::new(rules) })
     }

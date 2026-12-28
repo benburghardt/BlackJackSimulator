@@ -372,7 +372,7 @@ impl ExperimentConfig {
                         ));
                     }
                     bj_strategy::RoundEv::new(&rules)
-                        .map_err(|why| SimError::Config(format!("output: round_ev can be calculated {why}")))?;
+                        .map_err(|why| SimError::Config(format!("output: round_ev {why}")))?;
                 }
                 OutputConfig {
                     dir: o.dir,
